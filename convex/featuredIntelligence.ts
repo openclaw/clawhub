@@ -86,18 +86,19 @@ export async function collectFeaturedEvidence(
   };
 }
 
-const MONTHLY_RANKING_VERSION = "featured-installs-30d-v1";
-type InstallTotal = {
+const SKILL_RANKING_VERSION = "featured-installs-30d-v1";
+const PLUGIN_RANKING_VERSION = "featured-downloads-30d-v1";
+type MetricTotal = {
   id: string;
-  installs30d: number;
-  installs7d: number;
+  count30d: number;
+  count7d: number;
   importedRows: number;
   importDatasetVersions: Set<string>;
 };
 
 // Read raw index pages before selecting nonzero rows. A database filter can
-// exhaust its scan budget before finding a page, silently losing install facts.
-export const readDailyInstallsInternal = internalQuery({
+// exhaust its scan budget before finding a page, silently losing ranking facts.
+export const readDailyRankingStatsInternal = internalQuery({
   args: {
     artifactKind: searchArtifactKind,
     day: v.number(),
@@ -118,13 +119,13 @@ export const readDailyInstallsInternal = internalQuery({
       ...result,
       scannedRows: result.page.length,
       page: result.page
-        .filter((row) => row.installs !== 0)
         .map((row) => ({
           id: "packageId" in row ? String(row.packageId) : `clawhub:${row.skillId}`,
-          installs: row.installs,
+          count: "packageId" in row ? row.downloads : row.installs,
           imported: row.rankingImportedAt !== undefined,
           dataset: row.rankingDatasetVersion ?? null,
-        })),
+        }))
+        .filter((row) => row.count !== 0),
     };
   },
 });
@@ -155,9 +156,10 @@ async function readMonthlyAdoption(
   )
     throw new Error("Monthly adoption requires completed UTC days");
   const endDay = periodEnd / SEARCH_DAY_MS;
+  const rankingVersion = artifactKind === "plugin" ? PLUGIN_RANKING_VERSION : SKILL_RANKING_VERSION;
   const periodStart = periodEnd - 30 * SEARCH_DAY_MS;
   const periodStart7d = periodEnd - 7 * SEARCH_DAY_MS;
-  const totals = new Map<string, InstallTotal>();
+  const totals = new Map<string, MetricTotal>();
   let scannedRows = 0;
   let importedRows = 0;
   const importDatasetVersions = new Set<string>();
@@ -165,7 +167,7 @@ async function readMonthlyAdoption(
     day: number,
     paginationOpts: PaginationOptions,
   ): Promise<{ isDone: boolean; continueCursor: string }> => {
-    const result = await ctx.runQuery(internal.featuredIntelligence.readDailyInstallsInternal, {
+    const result = await ctx.runQuery(internal.featuredIntelligence.readDailyRankingStatsInternal, {
       artifactKind,
       day,
       paginationOpts,
@@ -191,15 +193,15 @@ async function readMonthlyAdoption(
         if (!total) {
           total = {
             id: row.id,
-            installs30d: 0,
-            installs7d: 0,
+            count30d: 0,
+            count7d: 0,
             importedRows: 0,
             importDatasetVersions: new Set(),
           };
           totals.set(row.id, total);
         }
-        total.installs30d += row.installs;
-        if (day >= endDay - 7) total.installs7d += row.installs;
+        total.count30d += row.count;
+        if (day >= endDay - 7) total.count7d += row.count;
         if (row.imported) {
           total.importedRows++;
           importedRows++;
@@ -241,9 +243,9 @@ async function readMonthlyAdoption(
     }),
   );
   for (const result of scans) if (result.status === "rejected") throw result.reason;
-  let ranked = [...totals.values()].filter((entry) => entry.installs30d > 0);
+  let ranked = [...totals.values()].filter((entry) => entry.count30d > 0);
   if (artifactKind === "plugin") {
-    const resolved: InstallTotal[] = [];
+    const resolved: MetricTotal[] = [];
     for (let offset = 0; offset < ranked.length; offset += 100) {
       const batch = ranked.slice(offset, offset + 100);
       const identities = await ctx.runQuery(
@@ -258,9 +260,7 @@ async function readMonthlyAdoption(
   }
   ranked.sort(
     (a, b) =>
-      b.installs30d - a.installs30d ||
-      b.installs7d - a.installs7d ||
-      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+      b.count30d - a.count30d || b.count7d - a.count7d || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   );
   const generatedAt = Date.now();
   const snapshotId = `${artifactKind}:${periodEnd}:${collectionStartedAt}`;
@@ -268,7 +268,7 @@ async function readMonthlyAdoption(
   let inspectedItems = 0;
   let eligibleItems = 0;
   let retainedExclusions = 0;
-  // Limit rich report metadata after ranking the complete install population.
+  // Limit rich report metadata after ranking the complete metric population.
   // Ineligible leading rows cannot starve lower-ranked eligible candidates.
   for (
     let offset = 0;
@@ -289,16 +289,24 @@ async function readMonthlyAdoption(
       artifacts.push({
         artifact,
         evidence: {
-          source: artifactKind === "plugin" ? "package-daily-installs" : "skill-daily-installs",
+          ...(artifactKind === "plugin"
+            ? {
+                source: "package-daily-downloads" as const,
+                downloads30d: entry.count30d,
+                downloads7d: entry.count7d,
+              }
+            : {
+                source: "skill-daily-installs" as const,
+                installs30d: entry.count30d,
+                installs7d: entry.count7d,
+              }),
           rank: offset + index + 1,
           snapshotId,
-          rankingVersion: MONTHLY_RANKING_VERSION,
+          rankingVersion,
           periodStart,
           periodStart7d,
           periodEnd,
           generatedAt,
-          installs30d: entry.installs30d,
-          installs7d: entry.installs7d,
           importedRows: entry.importedRows,
           importDatasetVersions: [...entry.importDatasetVersions].sort(),
         },
@@ -314,7 +322,7 @@ async function readMonthlyAdoption(
       periodStart7d,
       periodEnd,
       snapshotId,
-      rankingVersion: MONTHLY_RANKING_VERSION,
+      rankingVersion,
       totalItems: ranked.length,
       inspectedItems,
       truncated: inspectedItems < ranked.length || artifacts.length < inspectedItems,

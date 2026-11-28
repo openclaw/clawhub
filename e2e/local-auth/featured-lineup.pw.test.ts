@@ -56,14 +56,21 @@ test("staff reviews Featured slots, pending reservations and the empty catalog w
   await expect(page.locator(".featured-recommendation-card.is-pending a")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Editorial slots · 8 reserved" })).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Install-ranked selection · 8 of 8" }),
+    page.getByRole("heading", { name: "Download-ranked selection · 8 of 8" }),
   ).toBeVisible();
   await expect(page.getByText("1 retained · 12 additions · 1 removals proposed.")).toBeVisible();
   const selected = page.locator(".featured-recommendation-card:not(.is-pending) h3 a");
   await expect(selected).toHaveCount(13);
   expect(
     await selected.evaluateAll((links) => links.map((link) => link.getAttribute("href"))),
-  ).toEqual(seed.pluginIds.slice(0, 13).map((id) => `/plugins/${id.slice("plugin:".length)}`));
+  ).toEqual(
+    [0, 1, 2, 3, 4, 6, 5, 7, 8, 9, 10, 11, 12].map(
+      (index) => `/plugins/${seed.pluginIds[index].slice("plugin:".length)}`,
+    ),
+  );
+  await expect(
+    page.locator('[data-slot="9"]').getByText("metered ClawHub downloads / 30 days"),
+  ).toBeVisible();
   await page.getByText("Proposed removals (1)", { exact: true }).click();
   await expect(page.getByText("Local monthly tool 17", { exact: true })).toBeVisible();
   for (const [label, width, height] of [
@@ -89,6 +96,9 @@ test("staff reviews Featured slots, pending reservations and the empty catalog w
     page.getByText("16 ready of 16 skills · 0 pending reservations · 0 open telemetry places."),
   ).toBeVisible();
   await expect(page.locator(".featured-recommendation-card")).toHaveCount(16);
+  await expect(
+    page.getByRole("heading", { name: "Install-ranked selection · 16 of 16" }),
+  ).toBeVisible();
   expect(await current()).toEqual(before);
 
   // Exercise the existing sixteen-member cap and idempotent keep semantics.

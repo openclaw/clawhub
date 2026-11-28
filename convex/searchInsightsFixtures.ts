@@ -238,7 +238,7 @@ export const seedFeaturedLineupInternal = internalMutation({
         name,
         normalizedName: name,
         displayName: `Local monthly tool ${index + 1}`,
-        summary: "Disposable monthly install evidence fixture.",
+        summary: "Disposable monthly download evidence fixture.",
         ownerUserId: ownerId,
         family: "code-plugin",
         channel: "community",
@@ -266,6 +266,8 @@ export const seedFeaturedLineupInternal = internalMutation({
         createdAt: now,
       });
       await ctx.db.patch(packageId, { latestReleaseId: releaseId, tags: { latest: releaseId } });
+      // Swap two automatic choices so browser proof distinguishes download from install order.
+      const downloadRank = index === 5 ? 6 : index === 6 ? 5 : index;
       for (const [age, installs] of [
         [20, 70 - index * 2],
         [1, index >= 18 ? 1000 : 30 - index],
@@ -274,7 +276,7 @@ export const seedFeaturedLineupInternal = internalMutation({
           packageId,
           day: endDay - age,
           installs,
-          downloads: index * 1000,
+          downloads: 100 - downloadRank * 3,
           updatedAt: now,
         });
       if (index === 0 || index === 16)

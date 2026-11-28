@@ -41,6 +41,12 @@ const pool = new Workpool(components.searchReports, {
 });
 const idArgs = { reportId: v.string() };
 
+function reportVersion(request: ReportRequest) {
+  return request.view === "recommendations" && request.artifactKind === "plugin"
+    ? "search-report-v3"
+    : REPORT_VERSION;
+}
+
 async function requireStaff(ctx: QueryCtx | MutationCtx) {
   const { user } = await requireUser(ctx);
   assertModerator(user);
@@ -82,7 +88,7 @@ async function envelope(
     ? await pool.status(ctx, row.workId as WorkId)
     : { state: "finished" as const };
   const expired = row.expirationTime <= now;
-  const unsupported = row.reportVersion !== REPORT_VERSION;
+  const unsupported = row.reportVersion !== reportVersion(row.request);
   return {
     reportId: row._id,
     view: row.request.view,
@@ -120,14 +126,18 @@ async function startReport(ctx: MutationCtx, input: ReportRequest): Promise<Sear
       : input,
     Date.now(),
   );
-  const requestKey = await hashToken(JSON.stringify([REPORT_VERSION, request]));
+  const version = reportVersion(request);
+  const requestKey = await hashToken(JSON.stringify([version, request]));
   const revision = await sourceRevision(ctx, request);
   let previous: Doc<"searchReportRuns"> | null;
   let refreshOf: Id<"searchReportRuns"> | undefined;
   if (input.refreshOf) {
     const parent = await readRun(ctx, input.refreshOf);
     const parentRequestKey = await hashToken(
-      JSON.stringify([REPORT_VERSION, normalizeReportRequest(parent.request, Date.now())]),
+      JSON.stringify([
+        reportVersion(parent.request),
+        normalizeReportRequest(parent.request, Date.now()),
+      ]),
     );
     if (parentRequestKey !== requestKey) throw new ConvexError("refresh_request_mismatch");
     refreshOf = parent._id;
@@ -146,7 +156,7 @@ async function startReport(ctx: MutationCtx, input: ReportRequest): Promise<Sear
   if (
     previous &&
     previous.expirationTime > Date.now() &&
-    previous.reportVersion === REPORT_VERSION &&
+    previous.reportVersion === version &&
     (input.refreshOf || previous.sourceRevision === revision)
   )
     return envelope(ctx, previous, Date.now());
@@ -155,7 +165,7 @@ async function startReport(ctx: MutationCtx, input: ReportRequest): Promise<Sear
     request,
     requestKey,
     sourceRevision: revision,
-    reportVersion: REPORT_VERSION,
+    reportVersion: version,
     ...(refreshOf ? { refreshOf } : {}),
     requestedAt,
     expirationTime: requestedAt + REPORT_TTL_MS,
@@ -212,7 +222,7 @@ export const generateInternal = internalAction({
         now: Date.now(),
       });
       if (state.status === "ready") return { reportId };
-      if (row.reportVersion !== REPORT_VERSION)
+      if (row.reportVersion !== reportVersion(row.request))
         throw new NonRetryableError("report_version_unsupported");
       if (state.status === "expired" || state.status === "failed")
         throw new NonRetryableError("report_expired");
@@ -353,7 +363,11 @@ export const evidenceInternal = internalQuery({
     { reportId, now },
   ): Promise<{ evidence: ReportEvidence; reportHash: string }> => {
     const row = await readRun(ctx, reportId);
-    if (row.expirationTime <= now || row.state !== "ready" || row.reportVersion !== REPORT_VERSION)
+    if (
+      row.expirationTime <= now ||
+      row.state !== "ready" ||
+      row.reportVersion !== reportVersion(row.request)
+    )
       throw new ConvexError("Saved report unavailable. Generate and review a new report.");
     const chunks = await ctx.db
       .query("searchReportChunks")

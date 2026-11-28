@@ -239,7 +239,7 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
               ? "Checking current eligibility…"
               : phase === "running"
                 ? view === "featured"
-                  ? "Analyzing recorded installs and search context…"
+                  ? "Analyzing ranking metrics and search context…"
                   : "Analyzing search demand…"
                 : "Waiting to generate the report…"}
           </p>

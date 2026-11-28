@@ -128,8 +128,8 @@ it.each(["plugin", "skill"] as const)(
             await ctx.db.insert("packageDailyStats", {
               packageId,
               day: Math.floor(Date.now() / 86_400_000) - daysAgo,
-              installs,
-              downloads: 0,
+              installs: i * 100,
+              downloads: installs,
               updatedAt: Date.now(),
             });
           if (i === 0 || i === 16)
@@ -245,9 +245,11 @@ it.each(["plugin", "skill"] as const)(
         version: item.version!,
         selectionBasis: item.selectionBasis,
         reason: item.reason,
-        ...(item.adoption
-          ? { installs30d: item.adoption.installs30d, installs7d: item.adoption.installs7d }
-          : {}),
+        ...(item.adoption?.source === "package-daily-downloads"
+          ? { downloads30d: item.adoption.downloads30d, downloads7d: item.adoption.downloads7d }
+          : item.adoption
+            ? { installs30d: item.adoption.installs30d, installs7d: item.adoption.installs7d }
+            : {}),
       })),
     };
     const snapshot = () =>
@@ -285,7 +287,11 @@ it.each(["plugin", "skill"] as const)(
         ...payload,
         dryRun: true,
         items: payload.items.map((item, index) =>
-          index === 15 ? { ...item, installs30d: item.installs30d! + 1 } : item,
+          index !== 15
+            ? item
+            : "downloads30d" in item
+              ? { ...item, downloads30d: (item.downloads30d ?? 0) + 1 }
+              : { ...item, installs30d: ("installs30d" in item ? (item.installs30d ?? 0) : 0) + 1 },
         ),
       }),
     ).rejects.toThrow(/report|evidence/i);

@@ -242,10 +242,18 @@ export function buildSearchEvidenceDigest(input: {
             : null,
           adoption: adoption
             ? {
-                source: adoption.source,
+                ...(adoption.source === "package-daily-downloads"
+                  ? {
+                      source: adoption.source,
+                      downloads30d: adoption.downloads30d,
+                      downloads7d: adoption.downloads7d,
+                    }
+                  : {
+                      source: adoption.source,
+                      installs30d: adoption.installs30d,
+                      installs7d: adoption.installs7d,
+                    }),
                 rank: adoption.rank,
-                installs30d: adoption.installs30d,
-                installs7d: adoption.installs7d,
                 importedRows: adoption.importedRows,
                 importDatasetVersions: adoption.importDatasetVersions,
               }

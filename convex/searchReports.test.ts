@@ -585,6 +585,42 @@ it("retries failed nonempty catalog associations instead of permanently caching 
   expect(await t.run((ctx) => ctx.db.query("searchReportChunks").collect())).toEqual([]);
 });
 
+it("invalidates only old plugin recommendation evidence and refreshes it under the download contract", async () => {
+  const { t, signed } = await setup();
+  const old = await signed.mutation(api.searchReports.start, {
+    view: "recommendations",
+    artifactKind: "plugin",
+  });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  await t.run((ctx) =>
+    ctx.db.patch(old.reportId as import("./_generated/dataModel").Id<"searchReportRuns">, {
+      reportVersion: "search-report-v2",
+      requestKey: "old-plugin-installs-hash",
+    }),
+  );
+  expect(await signed.action(api.searchReports.get, { reportId: old.reportId })).toMatchObject({
+    status: "incomplete",
+    failureCode: "report_version_unsupported",
+  });
+  const fresh = await signed.mutation(api.searchReports.start, {
+    view: "recommendations",
+    refreshOf: old.reportId,
+  });
+  expect(fresh.reportId).not.toBe(old.reportId);
+  expect(fresh.reportVersion).toBe("search-report-v3");
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(await signed.action(api.searchReports.get, { reportId: fresh.reportId })).toMatchObject({
+    status: "ready",
+    report: { adoption: { rankingVersion: "featured-downloads-30d-v1" } },
+  });
+  expect(
+    await signed.mutation(api.searchReports.start, {
+      view: "recommendations",
+      artifactKind: "skill",
+    }),
+  ).toMatchObject({ reportVersion: "search-report-v2" });
+});
+
 it("does not reinterpret retained v1 evidence and refreshes it explicitly under the current report version", async () => {
   const { t, signed } = await setup();
   const queued = await signed.mutation(api.searchReports.start, { view: "demand" });

@@ -104,7 +104,7 @@ export function FeaturedEditorial({
       ) : null}
       {artifactKind === "plugin" ? (
         <p>
-          Eight editorial slots stay reserved, followed by eight distinct install-ranked plugins.
+          Eight editorial slots stay reserved, followed by eight distinct download-ranked plugins.
           Saving choices does not publish them.
         </p>
       ) : (
@@ -123,10 +123,16 @@ export function FeaturedEditorial({
             {published.items.map((item) => (
               <li key={item.id}>
                 <strong>{item.id}</strong> · {item.version} ·{" "}
-                {item.selectionBasis === "editorial" ? "Editorial" : "Recorded installs"}
-                {item.installs30d === undefined
-                  ? null
-                  : ` · ${item.installs30d.toLocaleString()} installs / 30 days · ${item.installs7d?.toLocaleString() ?? "Unknown"} / final 7 days`}
+                {item.selectionBasis === "editorial"
+                  ? "Editorial"
+                  : item.downloads30d !== undefined
+                    ? "Metered ClawHub downloads"
+                    : "Recorded installs"}
+                {item.downloads30d !== undefined
+                  ? ` · ${item.downloads30d.toLocaleString()} downloads / 30 days · ${item.downloads7d?.toLocaleString() ?? "Unknown"} / final 7 days`
+                  : item.installs30d === undefined
+                    ? null
+                    : ` · ${item.installs30d.toLocaleString()} installs / 30 days · ${item.installs7d?.toLocaleString() ?? "Unknown"} / final 7 days`}
                 <p>{item.reason}</p>
               </li>
             ))}

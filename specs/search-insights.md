@@ -41,22 +41,28 @@ Editorial identities and reasons live in staff-managed data, never a source allo
 Unavailable or ineligible editorial entries stay pending with explicit reasons. Their
 slots are never filled from telemetry and cannot publish broken cards.
 
-Telemetry ranks the complete native positive-install population by installs over the
-last thirty completed UTC days, then installs in the final seven days, then stable
-source-qualified identity. Search, downloads, official status and current Featured
-membership contribute no bonus. The raw daily aggregate scan finishes before ranking;
+For the eight automatic plugin slots, rank the complete positive metered ClawHub
+download population from `packageDailyStats.downloads` over the last thirty
+completed UTC days. For skills, keep the native recorded install ranking. Both
+break ties with the same metric in the final seven days, then stable
+source-qualified identity. Search, official status and current Featured membership
+contribute no bonus. Plugin installs and lifetime downloads are not inputs. The raw daily aggregate scan finishes before ranking;
 only the subsequent current-metadata inspection is bounded, continuing through
 ineligible leading entries until at least one hundred eligible review candidates are
 found or the population ends. Reports disclose both scan and inspection coverage.
 
 Every iteration proposes the complete set with keeps, additions, removals and the
 independent membership/version/timestamp baseline. Current metadata and public
-installability/security gates remain authoritative. Recent publication with observed
-installs may be labeled emerging, without inventing a growth estimate. Missing
+installability/security gates remain authoritative. Recent publication with positive
+ranking evidence may be labeled emerging, without inventing a growth estimate. Missing
 search evidence is unknown rather than zero demand.
 
-Daily install facts retain their producer semantics and import provenance; they are
-not proof of unique people or successful running installations. The scan exposes its
+Daily facts retain their producer semantics and import provenance. Plugin downloads
+measure broader metered ClawHub activity, not unique users or successful installs,
+and exclude npm traffic. Successful ClawHub install reporting requires authentication
+and is best-effort; recorded counts are events, not unique users or proof of a
+running installation. Saved plugin recommendations using install evidence must be
+regenerated; historical published lineups and weekly snapshots are not rewritten. The scan exposes its
 actual collection start/end and imported dataset tags. It spans multiple query
 snapshots, not one atomic database snapshot; no new metric revision store is implied.
 
