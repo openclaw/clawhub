@@ -102,10 +102,10 @@ const catalog = (): DigestCatalogInput => ({
           collectionStartedAt: weekEnd - 604_800_000,
         },
         adoption: {
-          source: "package-daily-downloads",
+          source: "package-daily-installs",
           rank: 2,
-          downloads30d: 341,
-          downloads7d: 1,
+          installs30d: 341,
+          installs7d: 1,
           importedRows: 0,
           importDatasetVersions: [],
         },
@@ -171,12 +171,12 @@ it("projects both catalogs, separate periods and scoped demand without leaking i
       support: "adoption-only",
       search: null,
       adoption: {
-        source: "skill-daily-installs",
         rank: 2,
         installs30d: 341,
         installs7d: 1,
         importedRows: 0,
         importDatasetVersions: [],
+        source: "skill-daily-installs",
       },
     },
   ];
@@ -185,11 +185,6 @@ it("projects both catalogs, separate periods and scoped demand without leaking i
     matchedSearches7d: 9,
     omittedQueries: 1,
     queries: [{ scope: "catalog" }, { scope: "shelf" }],
-  });
-  expect(digest.catalogs.plugins.recommendations[0].adoption).toMatchObject({
-    source: "package-daily-downloads",
-    downloads30d: 341,
-    downloads7d: 1,
   });
   expect(digest.catalogs.skills.recommendations[0]).toMatchObject({
     search: null,
@@ -268,12 +263,12 @@ it("bounds sections and UTF-8 while preserving leading rows from each catalog an
     artifactKind: "skill",
     id: row.id.replace("plugin:", "clawhub:"),
     adoption: {
-      source: "skill-daily-installs",
       rank: 2,
       installs30d: 341,
       installs7d: 1,
       importedRows: 0,
       importDatasetVersions: [],
+      source: "skill-daily-installs",
     },
   }));
   const result = build(input, skills);

@@ -234,8 +234,10 @@ Monthly period, scan and ranking metadata appear once per catalog; each card ret
 its own install counts, rank and import provenance. This avoids repeating shared
 metadata on all32 cards while retaining the existing30KB wire bound. Rare query text
 remains suppressed and secondary query detail may be compacted; selected members are
-never dropped to fit. The receiving Hermit contract must support v4 before delivery.
-Already frozen v1/v2/v3 weeks retain their original payload shape and receipt hash.
+never dropped to fit. The weekly Hermit v4 feed retains install-based rankings and evidence for both catalogs;
+the staff plugin recommendation report uses downloads independently. Changing the weekly
+metric requires a compatible Hermit receiver to deploy first. Already frozen weeks retain
+their original payload shape and receipt hash.
 Dry-run report generation never sends a digest.
 
 ## Verification and local fixtures

@@ -5,7 +5,7 @@ import { register as registerWorkpool } from "@convex-dev/workpool/test";
 import { convexTest } from "convex-test";
 import { afterEach, expect, it, vi } from "vitest";
 import { FeaturedIntelligenceReportSchema } from "../packages/clawhub/src/schema/searchInsights";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import { hashToken } from "./lib/tokens";
 import schema from "./schema";
 
@@ -111,6 +111,17 @@ it("serves the full monthly download order independently of installs, Trending, 
       }
     }
   });
+  const weekly = await t.action(internal.featuredIntelligence.getWeeklyDigestInternal, {
+    artifactKind: "plugin",
+    endDay: END,
+  });
+  expect(weekly.adoption.rankingVersion).toBe("featured-installs-30d-v1");
+  expect(weekly.recommendations.lineup.proposed).toMatchObject([
+    {
+      id: "plugin:installs-only",
+      adoption: { source: "package-daily-installs", installs30d: 999999, installs7d: 999999 },
+    },
+  ]);
   const response = await t.fetch(
     "/api/v1/search-insights?view=recommendations&artifactKind=plugin",
     {

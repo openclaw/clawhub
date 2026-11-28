@@ -42,6 +42,13 @@ export const get = action({
 
 export const getInternal = internalAction({ args, handler: readReport });
 
+// Hermit's weekly v4 contract still expects install-ranked plugin evidence.
+export const getWeeklyDigestInternal = internalAction({
+  args,
+  handler: async (ctx, input): Promise<FeaturedIntelligenceReport> =>
+    renderFeaturedEvidence(await collectFeaturedEvidence(ctx, input, true), input.limit ?? 20),
+});
+
 async function readReport(
   ctx: ActionCtx,
   input: SearchInsightArgs & { artifactKind: SearchArtifactKind },
@@ -52,6 +59,7 @@ async function readReport(
 export async function collectFeaturedEvidence(
   ctx: ActionCtx,
   input: SearchInsightArgs & { artifactKind: SearchArtifactKind },
+  weeklyDigest = false,
 ): Promise<FeaturedEvidence> {
   const limit = input.limit ?? 20;
   if (!Number.isInteger(limit) || limit < 1 || limit > 100)
@@ -63,7 +71,7 @@ export async function collectFeaturedEvidence(
     ctx.runQuery(internal.featuredArtifacts.readCurrentFeaturedInternal, {
       artifactKind: input.artifactKind,
     }),
-    readMonthlyAdoption(ctx, input.artifactKind, endDay),
+    readMonthlyAdoption(ctx, input.artifactKind, endDay, weeklyDigest),
     input.artifactKind === "plugin"
       ? ctx.runQuery(internal.featuredSelections.readEditorialInternal, { artifactKind: "plugin" })
       : Promise.resolve({ revision: 0, items: [] }),
@@ -86,7 +94,7 @@ export async function collectFeaturedEvidence(
   };
 }
 
-const SKILL_RANKING_VERSION = "featured-installs-30d-v1";
+const INSTALL_RANKING_VERSION = "featured-installs-30d-v1";
 const PLUGIN_RANKING_VERSION = "featured-downloads-30d-v1";
 type MetricTotal = {
   id: string;
@@ -102,9 +110,10 @@ export const readDailyRankingStatsInternal = internalQuery({
   args: {
     artifactKind: searchArtifactKind,
     day: v.number(),
+    pluginDownloads: v.boolean(),
     paginationOpts: paginationOptsValidator,
   },
-  handler: async (ctx, { artifactKind, day, paginationOpts }) => {
+  handler: async (ctx, { artifactKind, day, paginationOpts, pluginDownloads }) => {
     const result =
       artifactKind === "plugin"
         ? await ctx.db
@@ -121,7 +130,7 @@ export const readDailyRankingStatsInternal = internalQuery({
       page: result.page
         .map((row) => ({
           id: "packageId" in row ? String(row.packageId) : `clawhub:${row.skillId}`,
-          count: "packageId" in row ? row.downloads : row.installs,
+          count: "packageId" in row && pluginDownloads ? row.downloads : row.installs,
           imported: row.rankingImportedAt !== undefined,
           dataset: row.rankingDatasetVersion ?? null,
         }))
@@ -147,6 +156,7 @@ async function readMonthlyAdoption(
   ctx: ActionCtx,
   artifactKind: SearchArtifactKind,
   periodEnd: number,
+  weeklyDigest: boolean,
 ): Promise<AdoptionReport> {
   const collectionStartedAt = Date.now();
   if (
@@ -156,7 +166,8 @@ async function readMonthlyAdoption(
   )
     throw new Error("Monthly adoption requires completed UTC days");
   const endDay = periodEnd / SEARCH_DAY_MS;
-  const rankingVersion = artifactKind === "plugin" ? PLUGIN_RANKING_VERSION : SKILL_RANKING_VERSION;
+  const pluginDownloads = artifactKind === "plugin" && !weeklyDigest;
+  const rankingVersion = pluginDownloads ? PLUGIN_RANKING_VERSION : INSTALL_RANKING_VERSION;
   const periodStart = periodEnd - 30 * SEARCH_DAY_MS;
   const periodStart7d = periodEnd - 7 * SEARCH_DAY_MS;
   const totals = new Map<string, MetricTotal>();
@@ -170,6 +181,7 @@ async function readMonthlyAdoption(
     const result = await ctx.runQuery(internal.featuredIntelligence.readDailyRankingStatsInternal, {
       artifactKind,
       day,
+      pluginDownloads,
       paginationOpts,
     });
     if (result.pageStatus === "SplitRequired") {
@@ -289,14 +301,17 @@ async function readMonthlyAdoption(
       artifacts.push({
         artifact,
         evidence: {
-          ...(artifactKind === "plugin"
+          ...(pluginDownloads
             ? {
                 source: "package-daily-downloads" as const,
                 downloads30d: entry.count30d,
                 downloads7d: entry.count7d,
               }
             : {
-                source: "skill-daily-installs" as const,
+                source:
+                  artifactKind === "plugin"
+                    ? ("package-daily-installs" as const)
+                    : ("skill-daily-installs" as const),
                 installs30d: entry.count30d,
                 installs7d: entry.count7d,
               }),

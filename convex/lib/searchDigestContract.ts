@@ -197,25 +197,14 @@ export const lineupSearchDigestValidator = evidenceSearchDigestValidator
 
 // Period, capture and ranking identity are shared once per catalog. Repeating
 // them on all32 cards exhausts the wire budget without adding evidence.
-const monthlyAdoptionFields = {
+const monthlyAdoption = v.object({
+  source: v.union(v.literal("package-daily-installs"), v.literal("skill-daily-installs")),
   rank: v.number(),
+  installs30d: v.number(),
+  installs7d: v.number(),
   importedRows: v.number(),
   importDatasetVersions: v.array(v.string()),
-};
-const monthlyAdoption = v.union(
-  v.object({
-    ...monthlyAdoptionFields,
-    source: v.union(v.literal("package-daily-installs"), v.literal("skill-daily-installs")),
-    installs30d: v.number(),
-    installs7d: v.number(),
-  }),
-  v.object({
-    ...monthlyAdoptionFields,
-    source: v.literal("package-daily-downloads"),
-    downloads30d: v.number(),
-    downloads7d: v.number(),
-  }),
-);
+});
 export const monthlyRecommendationValidator = lineupRecommendationValidator
   .omit("adoption")
   .extend({
