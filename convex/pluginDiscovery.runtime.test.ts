@@ -86,31 +86,37 @@ async function fixture(setupCount = 0, workflowCategories = ["documents-files"])
   return { t, ...seeded };
 }
 
-it("serves a staff-featured channel on the public Featured list and overview, but not Trending", async () => {
-  const { t, ids } = await fixture();
-  registerRateLimiter(t, "rateLimiterV2");
-  const moderator = await t.run((ctx) => ctx.db.insert("users", { role: "moderator" }));
-  const packageId = ids.find(({ name }) => name === agentMail)!.packageId;
-  const ordinarySearch = () => t.query(api.packages.searchPublic, { query: "agentmail" });
-  const before = await ordinarySearch();
-  expect(before.map((entry) => entry.package.name)).toEqual([agentMail]);
-  await t.withIdentity({ subject: moderator }).mutation(api.packages.setBatch, {
-    packageId,
-    batch: "highlighted",
-  });
-  const list = await t.fetch("/api/v1/plugins?featured=true");
-  expect(list.status).toBe(200);
-  expect((await list.json()).items).toMatchObject([{ name: agentMail }]);
-  const overview = await t.fetch("/api/v1/plugins/overview");
-  expect(overview.status).toBe(200);
-  const channel = (await overview.json()).items.find(
-    (item: { name: string }) => item.name === agentMail,
-  );
-  expect(channel).toMatchObject({ featured: true, featuredRank: 0 });
-  expect(channel.trending).not.toBe(true);
-  // A manual badge must not give the channel extra recall or rank in ordinary search.
-  expect(await ordinarySearch()).toEqual(before);
-});
+it.each([
+  [agentMail, "agentmail"],
+  ["inference", "inference"],
+])(
+  "serves staff-featured %s on the public Featured list and overview, but not Trending",
+  async (name, query) => {
+    const { t, ids } = await fixture();
+    registerRateLimiter(t, "rateLimiterV2");
+    const moderator = await t.run((ctx) => ctx.db.insert("users", { role: "moderator" }));
+    const packageId = ids.find((item) => item.name === name)!.packageId;
+    const ordinarySearch = () => t.query(api.packages.searchPublic, { query });
+    const before = await ordinarySearch();
+    expect(before.map((entry) => entry.package.name)).toEqual([name]);
+    await t.withIdentity({ subject: moderator }).mutation(api.packages.setBatch, {
+      packageId,
+      batch: "highlighted",
+    });
+    const list = await t.fetch("/api/v1/plugins?featured=true");
+    expect(list.status).toBe(200);
+    expect((await list.json()).items).toMatchObject([{ name }]);
+    const overview = await t.fetch("/api/v1/plugins/overview");
+    expect(overview.status).toBe(200);
+    const plugin = (await overview.json()).items.find(
+      (item: { name: string }) => item.name === name,
+    );
+    expect(plugin).toMatchObject({ featured: true, featuredRank: 0 });
+    expect(plugin.trending).not.toBe(true);
+    // A manual badge must not give a setup plugin extra recall or rank in ordinary search.
+    expect(await ordinarySearch()).toEqual(before);
+  },
+);
 
 it("keeps setup purposes out of automatic discovery and serves only allowed explicit badges", async () => {
   const { t, ids, ownerUserId } = await fixture();
@@ -159,6 +165,7 @@ it("keeps setup purposes out of automatic discovery and serves only allowed expl
   expect(featured.page.map((row) => row.name).sort()).toEqual([
     agentMail,
     "community-workflow",
+    "inference",
     "media-workflow",
     "official-workflow",
     "search-tool",
@@ -228,13 +235,8 @@ it("selects adoption leaders after discovery eligibility, so higher setup adopti
     highlightedOnly: true,
     paginationOpts: { cursor: null, numItems: 20 },
   });
-  expect(featured.page.map((row) => row.name).sort()).toEqual([
-    agentMail,
-    "community-workflow",
-    "media-workflow",
-    "official-workflow",
-    "search-tool",
-  ]);
+  expect(featured.page).toHaveLength(20);
+  expect(featured.page.every((row) => row.name.startsWith("setup-"))).toBe(true);
 });
 
 it.each([{ categories: ["channels", "scheduling"] }, { categories: ["scheduling", "channels"] }])(

@@ -62,16 +62,19 @@ describe("homeListingData", () => {
     fetchCanonicalTrendingPageMock.mockResolvedValue(makeCanonicalTrendingPage([], null));
   });
 
-  it("loads explicitly Featured channels in the initial homepage catalog", async () => {
-    const item = { ...makePlugin("@agentmail/agentmail", 100), categories: ["channels"] };
-    fetchPluginCatalogMock.mockResolvedValue({ items: [item], nextCursor: null });
+  it("loads explicitly Featured channels and model providers in the initial homepage catalog", async () => {
+    const items = [
+      { ...makePlugin("@agentmail/agentmail", 100), categories: ["channels"] },
+      { ...makePlugin("@example/inference", 50), categories: ["models"] },
+    ];
+    fetchPluginCatalogMock.mockResolvedValue({ items, nextCursor: null });
 
     await expect(fetchInitialHomeListing()).resolves.toEqual({
       kind: "plugins",
       tab: "featured",
       categorySlugs: [],
       fetchLimit: HOME_LISTING_PAGE_SIZE,
-      items: [item],
+      items,
       hasMore: false,
     });
   });

@@ -208,8 +208,8 @@ export function recommendFeatured(params: {
     });
   }
   const byId = new Map(recommendations.map((entry) => [entry.id, entry]));
-  // Editorial hydration may permit a reserved channel. Rank only artifacts that
-  // qualified for automatic discovery when the adoption evidence was read.
+  // Manual eligibility can differ from automatic eligibility. Rank only artifacts
+  // that qualified for automatic discovery when the adoption evidence was read.
   const adoptionEligible = new Set(
     params.adoption
       .filter(({ artifact }) => artifact.eligibleForFeatured)

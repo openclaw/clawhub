@@ -172,6 +172,7 @@ async function readExternal(ctx: QueryCtx, id: string): Promise<SearchCurrentRes
 // The complete current set is an independent input, not the intersection with
 // this week's top search or Trending results. Keep unavailable members visible
 // for an explicit removal decision instead of silently losing their membership.
+// Existing badges are reviewed for manual eligibility, not automatic ranking.
 export const readCurrentFeaturedInternal = internalQuery({
   args: { artifactKind: searchArtifactKind },
   handler: async (ctx, { artifactKind }): Promise<CurrentFeaturedArtifact[]> => {
@@ -196,7 +197,7 @@ export const readCurrentFeaturedInternal = internalQuery({
           ? `clawhub:${badge.skillId}`
           : `package:${badge.packageId}`;
       const artifact = pkg
-        ? await readPlugin(ctx, id, "automatic")
+        ? await readPlugin(ctx, id, "explicit-featured")
         : skill
           ? await readSkill(ctx, id)
           : null;

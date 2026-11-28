@@ -77,9 +77,7 @@ async function upsertPackageBadge(
   }
   if (pkg.family === "code-plugin" || pkg.family === "bundle-plugin") {
     if (getPluginDiscoveryExclusion(pkg.categories, "explicit-featured")) {
-      throw new ConvexError(
-        "Model providers and agent runtimes are excluded from Featured discovery.",
-      );
+      throw new ConvexError("Agent runtimes are excluded from Featured discovery.");
     }
     await assertFeaturedCapacity(ctx, "plugin");
   }
