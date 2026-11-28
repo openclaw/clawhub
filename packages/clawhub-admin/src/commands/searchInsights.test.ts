@@ -318,9 +318,19 @@ it("renders metered plugin downloads from the new saved-report contract", async 
   pluginReport.searchReport.artifactKind = "plugin";
   pluginReport.adoption.rankingVersion = "featured-downloads-30d-v1";
   const pluginCandidate = {
-    ...pluginReport.recommendations.lineup.proposed[0],
+    ...pluginReport.recommendations.candidates[0],
+    id: "plugin:calendar",
+    artifactKind: "plugin",
+    url: "/plugins/calendar",
     adoption: {
-      ...pluginReport.recommendations.candidates[0].adoption,
+      rank: 1,
+      snapshotId: "observed",
+      periodStart: fixture.window.start7d,
+      periodStart7d: fixture.window.start7d,
+      periodEnd: fixture.window.endDay,
+      generatedAt: fixture.generatedAt,
+      importedRows: 0,
+      importDatasetVersions: [],
       source: "package-daily-downloads",
       rankingVersion: "featured-downloads-30d-v1",
       downloads30d: 40,
@@ -332,7 +342,23 @@ it("renders metered plugin downloads from the new saved-report contract", async 
     recommendations: {
       ...pluginReport.recommendations,
       candidates: [pluginCandidate],
-      lineup: { ...pluginReport.recommendations.lineup, proposed: [pluginCandidate] },
+      lineup: {
+        ...pluginReport.recommendations.lineup,
+        reservedSlots: 8,
+        pendingCount: 8,
+        telemetryTarget: 8,
+        telemetryShortfall: 7,
+        proposed: [
+          {
+            ...pluginCandidate,
+            change: "add",
+            emerging: false,
+            slot: 8,
+            selectionBasis: "telemetry",
+            reason: "Metered ClawHub downloads",
+          },
+        ],
+      },
     },
   };
   await withServer(
