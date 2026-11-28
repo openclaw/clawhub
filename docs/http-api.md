@@ -2110,11 +2110,16 @@ uncached results. Recommendations never publish themselves.
   the evidence period is thirty completed UTC days, end exclusive.
 
 Each publication item has `id`, `version`, `selectionBasis` (`editorial` or
-`telemetry`) and `reason`. Telemetry entries include positive `installs30d` and
-nonnegative `installs7d`, counted within that same window. Plugin order is all eight
-saved editorial reservations followed by eight telemetry selections. Skills use
-sixteen native `clawhub:<skill-id>` identities, all telemetry selections. Include
-editorial install counts too when the report provides them. Native-only skill reports
+`telemetry`) and `reason`. Automatic plugin entries include positive `downloads30d`
+and nonnegative `downloads7d` from metered ClawHub downloads (`package-daily-downloads`);
+skills keep `installs30d` and `installs7d` (`skill-daily-installs`). Both rank by the
+30-day count, then the final seven days, then stable identity. Downloads measure
+ClawHub activity, not unique users or successful installs, and exclude npm traffic.
+Plugin order is all eight saved editorial reservations followed by eight telemetry
+selections. Skills use sixteen native `clawhub:<skill-id>` identities, all telemetry
+selections. Include the matching editorial counts when the report provides them.
+Regenerate saved plugin recommendations based on installs before publishing.
+Native-only skill reports
 cannot publish while skills.sh selections are present; remove those selections first.
 
 Create the recommendation report through `POST /api/v1/search-insights/reports`

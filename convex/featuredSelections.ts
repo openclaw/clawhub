@@ -216,13 +216,19 @@ async function publishForActor(
     lineup.proposed.length !== args.items.length ||
     lineup.proposed.some((candidate, index) => {
       const item = args.items[index];
+      const adoption = candidate.adoption;
+      const downloads = adoption?.source === "package-daily-downloads" ? adoption : undefined;
+      const installs =
+        adoption && adoption.source !== "package-daily-downloads" ? adoption : undefined;
       return (
         candidate.id !== item.id ||
         candidate.version !== item.version ||
         candidate.selectionBasis !== item.selectionBasis ||
         candidate.reason !== item.reason ||
-        candidate.adoption?.installs30d !== item.installs30d ||
-        candidate.adoption?.installs7d !== item.installs7d
+        installs?.installs30d !== item.installs30d ||
+        installs?.installs7d !== item.installs7d ||
+        downloads?.downloads30d !== item.downloads30d ||
+        downloads?.downloads7d !== item.downloads7d
       );
     })
   )

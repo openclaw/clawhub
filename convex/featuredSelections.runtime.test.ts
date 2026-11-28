@@ -29,6 +29,41 @@ async function fixture() {
 }
 
 describe("editable Featured reservations", () => {
+  it("reads a retained install-based plugin publication without rewriting its counts", async () => {
+    const { t, staff } = await fixture();
+    const items = Array.from({ length: 16 }, (_, i) => ({
+      id: `plugin:retained-${i}`,
+      version: "1.0.0",
+      selectionBasis: i < 8 ? ("editorial" as const) : ("telemetry" as const),
+      reason: "Retained publication",
+      installs30d: 20 - i,
+      installs7d: 1,
+    }));
+    const periodEnd = Date.UTC(2026, 8, 16);
+    await t.run(async (ctx) => {
+      const actor = (await ctx.db.query("users").unique())!._id;
+      await ctx.db.insert("featuredSelections", {
+        artifactKind: "plugin",
+        editorial: [],
+        revision: 1,
+        updatedAt: periodEnd,
+        updatedBy: actor,
+        published: {
+          reportId: "retained-v2",
+          reportHash: "retained-hash",
+          items,
+          periodStart: periodEnd - 30 * 86_400_000,
+          periodEnd,
+          at: periodEnd,
+          byUserId: actor,
+        },
+      });
+    });
+    expect(
+      (await staff.query(api.featuredSelections.get, { artifactKind: "plugin" })).published?.items,
+    ).toEqual(items);
+  });
+
   it("reserves missing editorial identities without publishing, and rejects a stale overwrite", async () => {
     const { t, staff } = await fixture();
     await staff.mutation(api.featuredSelections.saveEditorial, {
@@ -128,8 +163,8 @@ it.each(["plugin", "skill"] as const)(
             await ctx.db.insert("packageDailyStats", {
               packageId,
               day: Math.floor(Date.now() / 86_400_000) - daysAgo,
-              installs,
-              downloads: 0,
+              installs: i * 100,
+              downloads: installs,
               updatedAt: Date.now(),
             });
           if (i === 0 || i === 16)
@@ -245,9 +280,11 @@ it.each(["plugin", "skill"] as const)(
         version: item.version!,
         selectionBasis: item.selectionBasis,
         reason: item.reason,
-        ...(item.adoption
-          ? { installs30d: item.adoption.installs30d, installs7d: item.adoption.installs7d }
-          : {}),
+        ...(item.adoption?.source === "package-daily-downloads"
+          ? { downloads30d: item.adoption.downloads30d, downloads7d: item.adoption.downloads7d }
+          : item.adoption
+            ? { installs30d: item.adoption.installs30d, installs7d: item.adoption.installs7d }
+            : {}),
       })),
     };
     const snapshot = () =>
@@ -285,7 +322,11 @@ it.each(["plugin", "skill"] as const)(
         ...payload,
         dryRun: true,
         items: payload.items.map((item, index) =>
-          index === 15 ? { ...item, installs30d: item.installs30d! + 1 } : item,
+          index !== 15
+            ? item
+            : "downloads30d" in item
+              ? { ...item, downloads30d: (item.downloads30d ?? 0) + 1 }
+              : { ...item, installs30d: ("installs30d" in item ? (item.installs30d ?? 0) : 0) + 1 },
         ),
       }),
     ).rejects.toThrow(/report|evidence/i);

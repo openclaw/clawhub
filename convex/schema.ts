@@ -4152,7 +4152,11 @@ const searchReportRuns = defineTable({
   request: reportRequest,
   requestKey: v.string(),
   sourceRevision: v.string(),
-  reportVersion: v.union(v.literal("search-report-v1"), v.literal("search-report-v2")),
+  reportVersion: v.union(
+    v.literal("search-report-v1"),
+    v.literal("search-report-v2"),
+    v.literal("search-report-v3"),
+  ),
   refreshOf: v.optional(v.id("searchReportRuns")),
   workId: v.optional(v.string()),
   requestedAt: v.number(),

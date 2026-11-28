@@ -338,7 +338,7 @@ export const deliverInternal = internalAction({
         const inputs = await Promise.all(
           (["plugin", "skill"] as const).map(async (artifactKind) => {
             const [intelligence, gaps, movers] = await Promise.all([
-              ctx.runAction(internal.featuredIntelligence.getInternal, {
+              ctx.runAction(internal.featuredIntelligence.getWeeklyDigestInternal, {
                 artifactKind,
                 endDay: weekEnd,
                 limit: 100,

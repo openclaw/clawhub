@@ -171,7 +171,11 @@ it("projects both catalogs, separate periods and scoped demand without leaking i
       support: "adoption-only",
       search: null,
       adoption: {
-        ...plugins.recommendations.candidates[0].adoption!,
+        rank: 2,
+        installs30d: 341,
+        installs7d: 1,
+        importedRows: 0,
+        importDatasetVersions: [],
         source: "skill-daily-installs",
       },
     },
@@ -258,7 +262,14 @@ it("bounds sections and UTF-8 while preserving leading rows from each catalog an
     ...row,
     artifactKind: "skill",
     id: row.id.replace("plugin:", "clawhub:"),
-    adoption: { ...row.adoption!, source: "skill-daily-installs" },
+    adoption: {
+      rank: 2,
+      installs30d: 341,
+      installs7d: 1,
+      importedRows: 0,
+      importDatasetVersions: [],
+      source: "skill-daily-installs",
+    },
   }));
   const result = build(input, skills);
   expect(new TextEncoder().encode(JSON.stringify(result)).byteLength).toBeLessThanOrEqual(30_000);

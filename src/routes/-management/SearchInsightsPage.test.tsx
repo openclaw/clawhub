@@ -121,15 +121,15 @@ describe("SearchInsightsPage", () => {
                 change: "add",
                 selectionBasis: "telemetry",
                 slot: 8,
-                reason: "Highest recorded installs among eligible remaining plugins.",
+                reason: "Highest metered downloads among eligible remaining plugins.",
                 emerging: true,
                 support: "adoption-only",
                 search: null,
                 adoption: {
-                  source: "package-daily-installs",
+                  source: "package-daily-downloads",
                   rank: 1,
-                  installs30d: 40,
-                  installs7d: 3,
+                  downloads30d: 40,
+                  downloads7d: 3,
                   importedRows: 0,
                   importDatasetVersions: [],
                   periodStart7d: report.generatedAt - 7 * 86_400_000,
@@ -154,10 +154,10 @@ describe("SearchInsightsPage", () => {
       target: { value: "featured" },
     });
     await screen.findByRole("link", { name: "Calendar connector" });
-    expect(screen.getByText(/recorded installs \/ 30 days/)).toBeTruthy();
+    expect(screen.getByText(/metered ClawHub downloads \/ 30 days/)).toBeTruthy();
     expect(screen.getByText(/1 ready of 16 plugins/)).toBeTruthy();
     expect(screen.getByText(/7 open telemetry places. We do not pad/)).toBeTruthy();
-    expect(screen.getByText(/Slot 9 · Recorded installs/)).toBeTruthy();
+    expect(screen.getByText(/Slot 9 · Metered ClawHub downloads/)).toBeTruthy();
     expect(screen.getByText(/do not establish demand for an individual artifact/)).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
     fireEvent.change(screen.getByRole("combobox", { name: "Catalog" }), {

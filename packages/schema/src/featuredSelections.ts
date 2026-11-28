@@ -29,6 +29,8 @@ export const FeaturedSelectionPublishSchema = type({
     reason: "string",
     "installs30d?": "number.integer >= 0",
     "installs7d?": "number.integer >= 0",
+    "downloads30d?": "number.integer >= 0",
+    "downloads7d?": "number.integer >= 0",
   })
     .array()
     .atLeastLength(16)
