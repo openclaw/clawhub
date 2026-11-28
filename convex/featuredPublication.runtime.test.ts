@@ -176,36 +176,50 @@ describe("Featured publication", () => {
     expect(counts).toEqual({ plugins: 17, skills: 16 });
   });
 
-  it("rejects excluded install purposes through UI and admin publication while allowing removal", async () => {
+  it("allows manual model badges but rejects agent runtimes through UI and admin writes", async () => {
     const { t, actorUserId, items } = await fixture();
     const staff = t.withIdentity({ subject: `${actorUserId}|test-session` });
-    for (const [index, category] of ["models", "agent-runtimes"].entries()) {
-      const item = items[index];
-      await t.run((ctx) => ctx.db.patch(item.packageId, { categories: [category] }));
-      await expect(
-        staff.mutation(api.packages.setBatch, { packageId: item.packageId, batch: "highlighted" }),
-      ).rejects.toThrow(/discovery/i);
-      await expect(
-        t.mutation(internal.packages.setPackageFeaturedForUserInternal, {
-          actorUserId,
-          name: item.name,
-          featured: true,
-        }),
-      ).rejects.toThrow(/discovery/i);
-      await t.run((ctx) =>
-        ctx.db.insert("packageBadges", {
-          packageId: item.packageId,
-          kind: "highlighted",
-          byUserId: actorUserId,
-          at: 1,
-        }),
-      );
-      await t.mutation(internal.packages.setPackageFeaturedForUserInternal, {
+    const [provider, item] = items;
+    await t.run(async (ctx) => {
+      await ctx.db.patch(provider.packageId, { categories: ["models"] });
+      await ctx.db.patch(item.packageId, { categories: ["agent-runtimes"] });
+    });
+    const manual = (featured: boolean) =>
+      t.mutation(internal.packages.setPackageFeaturedForUserInternal, {
+        actorUserId,
+        name: provider.name,
+        featured,
+      });
+    await manual(true);
+    expect(
+      await t.query(internal.featuredArtifacts.readCurrentFeaturedInternal, {
+        artifactKind: "plugin",
+      }),
+    ).toMatchObject([{ id: `plugin:${provider.name}`, eligibilityReasons: ["no-public-version"] }]);
+    await manual(false);
+    await expect(
+      staff.mutation(api.packages.setBatch, { packageId: item.packageId, batch: "highlighted" }),
+    ).rejects.toThrow(/discovery/i);
+    await expect(
+      t.mutation(internal.packages.setPackageFeaturedForUserInternal, {
         actorUserId,
         name: item.name,
-        featured: false,
-      });
-    }
+        featured: true,
+      }),
+    ).rejects.toThrow(/discovery/i);
+    await t.run((ctx) =>
+      ctx.db.insert("packageBadges", {
+        packageId: item.packageId,
+        kind: "highlighted",
+        byUserId: actorUserId,
+        at: 1,
+      }),
+    );
+    await t.mutation(internal.packages.setPackageFeaturedForUserInternal, {
+      actorUserId,
+      name: item.name,
+      featured: false,
+    });
     expect(await t.run((ctx) => ctx.db.query("packageBadges").collect())).toEqual([]);
   });
 

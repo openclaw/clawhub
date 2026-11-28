@@ -5,7 +5,7 @@ import { register as registerWorkpool } from "@convex-dev/workpool/test";
 import { convexTest } from "convex-test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPackageSeedDefaults } from "../src/__tests__/helpers/packageSeed";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import { hashToken } from "./lib/tokens";
 import schema from "./schema";
 
@@ -137,7 +137,7 @@ it.each(["plugin", "skill"] as const)(
             normalizedName: name,
             displayName: name,
             ownerUserId: actorUserId,
-            categories: [i === 1 || i === 16 ? "channels" : "developer-tools"],
+            categories: [i === 1 ? "channels" : i === 2 || i === 16 ? "models" : "developer-tools"],
             scanStatus: "clean",
             stats: { downloads: 1, installs: 1, stars: 0, versions: 1 },
           });
@@ -164,7 +164,7 @@ it.each(["plugin", "skill"] as const)(
               packageId,
               day: Math.floor(Date.now() / 86_400_000) - daysAgo,
               installs: i * 100,
-              downloads: installs,
+              downloads: i === 2 || i === 16 ? installs + 1000 : installs,
               updatedAt: Date.now(),
             });
           if (i === 0 || i === 16)
@@ -244,6 +244,17 @@ it.each(["plugin", "skill"] as const)(
         pendingReasons: [],
         currentArtifact: { eligibleForFeatured: true },
       });
+      const admin = await t.query(internal.featuredSelections.getForUserInternal, {
+        actorUserId,
+        artifactKind,
+      });
+      for (const view of [state, admin]) {
+        expect(view.reservations[2]).toMatchObject({
+          id: items[2].id,
+          pendingReasons: [],
+          currentArtifact: { eligibleForFeatured: true },
+        });
+      }
     }
     const queued = await staff.mutation(api.searchReports.start, {
       view: "recommendations",
@@ -264,7 +275,9 @@ it.each(["plugin", "skill"] as const)(
         id: "plugin:@agentmail/agentmail",
         selectionBasis: "editorial",
       });
-      // Neither the reservation nor an existing badge turns a channel into an install-ranked candidate.
+      expect(lineup.proposed[2]).toMatchObject({ id: items[2].id, selectionBasis: "editorial" });
+      // Neither editorial eligibility nor an existing badge makes a setup plugin download-ranked.
+      expect(candidates.map(({ id }) => id)).not.toContain(items[2].id);
       expect(candidates.map(({ id }) => id)).not.toContain("plugin:@agentmail/agentmail");
       expect(candidates.map(({ id }) => id)).not.toContain(items[16].id);
     }
@@ -299,8 +312,8 @@ it.each(["plugin", "skill"] as const)(
     if (artifactKind === "plugin") {
       // Recheck the basis against live categories, not just the saved proposal.
       for (const [index, category] of [
-        [1, "models"],
-        [15, "channels"],
+        [2, "agent-runtimes"],
+        [15, "models"],
       ] as const) {
         const name = payload.items[index].id.slice(7);
         const pkg = await t.run((ctx) =>

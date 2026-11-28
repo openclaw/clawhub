@@ -101,9 +101,10 @@
   closest controlled categories. These compatibility aliases never become stored or author-facing
   taxonomy values.
 - Trending and automatic Featured recommendations exclude plugins whose primary category is
-  Channels, Models, or Agent runtimes. Staff can explicitly Feature a channel or reserve it for an
-  editorial slot; a badge or reservation does not qualify it for automatic recommendations.
-  Models and Agent runtimes remain ineligible even for explicit selections. Only a single current
+  Channels, Models, or Agent runtimes. Staff can explicitly Feature a channel or model provider or
+  reserve it for an editorial slot; neither a badge nor a reservation qualifies it for automatic
+  recommendations or changes download ranking. Agent runtimes remain ineligible even for explicit
+  selections. Only a single current
   category establishes primary purpose; historical capability-list order never does. Complete the
   reviewed category repair before generating the final production selection. Official and community
   workflow/tool plugins remain eligible. All, search, category browse, setup, search-demand and

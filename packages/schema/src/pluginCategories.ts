@@ -28,9 +28,8 @@ export function getPluginDiscoveryExclusion(
 ) {
   // Historical capability lists have no primary purpose until the reviewed refresh.
   const primary = categories?.length === 1 ? categories[0] : undefined;
-  return (primary === "channels" && selection === "automatic") ||
-    primary === "models" ||
-    primary === "agent-runtimes"
+  return primary === "agent-runtimes" ||
+    (selection === "automatic" && (primary === "channels" || primary === "models"))
     ? primary
     : null;
 }
