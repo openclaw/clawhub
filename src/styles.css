@@ -95,6 +95,8 @@
   --bg: var(--oc-bg-page);
   --bg-soft: var(--oc-bg-surface);
   --bg-glow-1: #101012;
+  /* Let the surrounding page or card supply the hue, not the tile. */
+  --catalog-icon-bg: color-mix(in srgb, var(--ink) 4%, transparent);
   --bg-glow-2: #141416;
   --surface: var(--oc-bg-elevated);
   --surface-muted: var(--oc-bg-surface);
@@ -6747,9 +6749,9 @@ a.skills-sh-security-audit-row:focus-visible {
 .related-skill-icon .marketplace-icon:hover {
   width: 34px;
   height: 34px;
-  border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
+  border: 0;
   border-radius: var(--oc-radius-inset);
-  background: color-mix(in srgb, var(--ink) 4%, transparent) !important;
+  background: var(--catalog-icon-bg);
   color: var(--ink-soft);
   box-shadow: none;
   pointer-events: none;
@@ -11235,16 +11237,19 @@ a.agentic-risk-finding-title:focus-visible {
   z-index: 1;
 }
 
-.browse-page .skill-list-item > .marketplace-icon {
+.browse-page :is(.skill-list-item, .skill-card-header) > .marketplace-icon {
   --marketplace-icon-accent: var(--ink-soft) !important;
   --marketplace-icon-wash: transparent !important;
+  border: 0;
+  background: var(--catalog-icon-bg);
+  box-shadow: none;
+}
+
+.browse-page .skill-list-item > .marketplace-icon {
   width: 27px;
   height: 27px;
   border-radius: 7px;
-  border-color: color-mix(in srgb, var(--line) 78%, transparent);
-  background: color-mix(in srgb, var(--surface) 72%, transparent);
   color: color-mix(in srgb, var(--ink-soft) 88%, transparent);
-  box-shadow: none;
 }
 
 /* Template silhouettes sit directly on the row or card, not inside an icon tile. */
@@ -13946,13 +13951,10 @@ a.search-empty-action {
   box-shadow: none;
   --marketplace-icon-wash: transparent;
   --marketplace-icon-accent: var(--hv2-text-secondary);
-  background: color-mix(in srgb, var(--hv2-text) 4%, transparent) !important;
-  border: 1px solid color-mix(in srgb, var(--hv2-text) 7%, transparent) !important;
+  background: var(--catalog-icon-bg) !important;
+  border: 0 !important;
   color: var(--hv2-text-secondary);
-  transition:
-    transform var(--hv2-duration-fast) var(--hv2-ease-out),
-    background var(--hv2-duration-fast) var(--hv2-ease-out),
-    border-color var(--hv2-duration-fast) var(--hv2-ease-out);
+  transition: transform var(--hv2-duration-fast) var(--hv2-ease-out);
 }
 
 .home-v2-listing-card-icon .marketplace-icon-glyph,
@@ -14207,8 +14209,8 @@ a.search-empty-action {
   transition: none;
   --marketplace-icon-wash: transparent;
   --marketplace-icon-accent: var(--hv2-text-secondary);
-  background: color-mix(in srgb, var(--hv2-text) 4%, transparent) !important;
-  border: 1px solid color-mix(in srgb, var(--hv2-text) 7%, transparent) !important;
+  background: var(--catalog-icon-bg) !important;
+  border: 0 !important;
   color: var(--hv2-text-secondary);
 }
 
@@ -14391,8 +14393,6 @@ a.search-empty-action {
 
   .home-v2-listing-card:hover .home-v2-listing-card-icon .marketplace-icon {
     transform: scale(1.04);
-    background: color-mix(in srgb, var(--hv2-text) 7%, transparent) !important;
-    border-color: color-mix(in srgb, var(--hv2-text) 11%, transparent) !important;
   }
 
   .home-v2-listing-card:hover .home-v2-listing-card-stats {
@@ -17588,6 +17588,12 @@ a[class*="rounded-full"] {
   transition: none;
   --marketplace-icon-wash: transparent;
   --marketplace-icon-accent: var(--ink-soft);
+}
+
+.navbar-search-typeahead-icon
+  :is(.marketplace-icon-skill, .marketplace-icon-plugin, .marketplace-icon-template) {
+  background: var(--catalog-icon-bg) !important;
+  border: 0 !important;
 }
 
 .navbar-search-typeahead-icon .marketplace-icon-glyph,

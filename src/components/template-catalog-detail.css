@@ -2,9 +2,6 @@
  * ui/src/styles/templates-catalog.css and the capability/readme blocks in plugins.css. */
 .template-catalog-detail .catalog-detail__icon {
   padding: 5px;
-  border-radius: calc(18px * var(--detail-radius-scale));
-  background: color-mix(in srgb, var(--detail-text) 5%, transparent);
-  box-shadow: none;
 }
 .template-catalog-detail .catalog-detail__icon .marketplace-icon {
   width: 100%;

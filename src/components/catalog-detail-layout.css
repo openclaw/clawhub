@@ -98,8 +98,7 @@
   overflow: hidden;
   border-radius: calc(18px * var(--detail-radius-scale));
   corner-shape: superellipse(1.5);
-  background: var(--detail-card);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--detail-text) 6%, transparent);
+  background: var(--catalog-icon-bg);
 }
 .catalog-detail__heading {
   flex: 1 1 0;
