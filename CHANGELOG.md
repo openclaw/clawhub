@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Skill scans: update SkillSpector to 2.13.7 so reaching a scanner budget leaves a partial-coverage record without adding a HIGH finding against the skill. Content-related findings remain visible.
+
 - Pagination: ignore callbacks and requests from previous audit tabs or catalog searches so stale pages cannot mix into the current results.
 
 - Navigation: restore keyboard focus and selection in publisher member menus and the header's More menu.
