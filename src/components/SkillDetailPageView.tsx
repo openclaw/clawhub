@@ -18,6 +18,7 @@ import { buildPublisherProfileHref } from "../lib/ownerRoute";
 import { presentationTitle } from "../lib/presentationTitle";
 import type { PublicPublisher, PublicSkill } from "../lib/publicUser";
 import { getClawHubSiteUrl } from "../lib/site";
+import type { SkillBySlugResult } from "../lib/skillPage";
 import { cn } from "../lib/utils";
 import { CatalogDetailLayout, CatalogDetailBreadcrumb } from "./CatalogDetailLayout";
 import { DETAIL_HERO_TOPIC_LIMIT } from "./DetailPageShell";
@@ -42,26 +43,15 @@ type SkillModerationInfo = {
   reason?: string;
 };
 
-type SkillFork = {
-  kind: "fork" | "duplicate";
-  version: string | null;
-  skill: { slug: string; displayName: string };
-  owner: { handle: string | null; userId: Id<"users"> | null };
-};
-
-type SkillCanonical = {
-  skill: { slug: string; displayName: string };
-  owner: { handle: string | null; userId: Id<"users"> | null };
-};
-
 function formatHeaderTopic(topic: string) {
   return formatCatalogTopicLabel(topic);
 }
 
 type SkillDetailLatestVersion =
-  | (Omit<Doc<"skillVersions">, "parsed"> & {
-      parsed?: (Partial<Doc<"skillVersions">["parsed"]> & { description?: string }) | null;
-    })
+  | (Pick<Doc<"skillVersions">, "version"> &
+      Partial<Pick<Doc<"skillVersions">, "sha256hash" | "skillSpectorAnalysis" | "llmAnalysis">> & {
+        parsed?: (Partial<Doc<"skillVersions">["parsed"]> & { description?: string }) | null;
+      })
   | null;
 
 function getLatestVersionDescription(latestVersion: SkillDetailLatestVersion) {
@@ -141,11 +131,11 @@ export type SkillDetailPageViewProps = {
   onToggleStar: () => void;
   onOpenReport: () => void;
   onRequireSignIn: () => void;
-  forkOf: SkillFork | null;
+  forkOf: NonNullable<SkillBySlugResult>["forkOf"];
   forkOfLabel: string;
   forkOfHref: string | null;
   forkOfOwnerHandle: string | null;
-  canonical: SkillCanonical | null;
+  canonical: NonNullable<SkillBySlugResult>["canonical"];
   canonicalHref: string | null;
   canonicalOwnerHandle: string | null;
   staffVisibilityTag: string | null;

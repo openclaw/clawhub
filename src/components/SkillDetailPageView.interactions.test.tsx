@@ -347,19 +347,12 @@ describe("SkillDetailPageView", () => {
   it("keeps the catalog summary concise with an inline full-description disclosure", () => {
     renderHeader({
       latestVersion: {
-        _id: "skillVersions:demo" as Id<"skillVersions">,
-        _creationTime: 1,
-        skillId: skill._id,
         version: "1.0.0",
-        changelog: "Initial release",
-        files: [],
         parsed: {
           description:
             "Full uploaded description with more operational context than the short summary.",
           frontmatter: {},
         },
-        createdBy: "users:owner" as Id<"users">,
-        createdAt: 1,
       },
     });
 
@@ -375,12 +368,7 @@ describe("SkillDetailPageView", () => {
   it("prefers the resolved presentation summary for the latest version", () => {
     renderHeader({
       latestVersion: {
-        _id: "skillVersions:demo" as Id<"skillVersions">,
-        _creationTime: 1,
-        skillId: skill._id,
         version: "1.0.0",
-        changelog: "Initial release",
-        files: [],
         parsed: {
           presentation: {
             displayName: "OpenAI Presentation Fixture",
@@ -389,8 +377,6 @@ describe("SkillDetailPageView", () => {
           description: "Full uploaded description.",
           frontmatter: {},
         },
-        createdBy: "users:owner" as Id<"users">,
-        createdAt: 1,
       },
     });
 
@@ -402,14 +388,7 @@ describe("SkillDetailPageView", () => {
   it("keeps the download action hidden on the detail header", () => {
     const { container } = renderHeader({
       latestVersion: {
-        _id: "skillVersions:demo" as Id<"skillVersions">,
-        _creationTime: 1,
-        skillId: skill._id,
         version: "1.0.0",
-        changelog: "Initial release",
-        files: [],
-        createdBy: "users:owner" as Id<"users">,
-        createdAt: 1,
       },
     });
 
@@ -420,19 +399,12 @@ describe("SkillDetailPageView", () => {
   it("falls back to legacy parsed frontmatter description when present", () => {
     renderHeader({
       latestVersion: {
-        _id: "skillVersions:demo" as Id<"skillVersions">,
-        _creationTime: 1,
-        skillId: skill._id,
         version: "1.0.0",
-        changelog: "Initial release",
-        files: [],
         parsed: {
           frontmatter: {
             description: "Legacy full description from parsed frontmatter.",
           },
         },
-        createdBy: "users:owner" as Id<"users">,
-        createdAt: 1,
       },
     });
 

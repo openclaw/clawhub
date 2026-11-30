@@ -181,14 +181,11 @@ export function SkillDetailPage({
   const skillLookupArgs = liveLookupOwnerHandle
     ? { slug, ownerHandle: liveLookupOwnerHandle }
     : { slug };
-  const staffResult = useQuery(api.skills.getBySlugForStaff, isStaff ? skillLookupArgs : "skip") as
-    | SkillBySlugResult
-    | undefined;
-  const publicResult = useQuery(api.skills.getBySlug, !isStaff ? skillLookupArgs : "skip") as
-    | SkillBySlugResult
-    | undefined;
+  const staffResult = useQuery(api.skills.getBySlugForStaff, isStaff ? skillLookupArgs : "skip");
+  const publicResult = useQuery(api.skills.getBySlug, !isStaff ? skillLookupArgs : "skip");
   const liveResult = isStaff ? staffResult : publicResult;
-  const result = liveResult === undefined ? initialResult : liveResult;
+  const result: SkillBySlugResult | undefined =
+    liveResult === undefined ? initialResult : liveResult;
   const analyticsResourceId = result?.skill?._id ?? initialResult?.skill?._id;
   const analyticsResourcePublic = isPublicAnalyticsSkill(result);
   useLayoutEffect(() => {
@@ -406,7 +403,15 @@ export function SkillDetailPage({
       ? buildSkillHref(canonicalOwnerHandle, canonicalOwnerId, canonical.skill.slug)
       : null;
 
-  const staffSkill = isStaff && skill ? (skill as Doc<"skills">) : null;
+  const staffSkill =
+    isStaff && skill
+      ? (skill as Partial<
+          Pick<
+            Doc<"skills">,
+            "moderationReason" | "moderationStatus" | "softDeletedAt" | "moderationNotes"
+          >
+        >)
+      : null;
   const isPendingPublication =
     modInfo?.reason === "pending.publication" ||
     staffSkill?.moderationReason === "pending.publication";
