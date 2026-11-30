@@ -9,6 +9,18 @@ export function mergeHeaders(...inits: Array<HeadersInit | undefined>): Record<s
   return Object.fromEntries(out.entries());
 }
 
+/**
+ * Lets the public edge cache anonymous catalog reads briefly. Cached responses
+ * skip the batched public-version checks that dominate database reads.
+ * Requests with credentials are never marked cacheable.
+ */
+export function anonymousCatalogCacheHeaders(request: Request, headers: HeadersInit): HeadersInit {
+  if (request.headers.has("authorization") || request.headers.has("cookie")) return headers;
+  return mergeHeaders(headers, {
+    "Cache-Control": "public, max-age=0, s-maxage=60, stale-while-revalidate=300",
+  });
+}
+
 export function corsHeaders(origin: string = "*"): Record<string, string> {
   return { "Access-Control-Allow-Origin": origin };
 }

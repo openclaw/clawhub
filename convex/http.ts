@@ -61,14 +61,16 @@ const listPluginsV1Http = lazyHttpAction(
   async () => (await import("./httpApiV1")).listPluginsV1Http,
 );
 const listPluginOverviewV1Http = lazyHttpAction(
-  async () => (await import("./httpApiV1")).listPluginOverviewV1Http,
+  async () => (await import("./httpApiV1/pluginDiscoveryV1")).overview,
 );
 const listPluginCategoriesV1Http = lazyHttpAction(
-  async () => (await import("./httpApiV1")).listPluginCategoriesV1Http,
+  async () => (await import("./httpApiV1/pluginDiscoveryV1")).categories,
 );
 const skillCategoriesHttp = lazyHttpAction(async () => (await import("./skillCategoriesHttp")).get);
-const listSkillsV1Http = lazyHttpAction(async () => (await import("./httpApiV1")).listSkillsV1Http);
-const trendingV1Http = lazyHttpAction(async () => (await import("./httpApiV1")).trendingV1Http);
+const listSkillsV1Http = lazyHttpAction(
+  async () => (await import("./httpApiV1/skillDiscoveryV1")).list,
+);
+const trendingV1Http = lazyHttpAction(async () => (await import("./httpApiV1/trendingV1")).get);
 const mintPublishTokenV1Http = lazyHttpAction(
   async () => (await import("./httpApiV1")).mintPublishTokenV1Http,
 );
@@ -102,7 +104,7 @@ const resolveSkillVersionV1Http = lazyHttpAction(
   async () => (await import("./httpApiV1")).resolveSkillVersionV1Http,
 );
 const searchSkillsV1Http = lazyHttpAction(
-  async () => (await import("./httpApiV1")).searchSkillsV1Http,
+  async () => (await import("./httpApiV1/skillDiscoveryV1")).search,
 );
 const skillScanBatchStatusV1Http = lazyHttpAction(
   async () => (await import("./httpApiV1")).skillScanBatchStatusV1Http,
