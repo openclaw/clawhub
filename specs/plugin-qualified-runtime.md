@@ -1,6 +1,16 @@
-# ClawScan 0.4.0 consumer runtime candidate
+# ClawScan consumer runtime
 
-Status: draft candidate for the ClawScan 0.4.0 source and immutable runtime.
+## SkillSpector 2.13.7 binding
+
+The default host source for both workers is `d5c03ade5570e18d656be01a176f4fab595b3def` ([ClawScan #225](https://github.com/openclaw/clawscan/pull/225)), with source tree `ec9f95360c6de96d25fc2ea9745e4486e236d0a7` and runtime tree `b2a30606b8e045254a197690a453efaf676e2b1b`. Plugins and Templates use the matching immutable tools image `ghcr.io/openclaw/clawscan-runtime@sha256:72c4c360b8761d190a60d873528c9e72748cc5a32b907e8dd51d30e7ca37ab53`. The [native publication](https://github.com/openclaw/clawscan/actions/runs/46527933418/attempts/2) produced both platform proofs in the same attempt. These are producer checks, not a stored production scan.
+
+SkillSpector leaves budget-only gaps visible as partial inspection without scoring those gaps as HIGH findings. Content-related failures and failed artifact inventory retain their findings. No historical scan is rewritten.
+
+On macOS arm64 with Python 3.12.14, the actual default installers passed 24 judge, 212 SkillSpector and 259 AIG controls. The immutable image passed the offline MCP CLI and Codex version check. Both worker lanes admitted the clean source and VCS-bound binary for plugin and Template dispatch. The installed SkillSpector reported 2.13.7: the upstream three-reference fixture stayed partial with zero budget-only HIGH findings, and retained one HIGH with a content-related parse limit. These local checks used no live provider.
+
+## Historical 0.4.0 candidate
+
+Status at that revision: draft candidate for the ClawScan 0.4.0 source and immutable runtime.
 The source/image update requires native consumer qualification before landing.
 Test and production promotion remain separate; this does not authorize branch
 promotion, live worker rollout, historical rewrite, bulk requeue or data migration.
@@ -29,7 +39,7 @@ source/image binding remain fail-closed. Historical readers remain supported.
 ## Executable installation / qualification
 
 Use a disposable isolated runner with RUNNER_TEMP, GITHUB_ENV and GITHUB_PATH
-set as in Actions. Both optional-source and default installation now select the
+set as in Actions. At this historical revision both optional-source and default installation selected the
 same candidate source:
 
 ```sh
