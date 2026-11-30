@@ -1,8 +1,8 @@
 /* @vitest-environment jsdom */
 
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
-import type { ComponentType, ReactNode } from "react";
+import type { AnchorHTMLAttributes, ComponentType } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildPublisherGroupTabOptions,
@@ -36,20 +36,37 @@ vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }));
 
-vi.mock("@tanstack/react-router", () => ({
-  createFileRoute: () => (config: { component?: unknown; head?: unknown; loader?: unknown }) => ({
-    __config: config,
-    useLoaderData: () => loaderDataMock(),
-    useParams: () => ({ handle: "nvidia" }),
-    useSearch: () => ({}),
-  }),
-  Link: ({ children, to, className }: { children: ReactNode; to?: string; className?: string }) => (
-    <a href={to ?? "/test"} className={className}>
-      {children}
-    </a>
-  ),
-  notFound: () => ({ notFound: true }),
-}));
+vi.mock("@tanstack/react-router", async () => {
+  const { forwardRef } = await import("react");
+  type LinkProps = AnchorHTMLAttributes<HTMLAnchorElement> & {
+    to?: string;
+    params?: Record<string, string>;
+    search?: Record<string, string | undefined>;
+  };
+  return {
+    createFileRoute: () => (config: { component?: unknown; head?: unknown; loader?: unknown }) => ({
+      __config: config,
+      useLoaderData: () => loaderDataMock(),
+      useParams: () => ({ handle: "nvidia" }),
+      useSearch: () => ({}),
+    }),
+    Link: forwardRef<HTMLAnchorElement, LinkProps>(function Link(
+      { to = "/test", params, search, ...props },
+      ref,
+    ) {
+      const pathname = to.replace(/\$(\w+)/g, (_, key: string) =>
+        encodeURIComponent(params?.[key] ?? ""),
+      );
+      const query = new URLSearchParams(
+        Object.entries(search ?? {}).filter(
+          (entry): entry is [string, string] => entry[1] !== undefined,
+        ),
+      ).toString();
+      return <a ref={ref} href={`${pathname}${query ? `?${query}` : ""}`} {...props} />;
+    }),
+    notFound: () => ({ notFound: true }),
+  };
+});
 
 async function loadRoute() {
   return (await import("../routes/user/$handle")).Route as unknown as {
@@ -178,6 +195,56 @@ describe("user profile route", () => {
     expect(within(menu).getByText("User")).toBeTruthy();
     expect(within(menu).queryByText("owner", { exact: true })).toBeNull();
     expect(within(menu).queryByText("admin", { exact: true })).toBeNull();
+    const items = within(menu).getAllByRole("menuitem");
+    expect(items.map((item) => item.getAttribute("href"))).toEqual(["/user/owner", "/user/nvidia"]);
+    expect(items.every((item) => item.getAttribute("data-slot") === "dropdown-menu-item")).toBe(
+      true,
+    );
+  });
+
+  it("moves keyboard focus through member links and restores the trigger on Escape", async () => {
+    const fallback = queryMock.getMockImplementation();
+    queryMock.mockImplementation((query, args) => {
+      if (getFunctionName(query) === "publishers:listMembers") {
+        return {
+          publisher,
+          members: ["Alpha", "Beta", "Gamma"].map((name) => ({
+            role: "publisher",
+            user: {
+              _id: `users:${name}`,
+              handle: name.toLowerCase(),
+              displayName: name,
+              image: null,
+              official: false,
+            },
+          })),
+        };
+      }
+      return fallback?.(query, args);
+    });
+    const route = await loadRoute();
+    const Component = route.__config.component as ComponentType;
+    render(<Component />);
+
+    const trigger = screen.getByRole("button", { name: "Show 3 members" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    const menu = await screen.findByRole("menu", { name: "Show 3 members" });
+    const alpha = within(menu).getByRole("menuitem", { name: "Alpha" });
+    const beta = within(menu).getByRole("menuitem", { name: "Beta" });
+    const gamma = within(menu).getByRole("menuitem", { name: "Gamma" });
+    await waitFor(() => expect(document.activeElement).toBe(alpha));
+    fireEvent.keyDown(alpha, { key: "ArrowDown" });
+    await waitFor(() => expect(document.activeElement).toBe(beta));
+    fireEvent.keyDown(beta, { key: "End" });
+    await waitFor(() => expect(document.activeElement).toBe(gamma));
+    fireEvent.keyDown(gamma, { key: "Home" });
+    await waitFor(() => expect(document.activeElement).toBe(alpha));
+    fireEvent.keyDown(alpha, { key: "b" });
+    await waitFor(() => expect(document.activeElement).toBe(beta));
+    fireEvent.keyDown(beta, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 
   it.each([undefined, null])("renders the profile while members are %s", async (members) => {

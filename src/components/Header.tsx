@@ -20,7 +20,14 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type ComponentPropsWithRef,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { api } from "../../convex/_generated/api";
 import {
   emitPublicSearchSubmission,
@@ -869,7 +876,8 @@ function HeaderNavTab({
   className,
   item,
   pathname,
-}: {
+  ...anchorProps
+}: Omit<ComponentPropsWithRef<"a">, "href" | "children"> & {
   className: string;
   item: HeaderNavItem;
   pathname: string;
@@ -879,6 +887,7 @@ function HeaderNavTab({
   if (item.href) {
     return (
       <a
+        {...anchorProps}
         href={item.href}
         className={className}
         data-status={isActiveByPrefix ? "active" : undefined}
@@ -890,6 +899,7 @@ function HeaderNavTab({
 
   return (
     <Link
+      {...anchorProps}
       to={item.to}
       className={className}
       search={(item.search ?? {}) as never}

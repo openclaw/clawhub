@@ -323,23 +323,27 @@ function PublisherProfileMemberMenuRow({
   const name = entry.user.displayName ?? entry.user.handle ?? "User";
 
   return (
-    <Link
-      to="/user/$handle"
-      params={{ handle: entry.user.handle ?? publisherHandle }}
-      className="publisher-profile-member-menu-row"
-    >
-      <MarketplaceIcon kind="user" label={name} imageUrl={entry.user.image} size="xs" />
-      <span
-        className={`publisher-profile-member-menu-copy${showRole ? "" : " publisher-profile-member-menu-copy-single"}`}
+    <DropdownMenuItem asChild>
+      <Link
+        to="/user/$handle"
+        params={{ handle: entry.user.handle ?? publisherHandle }}
+        className="publisher-profile-member-menu-row"
       >
-        <span className="publisher-profile-member-menu-name">
-          {name}
-          {entry.user.official ? <OfficialBadge /> : null}
+        <MarketplaceIcon kind="user" label={name} imageUrl={entry.user.image} size="xs" />
+        <span
+          className={`publisher-profile-member-menu-copy${showRole ? "" : " publisher-profile-member-menu-copy-single"}`}
+        >
+          <span className="publisher-profile-member-menu-name">
+            {name}
+            {entry.user.official ? <OfficialBadge /> : null}
+          </span>
+          {showRole ? (
+            <span className="publisher-profile-member-menu-role">{entry.role}</span>
+          ) : null}
         </span>
-        {showRole ? <span className="publisher-profile-member-menu-role">{entry.role}</span> : null}
-      </span>
-      <ArrowRight size={14} aria-hidden="true" className="publisher-profile-member-menu-arrow" />
-    </Link>
+        <ArrowRight size={14} aria-hidden="true" className="publisher-profile-member-menu-arrow" />
+      </Link>
+    </DropdownMenuItem>
   );
 }
 
@@ -391,13 +395,12 @@ function PublisherProfileMembers({
       >
         <div className="publisher-profile-members-menu-list">
           {members.map((entry) => (
-            <DropdownMenuItem key={`${entry.user._id}:${entry.role}`} asChild>
-              <PublisherProfileMemberMenuRow
-                entry={entry}
-                publisherHandle={publisherHandle}
-                showRole={showMemberRoles}
-              />
-            </DropdownMenuItem>
+            <PublisherProfileMemberMenuRow
+              key={`${entry.user._id}:${entry.role}`}
+              entry={entry}
+              publisherHandle={publisherHandle}
+              showRole={showMemberRoles}
+            />
           ))}
         </div>
       </DropdownMenuContent>
