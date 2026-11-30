@@ -1,8 +1,8 @@
 import { ConvexError } from "convex/values";
 import { internal } from "../_generated/api";
 import type { ActionCtx } from "../_generated/server";
-import { collectFeaturedEvidence } from "../featuredIntelligence";
 import { renderFeaturedEvidence, type FeaturedEvidence } from "./featuredIntelligence";
+import { collectFeaturedEvidence } from "./featuredIntelligenceRead";
 import { readReport } from "./searchInsightRead";
 import type { SearchCurrentResult, SearchInsightReport } from "./searchInsights";
 import type { ReportRequest } from "./searchReportContract";

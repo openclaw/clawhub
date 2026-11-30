@@ -110,6 +110,7 @@ import type * as lib_embeddings from "../lib/embeddings.js";
 import type * as lib_endorAnalysis from "../lib/endorAnalysis.js";
 import type * as lib_experimentalTemplates from "../lib/experimentalTemplates.js";
 import type * as lib_featuredIntelligence from "../lib/featuredIntelligence.js";
+import type * as lib_featuredIntelligenceRead from "../lib/featuredIntelligenceRead.js";
 import type * as lib_featuredPolicy from "../lib/featuredPolicy.js";
 import type * as lib_featuredSelections from "../lib/featuredSelections.js";
 import type * as lib_fileValidators from "../lib/fileValidators.js";
@@ -498,6 +499,7 @@ declare const fullApi: ApiFromModules<{
   "lib/endorAnalysis": typeof lib_endorAnalysis;
   "lib/experimentalTemplates": typeof lib_experimentalTemplates;
   "lib/featuredIntelligence": typeof lib_featuredIntelligence;
+  "lib/featuredIntelligenceRead": typeof lib_featuredIntelligenceRead;
   "lib/featuredPolicy": typeof lib_featuredPolicy;
   "lib/featuredSelections": typeof lib_featuredSelections;
   "lib/fileValidators": typeof lib_fileValidators;
