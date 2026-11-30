@@ -43,7 +43,7 @@ import {
   filterIgnoredPackageFiles,
   normalizePackageUploadFiles,
 } from "../../lib/packageUpload";
-import { derivePluginPrefill, listPrefilledFields } from "../../lib/pluginPublishPrefill";
+import { derivePluginPrefill } from "../../lib/pluginPublishPrefill";
 import { buildPluginDetailHref, displayPluginPackageName } from "../../lib/pluginRoutes";
 import { buildReadmeAssetBaseUrl } from "../../lib/readmeAssetBaseUrl";
 import { expandFilesWithReport } from "../../lib/uploadFiles";
@@ -213,7 +213,6 @@ export function PublishPluginRoute() {
   const [files, setFiles] = useState<File[]>([]);
   const [packageSourceKind, setPackageSourceKind] = useState<PackagePickSource | null>(null);
   const [ignoredPaths, setIgnoredPaths] = useState<string[]>([]);
-  const [detectedPrefillFields, setDetectedPrefillFields] = useState<string[]>([]);
   const [readmeAssetReport, setReadmeAssetReport] =
     useState<RelativeReadmeAssetReport>(EMPTY_README_ASSET_REPORT);
   const [codePluginFieldIssues, setCodePluginFieldIssues] = useState<string[]>([]);
@@ -237,10 +236,6 @@ export function PublishPluginRoute() {
   const normalizedPaths = useMemo(
     () => normalizePackageUploadFiles(files).map((entry) => entry.path),
     [files],
-  );
-  const normalizedPathSet = useMemo(
-    () => new Set(normalizedPaths.map((path) => path.toLowerCase())),
-    [normalizedPaths],
   );
   const oversizedFiles = useMemo(
     () => files.filter((file) => file.size > MAX_PUBLISH_FILE_BYTES),
@@ -385,7 +380,6 @@ export function PublishPluginRoute() {
     setSubmittedPlugin(null);
     setReadmeAssetReport(await scanReadmeRelativeAssets(filtered.files));
     const prefill = await derivePluginPrefill(normalized);
-    setDetectedPrefillFields(listPrefilledFields(prefill));
     setCodePluginFieldIssues(prefill.missingRequiredFields ?? []);
     if (prefill.family === "code-plugin") setFamily(prefill.family);
     if (prefill.name) setName(prefill.name);
@@ -400,7 +394,6 @@ export function PublishPluginRoute() {
     setFiles([]);
     setPackageSourceKind(null);
     setIgnoredPaths([]);
-    setDetectedPrefillFields([]);
     setCodePluginFieldIssues([]);
     invalidateChangelog();
     // Without this reset the README warning Badge keeps showing the previous
@@ -574,10 +567,8 @@ export function PublishPluginRoute() {
           files={files}
           totalBytes={totalBytes}
           normalizedPaths={normalizedPaths}
-          normalizedPathSet={normalizedPathSet}
           selectedSourceKind={packageSourceKind}
           ignoredPaths={ignoredPaths}
-          detectedPrefillFields={detectedPrefillFields}
           family={family}
           validationError={validationError}
           codePluginFieldIssues={codePluginFieldIssues}

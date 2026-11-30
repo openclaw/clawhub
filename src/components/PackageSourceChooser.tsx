@@ -110,10 +110,8 @@ export function PackageSourceChooser(props: {
   files: File[];
   totalBytes: number;
   normalizedPaths: string[];
-  normalizedPathSet: Set<string>;
   selectedSourceKind: PackagePickSource | null;
   ignoredPaths: string[];
-  detectedPrefillFields: string[];
   family: "code-plugin" | "bundle-plugin";
   validationError: string | null;
   codePluginFieldIssues: string[];
