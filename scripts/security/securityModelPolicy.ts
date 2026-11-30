@@ -39,6 +39,17 @@ export function securityScannerEnvironment(env: NodeJS.ProcessEnv): NodeJS.Proce
   return settings;
 }
 
+// Host-installed skill scanners do not inherit the ClawScan runtime image's ENV.
+// Keep the pre-upgrade worker limits; historical diagnostic runs keep their own settings.
+export function workerScannerEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return {
+    ...securityScannerEnvironment(env),
+    SKILLSPECTOR_TP4_MAX_BATCHES: "64",
+    SKILLSPECTOR_TP4_BOUNDED_APPLICABILITY: "1",
+    SKILLSPECTOR_MAX_WORKFLOW_SECONDS: "600",
+  };
+}
+
 // ClawScan's command is execution metadata; result.model is model-authored JSON,
 // not provider provenance. Keep legacy artifacts without execution metadata unknown.
 export function configuredClawScanJudgeModel(judge: Record<string, unknown> | undefined) {
