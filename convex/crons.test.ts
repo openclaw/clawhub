@@ -204,14 +204,11 @@ describe("crons", () => {
     expect(mocks.cron).not.toHaveBeenCalled();
   });
 
-  it("checks the Pacific weekly release at the top of each hour and retains bounded delivery history", async () => {
+  it("does not schedule weekly search digests but retains bounded delivery history", async () => {
     await import("./crons");
-    expect(mocks.cron).toHaveBeenCalledWith(
-      "search-weekly-digest",
-      "0 * * * *",
-      mocks.searchWeeklyTick,
-      {},
-    );
+    for (const register of [mocks.cron, mocks.interval]) {
+      expect(register.mock.calls.map(([, , ref]) => ref)).not.toContain(mocks.searchWeeklyTick);
+    }
     expect(mocks.interval).toHaveBeenCalledWith(
       "search-report-retention-prune",
       { hours: 1 },
