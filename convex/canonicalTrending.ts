@@ -1203,6 +1203,19 @@ export const getReadyNativeSnapshotInternal = internalQuery({
   },
 });
 
+// Call only after the snapshot passed the English check. A changed listing must
+// still qualify live; an identical title and summary would classify identically.
+function liveListingIsEnglish(
+  card: Doc<"canonicalTrendingItems">["card"],
+  displayName: string,
+  summary: string | undefined,
+) {
+  return (
+    (card.displayName === displayName && card.summary === (summary ?? null)) ||
+    isEnglishTrendingText(displayName, summary)
+  );
+}
+
 export const getPageInternal = internalQuery({
   args: {
     cursor: v.union(v.string(), v.null()),
@@ -1282,27 +1295,31 @@ export const getPageInternal = internalQuery({
       Doc<"canonicalTrendingItems"> & { categories?: string[]; digest?: Doc<"skillSearchDigest"> }
     > = [];
     let nextOffset = offset;
+    let batchSize = args.limit;
     while (
       emittedBefore + visibleRows.length < visibleTotal &&
       visibleRows.length < args.limit &&
       nextOffset < snapshot.totalItems
     ) {
-      const batchSize = Math.min(100, snapshot.totalItems - nextOffset);
+      // Keep the existing positional range (including gaps), but hydrate only
+      // the rows needed for this page when the snapshot is still fully visible.
+      const windowEnd = Math.min(nextOffset + 100, snapshot.totalItems);
       const rows = await ctx.db
         .query("canonicalTrendingItems")
         .withIndex("by_snapshot_id_and_position", (q) =>
           q
             .eq("snapshotId", snapshot.snapshotId)
             .gte("position", nextOffset)
-            .lt("position", nextOffset + batchSize),
+            .lt("position", windowEnd),
         )
-        .take(batchSize);
+        .take(Math.min(batchSize, windowEnd - nextOffset));
       if (rows.length === 0) break;
       // Reuse the live visibility read for taxonomy and publisher identity.
       const liveRows = await Promise.all(
         rows.map(async (row) => {
-          if (!isEnglishTrendingText(row.card.displayName, row.card.summary)) return null;
           const sourceRef = row.sourceRef;
+          if (sourceRef.kind === "skills-sh" && !skillsShPublicCatalogEnabled) return null;
+          if (!isEnglishTrendingText(row.card.displayName, row.card.summary)) return null;
           if (sourceRef.kind === "clawhub") {
             const digest = await ctx.db
               .query("skillSearchDigest")
@@ -1311,22 +1328,22 @@ export const getPageInternal = internalQuery({
             return digest &&
               !shouldExcludeSkillFromPublicBrowse(digest) &&
               digest.publicVersion?.status === "available" &&
-              isEnglishTrendingText(digest.displayName, digest.summary)
+              liveListingIsEnglish(row.card, digest.displayName, digest.summary)
               ? { digest, categories: resolveStoredSkillCategories(digest) }
               : null;
           }
-          if (!skillsShPublicCatalogEnabled) return null;
           const digest = await ctx.db
             .query("skillsShMirrorDigests")
             .withIndex("by_external_id", (q) => q.eq("externalId", sourceRef.externalId))
             .unique();
           return digest &&
             isPublicSkillsShMirrorDigest(digest) &&
-            isEnglishTrendingText(digest.displayName, digest.searchSummary)
+            liveListingIsEnglish(row.card, digest.displayName, digest.searchSummary)
             ? { categories: getMirrorBrowseCategories(digest) ?? [] }
             : null;
         }),
       );
+      const before = visibleRows.length;
       for (let index = 0; index < rows.length; index += 1) {
         const row = rows[index]!;
         nextOffset = row.position + 1;
@@ -1334,6 +1351,15 @@ export const getPageInternal = internalQuery({
         if (live) visibleRows.push({ ...row, ...live });
         if (visibleRows.length >= args.limit) break;
       }
+      // Backfill sparse pages without walking a long revoked prefix one row at
+      // a time. Neither the scan size nor filtered rows advance the public rank.
+      const gained = visibleRows.length - before;
+      batchSize = Math.min(
+        100,
+        gained
+          ? Math.ceil(((args.limit - visibleRows.length) * rows.length) / gained)
+          : batchSize * 2,
+      );
     }
     const emitted = emittedBefore + visibleRows.length;
     const items = await Promise.all(

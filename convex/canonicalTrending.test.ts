@@ -3,6 +3,7 @@
 import { convexTest } from "convex-test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import { CANONICAL_TRENDING_RANKING_VERSION } from "./lib/canonicalTrending";
 import { getCompletedRolling24HourWindow } from "./lib/skillHourlyStats";
 import schema from "./schema";
@@ -291,6 +292,73 @@ describe("canonical Trending snapshot storage", () => {
       ).resolves.toMatchObject({ status: "ok", page: { items: [], nextCursor: null } });
     },
   );
+
+  it("reads one live digest per card on a full first page, and backfills edited cards", async () => {
+    const t = convexTest(schema, modules);
+    const now = Date.now();
+    const snapshotId = "skills-page-budget";
+    const items = [];
+    const digests: Id<"skillSearchDigest">[] = [];
+    for (let position = 0; position < 45; position++) {
+      const slug = `document-search-${position}`;
+      const source = await insertEligibleNativeSource(t, slug);
+      digests.push(source.digestId);
+      items.push({
+        position,
+        card: nativeCard(`clawhub:${slug}`, 45 - position),
+        sourceRef: { kind: "clawhub" as const, skillId: source.skillId },
+        lane: "clawhub-trending" as const,
+      });
+    }
+    await t.mutation(internal.canonicalTrending.startSnapshotInternal, {
+      snapshotId,
+      generatedAt: now,
+      expiresAt: now + 60_000,
+      windowStartDay: 40,
+      windowEndDay: 40,
+    });
+    await t.mutation(internal.canonicalTrending.writeItemsInternal, { snapshotId, items });
+    await t.mutation(internal.canonicalTrending.finalizeSnapshotInternal, {
+      snapshotId,
+      completedAt: now,
+      totalItems: items.length,
+      sourceCounts: { clawhubTrending: items.length, clawhubRising: 0, skillsShTrending: 0 },
+      operations: { documentsRead: 0, documentsWritten: items.length + 1, functionCalls: 3 },
+    });
+    const args = { cursor: null, limit: 20, now };
+    const { result: fullPage, reads } = await t.query(async (ctx) => {
+      const result = await ctx.runQuery(internal.canonicalTrending.getPageInternal, args);
+      return { result, reads: (await ctx.meta.getTransactionMetrics()).documentsRead.used };
+    });
+    if (fullPage.status !== "ok") throw Error("Expected full first page");
+    expect(fullPage.page.items.map((card) => card.id)).toEqual(
+      items.slice(0, 20).map(({ card }) => card.id),
+    );
+    // One snapshot, 20 snapshot rows, and 20 live digests; no shelf lookahead.
+    expect(reads).toBe(41);
+
+    await t.run(async (ctx) => {
+      await ctx.db.patch(digests[0], { softDeletedAt: now });
+      // Identical summaries do not excuse a listing whose title changed language.
+      await ctx.db.patch(digests[1], { displayName: "中文研究助手" });
+      await ctx.db.patch(digests[2], { categories: ["research"] });
+    });
+    const first = await t.query(internal.canonicalTrending.getPageInternal, args);
+    if (first.status !== "ok" || !first.page.nextCursor) throw Error("Expected continuation");
+    expect(first.page.items.map((card) => card.id)).toEqual(
+      items.slice(2, 22).map(({ card }) => card.id),
+    );
+    expect(first.page.items[0]).toMatchObject({ rank: 1, categories: ["research"] });
+    const second = await t.query(internal.canonicalTrending.getPageInternal, {
+      ...args,
+      cursor: first.page.nextCursor,
+    });
+    if (second.status !== "ok") throw Error("Expected next page");
+    expect(second.page.items.map((card) => card.id)).toEqual(
+      items.slice(22, 42).map(({ card }) => card.id),
+    );
+    expect(second.page.items[0].rank).toBe(21);
+  });
 
   it("selects the newest completed Trending run even when no digest references it", async () => {
     const t = convexTest(schema, modules);
