@@ -355,6 +355,66 @@ describe("plugins publish route", () => {
     });
   });
 
+  it("retains metadata across clear and publishes only the replacement package", async () => {
+    renderPublishRoute();
+    uploadCodePluginPackage(
+      {
+        name: "first-plugin",
+        displayName: "First Plugin",
+        version: "1.0.0",
+        repository: "https://github.com/openclaw/first-plugin.git",
+      },
+      "first-plugin",
+      "# First package",
+    );
+
+    await waitFor(() => {
+      expect(screen.getByDisplayValue("First Plugin")).toBeTruthy();
+      expect(screen.getByDisplayValue("openclaw/first-plugin")).toBeTruthy();
+      expect(screen.getByText("README")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByPlaceholderText("Full commit SHA"), {
+      target: { value: "abc123" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Clear package" }));
+
+    expect(screen.getByText("Drop a plugin file or folder here.")).toBeTruthy();
+    expect(screen.queryByText("README")).toBeNull();
+    expect(screen.queryByPlaceholderText("Plugin name")).toBeNull();
+    expect(publishRelease).not.toHaveBeenCalled();
+
+    uploadCodePluginPackage({ name: "replacement-plugin", version: "2.0.0" }, "replacement");
+    await waitFor(() => {
+      expect(screen.getByDisplayValue("replacement-plugin")).toBeTruthy();
+      expect(screen.getByDisplayValue("2.0.0")).toBeTruthy();
+      expect(screen.getByDisplayValue("First Plugin")).toBeTruthy();
+      expect(screen.getByDisplayValue("openclaw/first-plugin")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Replace package" })).toBeTruthy();
+      expect(screen.getByText("Package manifest")).toBeTruthy();
+      expect(screen.getByText("Plugin manifest")).toBeTruthy();
+    });
+    expect(screen.queryByText("README")).toBeNull();
+    expect(screen.queryByText("Missing metadata")).toBeNull();
+    expect(screen.getByDisplayValue("abc123")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Publish plugin" }));
+    await waitFor(() => expect(publishRelease).toHaveBeenCalledTimes(1));
+    expect(generateUploadUrl).toHaveBeenCalledTimes(2);
+    expect(publishRelease).toHaveBeenCalledWith({
+      payload: expect.objectContaining({
+        name: "replacement-plugin",
+        displayName: "First Plugin",
+        version: "2.0.0",
+        family: "code-plugin",
+        source: expect.objectContaining({ repo: "openclaw/first-plugin", commit: "abc123" }),
+        files: [
+          expect.objectContaining({ path: "package.json" }),
+          expect.objectContaining({ path: "openclaw.plugin.json" }),
+        ],
+      }),
+    });
+  });
+
   it("links a newly staged first plugin release to its canonical listing", async () => {
     publishRelease.mockResolvedValueOnce({
       ok: true,

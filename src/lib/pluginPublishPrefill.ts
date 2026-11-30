@@ -151,16 +151,3 @@ export async function derivePluginPrefill(
       : undefined,
   };
 }
-
-export function listPrefilledFields(prefill: PluginPublishPrefill) {
-  const fields: string[] = [];
-  if (prefill.family) fields.push("package type");
-  if (prefill.name) fields.push("plugin name");
-  if (prefill.displayName) fields.push("display name");
-  if (prefill.version) fields.push("version");
-  if (prefill.sourceRepo) fields.push("source repo");
-  if (prefill.compatibility) fields.push("compatibility");
-  if (prefill.bundleFormat) fields.push("bundle format");
-  if (prefill.hostTargets) fields.push("host targets");
-  return fields;
-}
