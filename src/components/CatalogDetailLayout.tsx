@@ -78,9 +78,17 @@ export function CatalogDetailBreadcrumb({
   );
 }
 
-export function CatalogDetailFact({ label, children }: { label: ReactNode; children: ReactNode }) {
+export function CatalogDetailFact({
+  label,
+  children,
+  wide = false,
+}: {
+  label: ReactNode;
+  children: ReactNode;
+  wide?: boolean;
+}) {
   return (
-    <dl className="catalog-detail__fact">
+    <dl className={cn("catalog-detail__fact", wide && "catalog-detail__fact--wide")}>
       <dt>{label}</dt>
       <dd>{children}</dd>
     </dl>

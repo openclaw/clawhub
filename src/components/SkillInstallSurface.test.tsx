@@ -32,7 +32,8 @@ describe("skill install commands", () => {
       </TooltipProvider>,
     );
 
-    expect(screen.getByRole("heading", { name: "Install" })).toBeTruthy();
+    const install = screen.getByRole("article", { name: "Install" });
+    expect(within(install).queryByRole("heading", { name: "Install" })).toBeNull();
     expect(screen.getByText("openclaw skills install")).toBeTruthy();
     expect(screen.getByText("@steipete/weather")).toBeTruthy();
     expect(document.querySelector(".skill-install-command-verb")?.textContent).toBe(

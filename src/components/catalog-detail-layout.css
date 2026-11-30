@@ -124,9 +124,9 @@
 }
 .catalog-detail__content {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 248px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
-  gap: 64px;
+  gap: 32px 40px;
 }
 .catalog-detail__main,
 .catalog-detail__sidebar {
@@ -151,12 +151,14 @@
 .catalog-detail__sidebar .skill-install-command-card {
   padding-inline: 0;
 }
-.catalog-detail__sidebar .skill-install-panel-title {
-  font-family: inherit;
-  font-size: 14.5px;
-  font-weight: 600;
-  line-height: 1.4;
-  letter-spacing: normal;
+.catalog-detail__facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 24px;
+  min-width: 0;
+}
+.catalog-detail__fact--wide {
+  grid-column: 1 / -1;
 }
 .catalog-detail__fact {
   display: flex;
@@ -201,13 +203,8 @@
     padding-top: 22px;
     border-top: 1px solid var(--detail-rule);
   }
-  .catalog-detail__sidebar:has(> .catalog-detail__fact) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 18px 16px;
-  }
-  .catalog-detail__sidebar > :not(.catalog-detail__fact),
-  .catalog-detail__fact:has(a[href*="security-audit"]) {
-    grid-column: 1 / -1;
+  .catalog-detail__facts {
+    column-gap: 16px;
   }
 }
 @container (max-width: 560px) {

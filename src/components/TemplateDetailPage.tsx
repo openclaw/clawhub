@@ -212,37 +212,39 @@ export function TemplateDetailPage({
         sidebar={
           <>
             {installSurface}
-            <CatalogDetailFact label={<DetailSecuritySummaryLabel />}>
-              <DetailSecuritySummary
-                auditHref={auditHref}
-                llmAnalysis={llmAnalysis}
-                githubScanStatus={display?.security.verdict ?? "Unavailable"}
-                description={
-                  display?.security.overview ||
-                  llmAnalysis?.summary ||
-                  "No completed security audit is available for this release."
-                }
-              />
-            </CatalogDetailFact>
-            <CatalogDetailFact label="Version">
-              {pkg.latestVersion ?? "Not available"}
-            </CatalogDetailFact>
-            <CatalogDetailFact label="Updated">{releaseDate(pkg.updatedAt)}</CatalogDetailFact>
-            <CatalogDetailFact label="Published">{releaseDate(pkg.createdAt)}</CatalogDetailFact>
-            {pkg.stats?.downloads !== undefined && (
-              <CatalogDetailFact label="Downloads">
-                {formatCompactStat(pkg.stats.downloads)}
+            <div className="catalog-detail__facts" role="group" aria-label="Template metadata">
+              <CatalogDetailFact label={<DetailSecuritySummaryLabel />} wide>
+                <DetailSecuritySummary
+                  auditHref={auditHref}
+                  llmAnalysis={llmAnalysis}
+                  githubScanStatus={display?.security.verdict ?? "Unavailable"}
+                  description={
+                    display?.security.overview ||
+                    llmAnalysis?.summary ||
+                    "No completed security audit is available for this release."
+                  }
+                />
               </CatalogDetailFact>
-            )}
-            {categories.length > 0 && (
-              <CatalogDetailFact label="Categories">
-                {categories.map((category) => (
-                  <span key={category} className="template-catalog-category">
-                    {category}
-                  </span>
-                ))}
+              <CatalogDetailFact label="Version">
+                {pkg.latestVersion ?? "Not available"}
               </CatalogDetailFact>
-            )}
+              <CatalogDetailFact label="Updated">{releaseDate(pkg.updatedAt)}</CatalogDetailFact>
+              <CatalogDetailFact label="Published">{releaseDate(pkg.createdAt)}</CatalogDetailFact>
+              {pkg.stats?.downloads !== undefined && (
+                <CatalogDetailFact label="Downloads">
+                  {formatCompactStat(pkg.stats.downloads)}
+                </CatalogDetailFact>
+              )}
+              {categories.length > 0 && (
+                <CatalogDetailFact label="Categories">
+                  {categories.map((category) => (
+                    <span key={category} className="template-catalog-category">
+                      {category}
+                    </span>
+                  ))}
+                </CatalogDetailFact>
+              )}
+            </div>
           </>
         }
       >

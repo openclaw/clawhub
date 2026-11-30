@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useState } from "react";
 import type { Id } from "../../convex/_generated/dataModel";
 import { emitAnalytics } from "../lib/analyticsEvents";
 import { InstallCopyButton } from "./InstallCopyButton";
@@ -97,7 +97,6 @@ export function InstallCommandCard({
   cliCopyAriaLabel = "Copy OpenClaw CLI command",
   secondaryInstall,
 }: InstallCommandCardProps) {
-  const headingId = useId();
   type InstallTab = "desktop" | "cli" | "skills" | "prompt";
   // CLI opens first: released desktop apps do not all handle the app link yet.
   const [selectedInstallTab, setActiveInstallTab] = useState<InstallTab>("cli");
@@ -147,11 +146,8 @@ export function InstallCommandCard({
   );
 
   return (
-    <article className="skill-install-command-card" aria-labelledby={headingId}>
+    <article className="skill-install-command-card" aria-label="Install">
       <div className="skill-install-command-header">
-        <h3 id={headingId} className="skill-install-panel-title">
-          Install
-        </h3>
         <div className="skill-install-tab-toggle" role="group" aria-label="Install option">
           <button
             type="button"
