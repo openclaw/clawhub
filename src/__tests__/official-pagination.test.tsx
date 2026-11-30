@@ -135,6 +135,50 @@ it("keeps the same official route input when search loads a new first page", asy
   expect((input as HTMLInputElement).value).toBe("new");
 });
 
+it("ignores an old search observer callback and paginates the current search", async () => {
+  queryMock.mockImplementation((_reference, args) =>
+    Promise.resolve(
+      page(
+        `${args.query}-${args.paginationOpts.cursor ? "second" : "first"}`,
+        args.paginationOpts.cursor ? null : `${args.query}:1`,
+      ),
+    ),
+  );
+  const router = officialRouter();
+  render(<RouterProvider router={router} />);
+  await screen.findByText("old-first");
+  const oldObserver = observers.at(-1)!;
+
+  await act(async () => router.navigate({ to: "/official", search: { q: "new" } }));
+  await screen.findByText("new-first");
+  const calls = queryMock.mock.calls.length;
+  await act(async () =>
+    oldObserver.callback(
+      [{ isIntersecting: true } as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    ),
+  );
+  expect(queryMock).toHaveBeenCalledTimes(calls);
+  expect(screen.queryByText("old-second")).toBeNull();
+
+  await act(async () =>
+    observers
+      .at(-1)!
+      .callback(
+        [{ isIntersecting: true } as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      ),
+  );
+  await screen.findByText("new-second");
+  expect(
+    Array.from(
+      document.querySelectorAll(".publisher-directory-list > div"),
+      (row) => row.textContent,
+    ),
+  ).toEqual(["new-first", "new-second"]);
+  expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+});
+
 it("rejects an old pagination response after the router publishes a new query", async () => {
   const oldPage = pendingPage();
   queryMock.mockImplementation((_reference, args) =>

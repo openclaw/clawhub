@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Pagination: ignore callbacks and requests from previous audit tabs or catalog searches so stale pages cannot mix into the current results.
+
 - Navigation: restore keyboard focus and selection in publisher member menus and the header's More menu.
 
 - Plugin validation: hide native package-entry warnings on bundle plugins, including retained findings from older scans. Applicable findings and scan history remain available.
