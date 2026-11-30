@@ -6,6 +6,7 @@ import type {
   ApiV1PackageVersionListResponse,
   PackageCompatibility,
   PackageFamily,
+  PackageListItem as WirePackageListItem,
   PackageEndorAnalysis,
   PluginManifestSummary,
   PackageVerificationSummary,
@@ -32,33 +33,10 @@ export type PackageListItem<
     | "skill"
     | "code-plugin"
     | "bundle-plugin",
-> = {
-  name: string;
-  displayName: string;
+> = Omit<WirePackageListItem, "family" | "verificationTier"> & {
   family: Family;
-  runtimeId?: string | null;
-  channel: "official" | "community" | "private";
-  isOfficial: boolean;
-  summary?: string | null;
-  icon?: string | null;
   iconAssetUrl?: string;
-  ownerHandle?: string | null;
-  ownerImage?: string | null;
-  ownerOfficial?: boolean;
-  createdAt: number;
-  updatedAt: number;
-  latestVersion?: string | null;
-  categories?: string[];
-  topics?: string[];
-  featuredAt?: number;
-  trending24h?: { downloads: number; installs: number; windowStart: number; windowEnd: number };
   verificationTier?: string | null;
-  stats?: {
-    downloads: number;
-    installs: number;
-    stars: number;
-    versions: number;
-  };
 };
 
 export type PackageDetailResponse = ApiV1PackageResponse & {
