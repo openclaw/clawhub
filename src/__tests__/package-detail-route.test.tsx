@@ -9,7 +9,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   fetchPackageDetail,
   fetchPackageFile,
-  fetchPackageReadme,
   fetchPackageVersion,
   fetchPackageVersions,
   type PackageDetailResponse,
@@ -126,7 +125,6 @@ vi.mock("sonner", () => ({
 vi.mock("../lib/packageApi", () => ({
   fetchPackageDetail: vi.fn(),
   fetchPackageFile: vi.fn(),
-  fetchPackageReadme: vi.fn(),
   fetchPackageVersion: vi.fn(),
   fetchPackageVersions: vi.fn(),
   isRateLimitedPackageApiError: (error: unknown) => isRateLimitedPackageApiErrorMock(error),
@@ -194,11 +192,12 @@ describe("plugin detail route", () => {
     window.history.replaceState(null, "", pathnameMock);
     vi.mocked(fetchPackageDetail).mockReset();
     vi.mocked(fetchPackageFile).mockReset();
-    vi.mocked(fetchPackageReadme).mockReset();
     vi.mocked(fetchPackageVersion).mockReset();
     vi.mocked(fetchPackageVersions).mockReset();
     vi.mocked(fetchPackageVersions).mockResolvedValue(emptyVersions);
-    vi.mocked(fetchPackageFile).mockResolvedValue("# Bundled Skill");
+    vi.mocked(fetchPackageFile).mockImplementation(async (_name, path) =>
+      path === "README.md" ? null : "# Bundled Skill",
+    );
     loaderDataMock = {
       detail: {
         package: {
@@ -2362,8 +2361,8 @@ describe("plugin detail route", () => {
         package: null,
         version: { version: release, createdAt: 1, changelog: "Initial beta", files: [] },
       });
-      vi.mocked(fetchPackageReadme).mockImplementation(async (_name, version) =>
-        version === release ? readme : null,
+      vi.mocked(fetchPackageFile).mockImplementation(async (_name, path, version) =>
+        path === "README.md" && version === release ? readme : null,
       );
 
       loaderDataMock = await route.__config.loader!({ params: { name: "demo-plugin" } });
@@ -2380,20 +2379,20 @@ describe("plugin detail route", () => {
   it("keeps an empty plugin page when no published release exists", async () => {
     const route = await loadRoute();
     vi.mocked(fetchPackageDetail).mockResolvedValueOnce(loaderDataMock.detail);
-    vi.mocked(fetchPackageReadme).mockResolvedValueOnce(null);
+    vi.mocked(fetchPackageFile).mockResolvedValueOnce(null);
 
     const result = await route.__config.loader!({ params: { name: "demo-plugin" } });
 
     expect(result.version).toBeNull();
     expect(result.readme).toBeNull();
     expect(fetchPackageVersion).not.toHaveBeenCalled();
-    expect(fetchPackageReadme).not.toHaveBeenCalled();
+    expect(fetchPackageFile).not.toHaveBeenCalled();
   });
 
   it("keeps plugin details when fallback release discovery is rate limited", async () => {
     const route = await loadRoute();
     vi.mocked(fetchPackageDetail).mockResolvedValueOnce(loaderDataMock.detail);
-    vi.mocked(fetchPackageReadme).mockResolvedValueOnce(null);
+    vi.mocked(fetchPackageFile).mockResolvedValueOnce(null);
     vi.mocked(fetchPackageVersions).mockRejectedValueOnce({ status: 429, retryAfterSeconds: 11 });
 
     const result = await route.__config.loader!({ params: { name: "demo-plugin" } });
@@ -2411,7 +2410,7 @@ describe("plugin detail route", () => {
       params: { name: string };
     }) => Promise<PluginDetailLoaderData>;
     const fetchPackageDetailMock = vi.mocked(fetchPackageDetail);
-    const fetchPackageReadmeMock = vi.mocked(fetchPackageReadme);
+    const fetchPackageFileMock = vi.mocked(fetchPackageFile);
     const fetchPackageVersionMock = vi.mocked(fetchPackageVersion);
 
     fetchPackageDetailMock.mockResolvedValueOnce({
@@ -2431,7 +2430,7 @@ describe("plugin detail route", () => {
       },
       owner: null,
     });
-    fetchPackageReadmeMock.mockRejectedValueOnce({ status: 429, retryAfterSeconds: 11 });
+    fetchPackageFileMock.mockRejectedValueOnce({ status: 429, retryAfterSeconds: 11 });
     fetchPackageVersionMock.mockRejectedValueOnce({ status: 429, retryAfterSeconds: 11 });
 
     const result = await loader({ params: { name: "demo-plugin" } });
@@ -2463,7 +2462,7 @@ describe("plugin detail route", () => {
       owner: null,
     });
     vi.mocked(fetchPackageVersion).mockResolvedValueOnce({ package: null, version: null });
-    vi.mocked(fetchPackageReadme).mockResolvedValueOnce("README");
+    vi.mocked(fetchPackageFile).mockResolvedValueOnce("README");
     const result = await loader({ params: { name: "demo-plugin" } });
 
     expect(result.readme).toBe("README");
@@ -2490,7 +2489,7 @@ describe("plugin detail route", () => {
       owner: null,
     });
     vi.mocked(fetchPackageVersion).mockResolvedValueOnce(latestVersion);
-    vi.mocked(fetchPackageReadme).mockResolvedValueOnce("README");
+    vi.mocked(fetchPackageFile).mockResolvedValueOnce("README");
     const result = await loader({ params: { name: "demo-plugin" } });
 
     expect(result.version).toBe(latestVersion);
@@ -2508,7 +2507,7 @@ describe("plugin detail route", () => {
       params: { name: string };
     }) => Promise<PluginDetailLoaderData>;
     const fetchPackageDetailMock = vi.mocked(fetchPackageDetail);
-    const fetchPackageReadmeMock = vi.mocked(fetchPackageReadme);
+    const fetchPackageFileMock = vi.mocked(fetchPackageFile);
     const fetchPackageVersionMock = vi.mocked(fetchPackageVersion);
 
     fetchPackageDetailMock.mockResolvedValueOnce({
@@ -2528,7 +2527,7 @@ describe("plugin detail route", () => {
       },
       owner: { handle: "openclaw", displayName: "OpenClaw", image: null },
     });
-    fetchPackageReadmeMock.mockResolvedValueOnce("README");
+    fetchPackageFileMock.mockResolvedValueOnce("README");
     fetchPackageVersionMock.mockResolvedValueOnce({ package: null, version: null });
 
     await expect(loader({ params: { name: "matrix" } })).rejects.toEqual({
@@ -2537,7 +2536,7 @@ describe("plugin detail route", () => {
 
     expect(fetchPackageDetailMock).toHaveBeenCalledTimes(1);
     expect(fetchPackageDetailMock).toHaveBeenCalledWith("@openclaw/matrix");
-    expect(fetchPackageReadmeMock).toHaveBeenCalledWith("@openclaw/matrix", "2026.3.22");
+    expect(fetchPackageFileMock).toHaveBeenCalledWith("@openclaw/matrix", "README.md", "2026.3.22");
     expect(fetchPackageVersionMock).toHaveBeenCalledWith("@openclaw/matrix", "2026.3.22");
     expect(fetchPackageVersions).not.toHaveBeenCalled();
   });
@@ -2550,7 +2549,7 @@ describe("plugin detail route", () => {
       params: { name: string };
     }) => Promise<PluginDetailLoaderData>;
     const fetchPackageDetailMock = vi.mocked(fetchPackageDetail);
-    const fetchPackageReadmeMock = vi.mocked(fetchPackageReadme);
+    const fetchPackageFileMock = vi.mocked(fetchPackageFile);
     const fetchPackageVersionMock = vi.mocked(fetchPackageVersion);
 
     fetchPackageDetailMock.mockResolvedValueOnce({
@@ -2570,7 +2569,7 @@ describe("plugin detail route", () => {
       },
       owner: { handle: "openclaw", displayName: "OpenClaw", image: null },
     });
-    fetchPackageReadmeMock.mockResolvedValueOnce("README");
+    fetchPackageFileMock.mockResolvedValueOnce("README");
     fetchPackageVersionMock.mockResolvedValueOnce({ package: null, version: null });
 
     await expect(loader({ params: { name: "anthropic" } })).rejects.toEqual({
@@ -2579,8 +2578,9 @@ describe("plugin detail route", () => {
 
     expect(fetchPackageDetailMock).toHaveBeenCalledTimes(1);
     expect(fetchPackageDetailMock).toHaveBeenCalledWith("@openclaw/anthropic-provider");
-    expect(fetchPackageReadmeMock).toHaveBeenCalledWith(
+    expect(fetchPackageFileMock).toHaveBeenCalledWith(
       "@openclaw/anthropic-provider",
+      "README.md",
       "2026.3.22",
     );
     expect(fetchPackageVersionMock).toHaveBeenCalledWith(
