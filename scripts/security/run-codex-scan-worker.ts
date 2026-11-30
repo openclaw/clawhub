@@ -87,7 +87,11 @@ import {
   type SecurityScanJobHealth,
   type SecurityScanQueueHealth,
 } from "./security-scan-worker-summary";
-import { configuredClawScanJudgeModel, securityScannerEnvironment } from "./securityModelPolicy";
+import {
+  configuredClawScanJudgeModel,
+  securityScannerEnvironment,
+  workerScannerEnvironment,
+} from "./securityModelPolicy";
 import {
   isAdjudicableSkillSpectorResult,
   isUsableSkillSpectorCompleteBundleChild,
@@ -949,7 +953,7 @@ function codexEnv(workspace: string) {
     const value = process.env[key];
     if (value !== undefined) env[key] = value;
   }
-  Object.assign(env, securityScannerEnvironment(process.env));
+  Object.assign(env, workerScannerEnvironment(process.env));
   const codexHome = resolveCodexWorkerHome(process.env, LOCAL_CODEX_HOME);
   if (codexHome) {
     mkdirSync(codexHome, { recursive: true });
