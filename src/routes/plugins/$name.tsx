@@ -69,7 +69,7 @@ import { getOpenClawPackageCandidateNames } from "../../lib/openClawExtensionSlu
 import { buildPublisherProfileHref } from "../../lib/ownerRoute";
 import {
   fetchPackageDetail,
-  fetchPackageReadme,
+  fetchPackageFile,
   fetchPackageVersion,
   fetchPackageVersions,
   getPackageArtifactDownloadPath,
@@ -184,7 +184,9 @@ export async function loadPluginDetail(
     }
     const [version, readme] = await Promise.all([
       releaseVersion ? fetchPackageVersion(resolvedName, releaseVersion) : Promise.resolve(null),
-      releaseVersion ? fetchPackageReadme(resolvedName, releaseVersion) : Promise.resolve(null),
+      releaseVersion
+        ? fetchPackageFile(resolvedName, "README.md", releaseVersion)
+        : Promise.resolve(null),
     ]);
 
     return { detail, version, versions: undefined, readme, rateLimited: null };

@@ -23,7 +23,6 @@ vi.mock("nitro/app", () => ({
 import {
   fetchPackageDetail,
   fetchPackageFile,
-  fetchPackageReadme,
   fetchPackageVersion,
   fetchPackageVersions,
   fetchPluginCatalog,
@@ -141,7 +140,7 @@ describe("package API reads", () => {
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(new Response("lowercase readme", { status: 200 }));
 
-    const result = await fetchPackageReadme("demo-plugin", "1.0.0");
+    const result = await fetchPackageFile("demo-plugin", "README.md", "1.0.0");
 
     expect(result).toBe("lowercase readme");
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -850,7 +849,7 @@ describe("package API reads", () => {
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(new Response("missing", { status: 404 }));
 
-    await expect(fetchPackageReadme("demo-plugin", "1.0.0")).resolves.toBeNull();
+    await expect(fetchPackageFile("demo-plugin", "README.md", "1.0.0")).resolves.toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -860,7 +859,7 @@ describe("package API reads", () => {
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(new Response("pending scan", { status: 423 }));
 
-    await expect(fetchPackageReadme("demo-plugin", "1.0.0")).resolves.toBeNull();
+    await expect(fetchPackageFile("demo-plugin", "README.md", "1.0.0")).resolves.toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -873,7 +872,7 @@ describe("package API reads", () => {
       }),
     );
 
-    await expect(fetchPackageReadme("demo-plugin", "1.0.0")).rejects.toMatchObject({
+    await expect(fetchPackageFile("demo-plugin", "README.md", "1.0.0")).rejects.toMatchObject({
       name: "PackageApiRateLimitError",
       message: "rate limited",
       status: 429,

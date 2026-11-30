@@ -591,27 +591,6 @@ export async function fetchPackageVersion(
   }
 }
 
-export async function fetchPackageReadme(
-  name: string,
-  version?: string | null,
-): Promise<string | null> {
-  const url = await packageApiUrl(`${ApiRoutes.packages}/${encodeURIComponent(name)}/file`);
-  url.searchParams.set("path", "README.md");
-  url.searchParams.set("preview", "1");
-  if (version) url.searchParams.set("version", version);
-  const response = await packageFetch(url, "text/plain");
-  if (response.ok) return await response.text();
-  if (
-    response.status === 403 ||
-    response.status === 404 ||
-    response.status === 415 ||
-    response.status === 423
-  ) {
-    return null;
-  }
-  throw await createPackageApiError(response);
-}
-
 export async function fetchPackageFile(
   name: string,
   path: string,

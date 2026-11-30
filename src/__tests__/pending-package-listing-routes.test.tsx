@@ -22,7 +22,6 @@ const mocks = vi.hoisted(() => ({
   signIn: vi.fn(),
   pending: vi.fn(),
   detail: vi.fn(),
-  readme: vi.fn(),
   file: vi.fn(),
   version: vi.fn(),
 }));
@@ -61,7 +60,6 @@ vi.mock("convex/react", async (importOriginal) => {
 vi.mock("../lib/packageApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/packageApi")>()),
   fetchPackageDetail: mocks.detail,
-  fetchPackageReadme: mocks.readme,
   fetchPackageFile: mocks.file,
   fetchPackageVersion: mocks.version,
 }));
@@ -129,7 +127,6 @@ beforeEach(() => {
   mocks.detail.mockResolvedValue({ package: null, owner: null });
   mocks.file.mockResolvedValue(null);
   mocks.version.mockResolvedValue(null);
-  mocks.readme.mockResolvedValue(null);
   mocks.pending.mockReturnValue(pending);
 });
 afterEach(() => {
@@ -337,10 +334,11 @@ describe.each(["plugin", "template"] as const)("canonical pending %s listing", (
           ? new Error("offline")
           : { ...pending, name: "brief", isAuditEmailRecipient: viewer === "submitter" },
       );
-      mocks.file.mockResolvedValue(
-        '---\n{"schemaVersion":1,"agent":{"id":"brief"}}\n---\n# Published instructions',
+      mocks.file.mockImplementation(async (_name: string, path: string) =>
+        path === "README.md"
+          ? "# Published instructions"
+          : '---\n{"schemaVersion":1,"agent":{"id":"brief"}}\n---\n# Published instructions',
       );
-      mocks.readme.mockResolvedValue("# Published instructions");
       mocks.version.mockResolvedValue({
         version: { version: "0.9.0", files: [], changelog: "Public changelog", createdAt: 1 },
       });
@@ -366,12 +364,11 @@ describe.each(["plugin", "template"] as const)("canonical pending %s listing", (
       const install = within(rail.getByRole("article", { name: "Install" }));
       expect(install.getByRole("button", { name: `Copy ${kind} install command` })).toBeTruthy();
       expect(screen.queryByRole("dialog")).toBeNull();
-      for (const call of [
-        ...mocks.version.mock.calls,
-        ...mocks.readme.mock.calls,
-        ...mocks.file.mock.calls,
-      ]) {
+      for (const call of [...mocks.version.mock.calls, ...mocks.file.mock.calls]) {
         expect(call).toContain("0.9.0");
+      }
+      if (kind === "plugin") {
+        expect(mocks.file).toHaveBeenCalledWith("brief", "README.md", "0.9.0");
       }
     },
   );
@@ -464,7 +461,6 @@ describe.each(["plugin", "template"] as const)("canonical pending %s listing", (
     expect(screen.queryByRole("button", { name: /download|install|add|copy/i })).toBeNull();
     expect(screen.queryByRole("link", { name: /download|install|add/i })).toBeNull();
     expect(mocks.file).not.toHaveBeenCalled();
-    expect(mocks.readme).not.toHaveBeenCalled();
     expect(mocks.version).not.toHaveBeenCalled();
   });
 });
