@@ -590,7 +590,7 @@
   background: color-mix(in srgb, var(--ink) 12%, var(--surface));
 }
 
-.publisher-profile-member-menu-row {
+.publisher-profile-members-menu-list .publisher-profile-member-menu-row {
   display: flex;
   align-items: center;
   gap: 8px;

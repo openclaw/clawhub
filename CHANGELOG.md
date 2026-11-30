@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Navigation: restore keyboard focus and selection in publisher member menus and the header's More menu.
+
 - Plugin validation: hide native package-entry warnings on bundle plugins, including retained findings from older scans. Applicable findings and scan history remain available.
 
 - Scanner qualification: allow the fixed nonpublishing Template check from protected `next` after Test deploys that exact commit. Publication remains main-only, with no new credentials or selectable fixtures.
