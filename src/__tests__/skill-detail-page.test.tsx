@@ -875,7 +875,7 @@ describe("SkillDetailPage", () => {
           slug="weather"
           initialData={{
             ...data,
-            result: { ...data.result, skill: { ...data.result.skill } },
+            result: { ...data.result, skill: { ...data.result.skill! } },
           }}
         />,
       );
@@ -940,7 +940,7 @@ describe("SkillDetailPage", () => {
             ...data,
             result: {
               ...data.result,
-              skill: { ...data.result.skill, slug: "empty-skill" },
+              skill: { ...data.result.skill!, slug: "empty-skill" },
               latestVersion: null,
             },
           }}
@@ -1018,7 +1018,7 @@ describe("SkillDetailPage", () => {
   it("reads only cached publisher SKILL.md even when the GitHub source has a card", async () => {
     setInitialHash("#skill-card");
     const initialData = makeInitialData(true);
-    initialData.result!.skill.githubHasSkillCard = true;
+    initialData.result!.skill!.githubHasSkillCard = true;
     useQueryMock.mockImplementation((_query: unknown, args: unknown) => {
       if (args && typeof args === "object" && "kind" in args && args.kind === "readme") {
         return { path: "skills/github-skill/SKILL.md", text: "# Publisher guide\n\nDeploy it." };
