@@ -83,9 +83,9 @@ export function PluginCatalogRail({
   const blocked =
     pkg.scanStatus === "malicious" || release?.verification?.scanStatus === "malicious";
   return (
-    <div className="plugin-catalog-facts" role="group" aria-label="Plugin metadata">
+    <div className="catalog-detail__facts" role="group" aria-label="Plugin metadata">
       {release || pkg.latestVersion ? (
-        <CatalogDetailFact label={<DetailSecuritySummaryLabel />}>
+        <CatalogDetailFact label={<DetailSecuritySummaryLabel />} wide>
           <DetailSecuritySummary
             auditHref={buildPluginSecurityAuditHref(pkg.name, {
               ownerHandle: ownerHandle ?? pkg.ownerHandle,
@@ -125,9 +125,13 @@ export function PluginCatalogRail({
           </span>
         </CatalogDetailFact>
       ) : null}
-      {repo ? <CatalogDetailFact label="Repository">{repo}</CatalogDetailFact> : null}
+      {repo ? (
+        <CatalogDetailFact label="Repository" wide>
+          {repo}
+        </CatalogDetailFact>
+      ) : null}
       {topics.length || onEditTopics ? (
-        <CatalogDetailFact label="Topics">
+        <CatalogDetailFact label="Topics" wide>
           <span className="plugin-catalog-chips" aria-label="Topics">
             {topics.map((topic) => (
               <a

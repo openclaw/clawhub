@@ -45,13 +45,6 @@
 .skill-catalog-detail .skill-catalog-add:hover {
   background: light-dark(#aa3d2b, #c22e2e);
 }
-.skill-catalog-detail .skill-catalog-facts {
-  display: flex;
-  margin: 0;
-  flex-direction: column;
-  gap: 22px;
-  min-width: 0;
-}
 .skill-catalog-detail .skill-catalog-chip {
   display: inline-flex;
   align-items: center;
@@ -278,18 +271,6 @@
   }
   .catalog-detail__content--with-footer > .catalog-detail__main {
     grid-area: main;
-  }
-}
-@container (max-width:768px) {
-  .skill-catalog-detail .skill-catalog-facts {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 18px 16px;
-  }
-  .skill-catalog-detail
-    .skill-catalog-facts
-    > :has(.skill-catalog-chip, .skill-catalog-security-score) {
-    grid-column: 1/-1;
   }
 }
 @container (max-width:560px) {

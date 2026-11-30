@@ -84,9 +84,11 @@
   border-radius: calc(16px * var(--detail-radius-scale));
   background: var(--detail-tone);
 }
-.template-catalog-well-body[data-clamped="true"]:not(:focus-within) {
+.template-catalog-well-body[data-expanded="false"] {
   max-height: var(--template-readme-clamp);
   overflow: hidden;
+}
+.template-catalog-well-body[data-expanded="false"][data-overflowing="true"] {
   mask-image: linear-gradient(black 62%, transparent 100%);
 }
 .template-catalog-well-body > p {

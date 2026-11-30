@@ -35,21 +35,18 @@ function excerpt(markdown: string) {
 
 export function TemplatePersonality({ markdown }: { markdown: string }) {
   const [expanded, setExpanded] = useState(false);
-  const [clamped, setClamped] = useState(false);
+  const [overflowing, setOverflowing] = useState(false);
   const id = useId();
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const element = body.current;
     if (!element || expanded) return undefined;
-    const measure = () => {
-      const limit = Number.parseFloat(
-        getComputedStyle(element).getPropertyValue("--template-readme-clamp"),
-      );
-      setClamped(element.scrollHeight > limit + 24);
-    };
+    // CSS caps the excerpt before hydration; measurement only controls its fade.
+    const measure = () => setOverflowing(element.scrollHeight > element.clientHeight);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
+    if (element.firstElementChild) observer.observe(element.firstElementChild);
     return () => observer.disconnect();
   }, [expanded, markdown]);
   return (
@@ -73,7 +70,8 @@ export function TemplatePersonality({ markdown }: { markdown: string }) {
           id={id}
           ref={body}
           className="template-catalog-well-body"
-          data-clamped={!expanded && clamped}
+          data-expanded={expanded}
+          data-overflowing={overflowing}
         >
           {expanded ? (
             <MarkdownPreview className="template-catalog-document">{markdown}</MarkdownPreview>

@@ -85,11 +85,6 @@
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
-.plugin-catalog-page .plugin-catalog-facts {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 22px;
-}
 .plugin-catalog-page .plugin-catalog-chips {
   display: flex;
   flex-wrap: wrap;
@@ -205,20 +200,6 @@
 .plugin-catalog-loading .plugin-catalog-loading__fact {
   width: 72%;
   height: 14px;
-}
-@container (max-width:768px) {
-  .plugin-catalog-page .plugin-catalog-facts {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 18px 16px;
-  }
-  .plugin-catalog-page
-    .catalog-detail__fact:has(
-      .plugin-catalog-chips,
-      .plugin-catalog-repo,
-      a[href*="security-audit"]
-    ) {
-    grid-column: 1 / -1;
-  }
 }
 @container (max-width:560px) {
   .plugin-catalog-page .plugin-catalog-repo {

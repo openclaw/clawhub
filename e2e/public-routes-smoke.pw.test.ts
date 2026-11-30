@@ -298,6 +298,9 @@ test("plugin catalog rail keeps browse links and audit reachable at phone and de
   for (const width of [320, 600, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(install).toBeVisible();
+    const command = install.locator("pre code");
+    await expect(command).toHaveCSS("white-space", "nowrap");
+    await expect(command).toHaveCSS("text-overflow", "ellipsis");
     const main = await detail.locator(".catalog-detail__main").boundingBox();
     const facts = await rail.boundingBox();
     expect(main).not.toBeNull();
