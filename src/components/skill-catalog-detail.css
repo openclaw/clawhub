@@ -1,8 +1,5 @@
 /* Skill-specific parts of Control UI's skills/clawhub-skill-page.tsx. The page grid,
  * breadcrumb, hero, rail fact rows and theme are shared by CatalogDetailLayout. */
-.skill-catalog-detail .catalog-detail__icon {
-  background: color-mix(in srgb, var(--detail-card) 50%, light-dark(#f8f8f8, #0e1015));
-}
 .skill-catalog-detail .skill-catalog-tile {
   corner-shape: inherit;
   display: grid;
@@ -11,8 +8,7 @@
   place-items: center;
   overflow: hidden;
   border-radius: inherit;
-  background: var(--detail-tone);
-  color: color-mix(in srgb, var(--detail-text) 42%, transparent);
+  color: var(--detail-muted);
 }
 .skill-catalog-detail .skill-catalog-tile > img {
   width: 60%;
