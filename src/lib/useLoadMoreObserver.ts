@@ -7,9 +7,11 @@ export function useLoadMoreObserver(enabled: boolean, loadMore: () => void | Pro
     if (!enabled || typeof IntersectionObserver === "undefined") return undefined;
     const target = targetRef.current;
     if (!target) return undefined;
+    // Disconnecting does not discard intersection entries already queued for delivery.
+    let active = true;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
+        if (active && entries.some((entry) => entry.isIntersecting)) {
           observer.disconnect();
           void loadMore();
         }
@@ -17,7 +19,10 @@ export function useLoadMoreObserver(enabled: boolean, loadMore: () => void | Pro
       { rootMargin: "200px" },
     );
     observer.observe(target);
-    return () => observer.disconnect();
+    return () => {
+      active = false;
+      observer.disconnect();
+    };
   }, [enabled, loadMore]);
 
   return targetRef;

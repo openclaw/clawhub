@@ -68,16 +68,46 @@ it("retains its target and rearms for callback or enabled changes with cleanup",
   expect(observers[1].observe).toHaveBeenCalledWith(target);
   act(() =>
     observers[1].callback(
-      [{ isIntersecting: true } as IntersectionObserverEntry],
+      [
+        { isIntersecting: false } as IntersectionObserverEntry,
+        { isIntersecting: true } as IntersectionObserverEntry,
+      ],
       {} as IntersectionObserver,
     ),
   );
   expect(first).not.toHaveBeenCalled();
   expect(next).toHaveBeenCalledOnce();
+  expect(observers[1].disconnect.mock.invocationCallOrder[0]).toBeLessThan(
+    next.mock.invocationCallOrder[0],
+  );
   view.rerender(<Target enabled={false} loadMore={next} />);
   expect(observers[1].disconnect).toHaveBeenCalledTimes(2);
   view.rerender(<Target enabled loadMore={next} />);
   expect(observers[2].observe).toHaveBeenCalledWith(target);
   view.unmount();
   expect(observers[2].disconnect).toHaveBeenCalledOnce();
+});
+
+it("ignores queued callbacks after replacement, disabling, or unmounting", () => {
+  const first = vi.fn();
+  const next = vi.fn();
+  const view = render(<Target enabled loadMore={first} />);
+  const notify = (index: number) =>
+    act(() =>
+      observers[index].callback(
+        [{ isIntersecting: true } as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      ),
+    );
+
+  view.rerender(<Target enabled loadMore={next} />);
+  notify(0);
+  expect(first).not.toHaveBeenCalled();
+  view.rerender(<Target enabled={false} loadMore={next} />);
+  notify(1);
+  expect(next).not.toHaveBeenCalled();
+  view.rerender(<Target enabled loadMore={next} />);
+  view.unmount();
+  notify(2);
+  expect(next).not.toHaveBeenCalled();
 });
