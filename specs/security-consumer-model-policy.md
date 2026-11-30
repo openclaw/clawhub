@@ -29,7 +29,9 @@ reviewed ClawScan profile, not by those local evaluator environment variables.
 
 ## Source and transport boundary
 
-The ClawScan 0.4.0 draft selects source
+The SkillSpector 2.13.7 worker uses ClawScan source `d5c03ade5570e18d656be01a176f4fab595b3def`. Both worker paths retain 64 batches, bounded applicability and a 600-second workflow limit. See [the exact runtime binding](plugin-qualified-runtime.md#skillspector-2137-binding).
+
+The prior ClawScan 0.4.0 binding selected source
 `9bc83753a6f1af7ff077917262190ada0152891b`; its image and native qualification
 status are recorded in `plugin-qualified-runtime.md`. The earlier transport
 migration below is historical evidence, not approval of the new runtime.

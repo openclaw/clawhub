@@ -1,11 +1,11 @@
 # Shared installer-only qualification binding. Sourced after script_dir is set.
-# ClawScan 0.4.0 candidate from merged openclaw/clawscan#223.
-# Both native architectures and immutable index: runtime run 45565644265.
+# SkillSpector 2.13.7 from merged openclaw/clawscan#225.
+# Both native architectures and immutable index: runtime run 46527933418 (attempt 2).
 # Verify the matching host and scanner-tools trees before installation.
-qualified_source_commit=9bc83753a6f1af7ff077917262190ada0152891b
-qualified_source_tree=c08631fa26a49ac711b828a4ead389ded92b2fa5
-qualified_runtime_tree=9f1aa0ad7bba119153550651bb74c1ab4576808a
-qualified_runtime_image=ghcr.io/openclaw/clawscan-runtime@sha256:c7723e88a47f4ff61530a7f3140b0c72f51293ab8514435c7c3aeb518a8000b1
+qualified_source_commit=d5c03ade5570e18d656be01a176f4fab595b3def
+qualified_source_tree=ec9f95360c6de96d25fc2ea9745e4486e236d0a7
+qualified_runtime_tree=b2a30606b8e045254a197690a453efaf676e2b1b
+qualified_runtime_image=ghcr.io/openclaw/clawscan-runtime@sha256:72c4c360b8761d190a60d873528c9e72748cc5a32b907e8dd51d30e7ca37ab53
 
 select_clawscan_source() {
   default_commit=$(cat "$script_dir/clawscan-source-commit.txt")
