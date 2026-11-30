@@ -1,8 +1,25 @@
 /* @vitest-environment node */
 import { describe, expect, it } from "vitest";
-import { configuredClawScanJudgeModel, securityScannerEnvironment } from "./securityModelPolicy";
+import {
+  configuredClawScanJudgeModel,
+  securityScannerEnvironment,
+  workerScannerEnvironment,
+} from "./securityModelPolicy";
 
 describe("security consumer model policy", () => {
+  it("keeps the host SkillSpector on the qualified runtime budgets", () => {
+    const ambient = {
+      SKILLSPECTOR_TP4_MAX_BATCHES: "256",
+      SECURITY_SCAN_WORKER_TOKEN: "worker-secret",
+    };
+    expect(workerScannerEnvironment(ambient)).toEqual({
+      ...securityScannerEnvironment({}),
+      SKILLSPECTOR_TP4_MAX_BATCHES: "64",
+      SKILLSPECTOR_TP4_BOUNDED_APPLICABILITY: "1",
+      SKILLSPECTOR_MAX_WORKFLOW_SECONDS: "600",
+    });
+  });
+
   it("defaults A.I.G and SkillSpector independently to Sol medium", () => {
     expect(securityScannerEnvironment({})).toEqual({
       DEFAULT_MODEL: "gpt-6.1-sol",
