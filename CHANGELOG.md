@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Skill downloads: stop ZIP work after cancellation, release late sources, and preserve the original error when source cleanup fails.
+
 - Skill exports: use current canonical counters in archive metadata and manifests while retaining legacy values and absent optional install counts.
 
 - Skill details: show canonical counters on owners' non-public skill pages while preserving legacy values and absent optional install counts.
