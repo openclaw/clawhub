@@ -1,18 +1,193 @@
 /* @vitest-environment node */
 
-import { unzipSync } from "fflate";
-import { describe, expect, it } from "vitest";
+import { Zip, ZipDeflate, unzipSync } from "fflate";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildDeterministicPackageZip,
   buildLegacyPackageScanZip,
   buildDeterministicZip,
   buildDeterministicZipStream,
+  buildMergedExportZipStream,
   buildSkillMeta,
+  type AsyncZipEntry,
   type SkillZipMeta,
   validateExportArchivePath,
 } from "./skillZip";
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+// Let settled stream operations finish without a wall-clock timing assumption.
+const drainStreamTasks = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+afterEach(() => vi.restoreAllMocks());
+
 describe("skillZip", () => {
+  describe.each([
+    { name: "skill", build: (entries: AsyncZipEntry[]) => buildDeterministicZipStream(entries) },
+    {
+      name: "export",
+      build: (entries: AsyncZipEntry[]) => buildMergedExportZipStream(entries, []),
+    },
+  ])("$name stream ownership", ({ build, name }) => {
+    it("cancels a late source with the original reason without adding it to the ZIP", async () => {
+      const opened = deferred<void>();
+      const sourceReady = deferred<ReadableStream<Uint8Array> | null>();
+      const cancel = vi.fn();
+      const source = new ReadableStream<Uint8Array>({ cancel });
+      const nextOpen = vi.fn(async () => null);
+      const add = vi.spyOn(Zip.prototype, "add");
+      const reader = build([
+        {
+          path: "a.txt",
+          openStream: () => {
+            opened.resolve();
+            return sourceReady.promise;
+          },
+        },
+        { path: "b.txt", openStream: nextOpen },
+      ]).getReader();
+      const read = reader.read();
+      await opened.promise;
+      const reason = new Error("consumer stopped");
+      // This must settle while sourceReady is still unresolved.
+      await reader.cancel(reason);
+      await expect(read).resolves.toEqual({ done: true, value: undefined });
+      sourceReady.resolve(source);
+      await drainStreamTasks();
+      expect(cancel).toHaveBeenCalledExactlyOnceWith(reason);
+      expect(source.locked).toBe(false);
+      expect(add).not.toHaveBeenCalled();
+      expect(nextOpen).not.toHaveBeenCalled();
+    });
+
+    it("does not open the next entry when a canceled pending source resolves null", async () => {
+      const opened = deferred<void>();
+      const sourceReady = deferred<ReadableStream<Uint8Array> | null>();
+      const nextOpen = vi.fn(async () => null);
+      const reader = build([
+        {
+          path: "a.txt",
+          openStream: () => {
+            opened.resolve();
+            return sourceReady.promise;
+          },
+        },
+        { path: "b.txt", openStream: nextOpen },
+      ]).getReader();
+      const read = reader.read();
+      await opened.promise;
+      await reader.cancel("stop");
+      sourceReady.resolve(null);
+      await read;
+      await drainStreamTasks();
+      expect(nextOpen).not.toHaveBeenCalled();
+    });
+
+    it("releases a pending reader without compressing after cancellation", async () => {
+      const reading = deferred<void>();
+      const pending = deferred<void>();
+      const cancel = vi.fn();
+      const source = new ReadableStream<Uint8Array>(
+        {
+          pull() {
+            reading.resolve();
+            return pending.promise;
+          },
+          cancel,
+        },
+        { highWaterMark: 0 },
+      );
+      const push = vi.spyOn(ZipDeflate.prototype, "push");
+      const reader = build([{ path: "a.txt", openStream: async () => source }]).getReader();
+      const read = reader.read();
+      await reading.promise;
+      await reader.cancel("stop");
+      pending.resolve();
+      await read;
+      await drainStreamTasks();
+      expect(cancel).toHaveBeenCalledExactlyOnceWith("stop");
+      expect(source.locked).toBe(false);
+      expect(push).not.toHaveBeenCalled();
+    });
+
+    it.each(["add", "push"] as const)(
+      "preserves a %s error when source cleanup rejects",
+      async (stage) => {
+        const primary = new Error(`ZIP ${stage} failed`);
+        const cancel = vi.fn(async () => {
+          throw new Error("source cleanup failed");
+        });
+        const source = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array(64 * 1024));
+          },
+          cancel,
+        });
+        if (stage === "add")
+          vi.spyOn(Zip.prototype, "add").mockImplementation(() => {
+            throw primary;
+          });
+        else
+          vi.spyOn(ZipDeflate.prototype, "push").mockImplementation(() => {
+            throw primary;
+          });
+        const reader = build([{ path: "a.txt", openStream: async () => source }]).getReader();
+        await expect(reader.read()).rejects.toBe(primary);
+        await drainStreamTasks();
+        expect(cancel).toHaveBeenCalledExactlyOnceWith(primary);
+        expect(source.locked).toBe(false);
+      },
+    );
+
+    it("keeps null omission, entry order, chunk boundaries and completed source release", async () => {
+      const sizes = [0, 1, 65535, 65536, 65537, 131089];
+      const files = sizes.map((size, i) => ({
+        path: `file-${i}.bin`,
+        bytes: Uint8Array.from({ length: size }, (_, offset) => offset % 251),
+      }));
+      const sources: ReadableStream<Uint8Array>[] = [];
+      const cancel = vi.fn();
+      const entries = [...files.slice(3), ...files.slice(0, 3)].map(({ path, bytes }) => ({
+        path,
+        openStream: async () => {
+          const source = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new Uint8Array(0));
+              for (let offset = 0; offset < bytes.length; offset += 17003) {
+                controller.enqueue(bytes.subarray(offset, offset + 17003));
+              }
+              controller.close();
+            },
+            cancel,
+          });
+          sources.push(source);
+          return source;
+        },
+      }));
+      const result = unzipSync(
+        new Uint8Array(
+          await new Response(
+            build([{ path: "absent.txt", openStream: async () => null }, ...entries]),
+          ).arrayBuffer(),
+        ),
+      );
+      expect(Object.keys(result)).toEqual([
+        ...files.map(({ path }) => path),
+        ...(name === "export" ? ["_manifest.json"] : []),
+      ]);
+      for (const file of files) expect(result[file.path]).toEqual(file.bytes);
+      expect(sources.every((source) => !source.locked)).toBe(true);
+      expect(cancel).not.toHaveBeenCalled();
+      if (name === "export") expect(new TextDecoder().decode(result["_manifest.json"])).toBe("[]");
+    });
+  });
+
   describe("validateExportArchivePath", () => {
     it("bounds the signed UTF-8 JSON representation instead of JavaScript characters", () => {
       const prefix = "alice/demo/";

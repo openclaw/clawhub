@@ -132,66 +132,93 @@ export function buildMergedExportZipStream(
 function buildOrderedZipStream(orderedEntries: AsyncZipEntry[]) {
   const output: Uint8Array[] = [];
   let entryIndex = 0;
+  type Source = {
+    reader: ReadableStreamDefaultReader<Uint8Array>;
+    cleanup?: Promise<void>;
+  };
   let current:
-    | {
-        reader: ReadableStreamDefaultReader<Uint8Array>;
+    | (Source & {
         zipEntry: ZipDeflate;
         inputBuffer: Uint8Array;
         inputBufferLength: number;
         sourceChunk?: Uint8Array;
         sourceOffset: number;
         sourceDone: boolean;
-      }
+      })
     | undefined;
   let archiveEnded = false;
   let archiveDone = false;
   let archiveError: unknown;
+  let terminal = false;
+  let terminalReason: unknown;
 
   const archive = new Zip((error, chunk, final) => {
+    if (terminal) return;
     if (error) archiveError = error;
     if (chunk?.length) output.push(chunk);
     if (final) archiveDone = true;
   });
 
+  const cancelSource = (source: Source, reason: unknown) => {
+    source.cleanup ??= (async () => {
+      try {
+        await source.reader.cancel(reason);
+      } finally {
+        source.reader.releaseLock();
+      }
+    })();
+    return source.cleanup;
+  };
+
+  const terminate = (reason: unknown) => {
+    if (terminal) return;
+    terminal = true;
+    terminalReason = reason;
+    output.length = 0;
+    archive.terminate();
+  };
+
   const advance = async () => {
     if (archiveError) throw archiveError;
 
     if (current) {
-      while (current.inputBufferLength < ZIP_INPUT_CHUNK_BYTES && !current.sourceDone) {
-        if (!current.sourceChunk || current.sourceOffset === current.sourceChunk.byteLength) {
-          const next = await current.reader.read();
+      const active = current;
+      while (active.inputBufferLength < ZIP_INPUT_CHUNK_BYTES && !active.sourceDone) {
+        if (!active.sourceChunk || active.sourceOffset === active.sourceChunk.byteLength) {
+          const next = await active.reader.read();
+          if (terminal) return;
           if (next.done) {
-            current.sourceDone = true;
+            active.sourceDone = true;
             break;
           }
-          current.sourceChunk = next.value;
-          current.sourceOffset = 0;
+          active.sourceChunk = next.value;
+          active.sourceOffset = 0;
           if (next.value.byteLength === 0) continue;
         }
 
-        const sourceBytesRemaining = current.sourceChunk.byteLength - current.sourceOffset;
-        const outputBytesRemaining = ZIP_INPUT_CHUNK_BYTES - current.inputBufferLength;
+        const sourceBytesRemaining = active.sourceChunk.byteLength - active.sourceOffset;
+        const outputBytesRemaining = ZIP_INPUT_CHUNK_BYTES - active.inputBufferLength;
         const bytesToCopy = Math.min(sourceBytesRemaining, outputBytesRemaining);
-        current.inputBuffer.set(
-          current.sourceChunk.subarray(current.sourceOffset, current.sourceOffset + bytesToCopy),
-          current.inputBufferLength,
+        active.inputBuffer.set(
+          active.sourceChunk.subarray(active.sourceOffset, active.sourceOffset + bytesToCopy),
+          active.inputBufferLength,
         );
-        current.sourceOffset += bytesToCopy;
-        current.inputBufferLength += bytesToCopy;
+        active.sourceOffset += bytesToCopy;
+        active.inputBufferLength += bytesToCopy;
       }
 
-      if (current.inputBufferLength > 0) {
-        current.zipEntry.push(
-          current.inputBuffer.subarray(0, current.inputBufferLength),
-          current.sourceDone,
+      if (active.inputBufferLength > 0) {
+        active.zipEntry.push(
+          active.inputBuffer.subarray(0, active.inputBufferLength),
+          active.sourceDone,
         );
-        current.inputBuffer = new Uint8Array(ZIP_INPUT_CHUNK_BYTES);
-        current.inputBufferLength = 0;
-      } else if (current.sourceDone) {
-        current.zipEntry.push(new Uint8Array(0), true);
+        active.inputBuffer = new Uint8Array(ZIP_INPUT_CHUNK_BYTES);
+        active.inputBufferLength = 0;
+      } else if (active.sourceDone) {
+        active.zipEntry.push(new Uint8Array(0), true);
       }
-      if (current.sourceDone) {
-        current.reader.releaseLock();
+      if (active.sourceDone) {
+        active.reader.releaseLock();
         current = undefined;
       }
       if (archiveError) throw archiveError;
@@ -201,13 +228,17 @@ function buildOrderedZipStream(orderedEntries: AsyncZipEntry[]) {
     while (entryIndex < orderedEntries.length) {
       const entry = orderedEntries[entryIndex++];
       const stream = await entry.openStream();
+      // Cancellation must not wait for a pending open, but still owns its eventual source.
+      if (terminal) {
+        if (stream) await cancelSource({ reader: stream.getReader() }, terminalReason);
+        return;
+      }
       // A storage reference can become stale after the version document was read.
       // Do not commit a ZIP header until the Blob is known to still exist.
       if (!stream) continue;
 
       const zipEntry = new ZipDeflate(entry.path, { level: 6 });
       zipEntry.mtime = FIXED_ZIP_DATE;
-      archive.add(zipEntry);
       current = {
         reader: stream.getReader(),
         zipEntry,
@@ -216,6 +247,7 @@ function buildOrderedZipStream(orderedEntries: AsyncZipEntry[]) {
         sourceOffset: 0,
         sourceDone: false,
       };
+      archive.add(zipEntry);
       return;
     }
 
@@ -231,21 +263,29 @@ function buildOrderedZipStream(orderedEntries: AsyncZipEntry[]) {
       async pull(controller) {
         try {
           for (;;) {
+            if (terminal) return;
             if (output.length > 0 || archiveDone) break;
             await advance();
           }
           const chunk = output.shift();
           if (chunk) controller.enqueue(chunk);
-          else controller.close();
+          else {
+            terminal = true;
+            controller.close();
+          }
         } catch (error) {
-          archive.terminate();
-          await current?.reader.cancel(error);
+          if (terminal) return;
+          terminate(error);
           controller.error(error);
+          // Cleanup must not replace the source/encoder error already delivered to the consumer.
+          try {
+            if (current) await cancelSource(current, error);
+          } catch {}
         }
       },
       async cancel(reason) {
-        archive.terminate();
-        await current?.reader.cancel(reason);
+        terminate(reason);
+        if (current) await cancelSource(current, terminalReason);
       },
     },
     { highWaterMark: 0 },
