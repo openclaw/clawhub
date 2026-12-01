@@ -132,7 +132,14 @@ export function SkillsPage({
           <div className="management-empty">No skill found for "{selectedSlug}".</div>
         ) : (
           (() => {
-            const { skill, latestVersion, owner, canonical, auditLogs } = selectedSkill;
+            const { skill, latestVersion, owner, canonical, forkOf, auditLogs } = selectedSkill;
+            const canonicalSlug = selectedDuplicate.trim();
+            const hasDuplicate = Boolean(
+              skill.canonicalSkillId || skill.forkOf?.kind === "duplicate",
+            );
+            const currentDuplicateSlug =
+              canonical?.skill.slug ??
+              (forkOf?.kind === "duplicate" ? forkOf.skill.slug : undefined);
             const ownerParam = resolveOwnerParam(
               owner?.handle ?? null,
               owner?._id ?? skill.ownerUserId,
@@ -217,26 +224,43 @@ export function SkillsPage({
                     </section>
                   </div>
                   <div className="management-tool-grid">
-                    <label className="management-control management-control-stack">
-                      <span className="mono">duplicate of</span>
-                      <input
-                        className="management-field"
-                        value={selectedDuplicate}
-                        onChange={(event) => onChangeSelectedDuplicate(event.target.value)}
-                        placeholder={canonical?.skill?.slug ?? "canonical slug"}
-                      />
-                    </label>
-                    <div className="management-control management-control-stack">
-                      <span className="mono">duplicate action</span>
+                    <div className="col-span-full flex flex-wrap items-end gap-3">
+                      <p id="management-duplicate-target" className="section-subtitle m-0 w-full">
+                        {currentDuplicateSlug
+                          ? `Current duplicate target: ${currentDuplicateSlug}`
+                          : hasDuplicate
+                            ? "Current duplicate target unavailable."
+                            : "No duplicate target set."}
+                      </p>
+                      <label className="management-control management-control-stack flex-1 basis-48">
+                        <span className="mono">canonical skill slug</span>
+                        <input
+                          aria-describedby="management-duplicate-target"
+                          className="management-field"
+                          value={selectedDuplicate}
+                          onChange={(event) => onChangeSelectedDuplicate(event.target.value)}
+                          placeholder="canonical-slug"
+                        />
+                      </label>
                       <Button
-                        className="management-action-btn"
                         type="button"
-                        onClick={() =>
-                          onSetDuplicate(skill._id, selectedDuplicate.trim() || undefined)
-                        }
+                        disabled={!canonicalSlug}
+                        onClick={() => {
+                          // The mutation treats an omitted slug as a clear, not a no-op.
+                          if (canonicalSlug) onSetDuplicate(skill._id, canonicalSlug);
+                        }}
                       >
                         Set duplicate
                       </Button>
+                      {hasDuplicate ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => onSetDuplicate(skill._id, undefined)}
+                        >
+                          Clear duplicate
+                        </Button>
+                      ) : null}
                     </div>
                     {admin ? (
                       <>
