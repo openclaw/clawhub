@@ -1,6 +1,7 @@
 /* @vitest-environment jsdom */
 
 import { fireEvent, render, screen } from "@testing-library/react";
+import { getFunctionName } from "convex/server";
 import type { ComponentType } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -59,7 +60,7 @@ async function loadRoute() {
         links?: Array<{ rel: string; href: string }>;
         meta?: Array<Record<string, string>>;
       };
-      loader?: (args: { deps: { q?: string } }) => Promise<unknown>;
+      loader?: () => Promise<unknown>;
       validateSearch?: (search: Record<string, unknown>) => Record<string, unknown>;
     };
   };
@@ -69,53 +70,28 @@ describe("official route", () => {
   beforeEach(() => {
     vi.resetModules();
     loaderDataMock.mockReset();
-    loaderDataMock.mockReturnValue({
-      page: [],
-      counts: { all: 0, organizations: 0, individuals: 0 },
-      continueCursor: "",
-      isDone: true,
-    });
+    loaderDataMock.mockReturnValue([]);
     navigateMock.mockReset();
     publisherListItemMock.mockReset();
     queryMock.mockReset();
-    queryMock.mockResolvedValue({
-      page: [],
-      counts: { all: 0, organizations: 0, individuals: 0 },
-      continueCursor: "",
-      isDone: true,
-    });
+    queryMock.mockResolvedValue([]);
     searchMock.mockReset();
     searchMock.mockReturnValue({});
   });
 
-  it("loads only official organizations", async () => {
+  it("loads the organization directory without a page limit or catalog previews", async () => {
     const route = await loadRoute();
-    const result = await route.__config.loader?.({ deps: {} });
-
-    expect(result).toEqual({
-      page: [],
-      counts: { all: 0, organizations: 0, individuals: 0 },
-      continueCursor: "",
-      isDone: true,
-    });
-    expect(queryMock.mock.calls[0]?.[1]).toEqual({
-      paginationOpts: { cursor: null, numItems: 25 },
-      kind: "org",
-      official: true,
-      query: undefined,
-    });
+    expect(await route.__config.loader?.()).toEqual([]);
+    const [[ref, args]] = queryMock.mock.calls;
+    expect(getFunctionName(ref)).toBe("publishers:listOfficialOrganizations");
+    expect(args).toEqual({});
   });
 
-  it("passes search queries without exposing kind or official controls", async () => {
+  it("accepts URL search without exposing kind or official controls", async () => {
     const route = await loadRoute();
-    await route.__config.loader?.({ deps: { q: "openclaw" } });
-
-    expect(queryMock.mock.calls[0]?.[1]).toEqual({
-      paginationOpts: { cursor: null, numItems: 25 },
-      kind: "org",
-      official: true,
-      query: "openclaw",
-    });
+    expect(
+      route.__config.validateSearch?.({ q: " openclaw ", kind: "user", official: false }),
+    ).toEqual({ q: "openclaw" });
   });
 
   it("renders the official header and list-only empty state", async () => {
@@ -135,12 +111,7 @@ describe("official route", () => {
   });
 
   it("renders official organizations without redundant headers or badges", async () => {
-    loaderDataMock.mockReturnValue({
-      page: [{ _id: "publishers:openclaw" }],
-      counts: { all: 1, organizations: 1, individuals: 0 },
-      continueCursor: "",
-      isDone: true,
-    });
+    loaderDataMock.mockReturnValue([{ _id: "publishers:openclaw" }]);
     const route = await loadRoute();
     const Component = route.__config.component as ComponentType;
 

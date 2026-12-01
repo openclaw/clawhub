@@ -2970,6 +2970,33 @@ export const listPublic = query({
   },
 });
 
+export const listOfficialOrganizations = query({
+  args: {},
+  handler: async (ctx) => {
+    // The staff-curated membership table is bounded on write. Read the whole set
+    // rather than truncating it or scanning all publishers for membership.
+    const members = await ctx.db.query("officialPublishers").collect();
+    const publisherIds = [...new Set(members.map((member) => member.publisherId))];
+    const publishers = await Promise.all(publisherIds.map((id) => ctx.db.get(id)));
+    const summaries = await getVisiblePublisherListSummaries(
+      ctx,
+      publishers.filter((publisher): publisher is Doc<"publishers"> => publisher?.kind === "org"),
+      { includeEmptyPublishers: true },
+    );
+    return summaries
+      .sort((a, b) => comparePublisherListItems(a.item, b.item))
+      .map(({ item: { _id, kind, handle, displayName, bio, image, stats } }) => ({
+        _id,
+        kind,
+        handle,
+        displayName,
+        bio,
+        image,
+        stats: { skills: stats.skills, packages: stats.packages, downloads: stats.downloads },
+      }));
+  },
+});
+
 export const listPublicPage = query({
   args: {
     kind: v.optional(v.union(v.literal("user"), v.literal("org"))),
