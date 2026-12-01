@@ -18,6 +18,7 @@ import {
   type LegacyAmbiguousSkillMatch,
 } from "./skills/slugResolution";
 import { isSkillReviewFlagged, isPublicSkillDoc } from "./skillSafety";
+import { readCanonicalStat } from "./skillStats";
 
 export type PublicSkillVersionParsed = {
   license?: "MIT-0";
@@ -334,7 +335,18 @@ export async function readSkillPageBySlug(
     githubHasSkillCard: skill.githubHasSkillCard,
     tags: skill.tags,
     badges,
-    stats: skill.stats,
+    stats: {
+      ...skill.stats,
+      downloads: readCanonicalStat(skill, "downloads"),
+      stars: readCanonicalStat(skill, "stars"),
+      // Preserve absent legacy install keys unless a canonical value supplies them.
+      ...(typeof skill.statsInstallsCurrent === "number"
+        ? { installsCurrent: readCanonicalStat(skill, "installsCurrent") }
+        : {}),
+      ...(typeof skill.statsInstallsAllTime === "number"
+        ? { installsAllTime: readCanonicalStat(skill, "installsAllTime") }
+        : {}),
+    },
     createdAt: skill.createdAt,
     updatedAt: skill.updatedAt,
   };
