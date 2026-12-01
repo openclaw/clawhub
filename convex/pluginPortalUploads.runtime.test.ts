@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 /* @vitest-environment edge-runtime */
 import { convexTest } from "convex-test";
-import { strToU8, zipSync } from "fflate";
+import { strToU8, unzipSync, zipSync } from "fflate";
 import { afterEach, expect, it, vi } from "vitest";
 import { npmPackFixture } from "../packages/clawhub/test/npmPack";
 import { api, internal } from "./_generated/api";
@@ -120,6 +120,26 @@ it("publishes a no-package.json bundle from a single tagged blob; retry returns 
       ),
     ),
   ).toEqual(f.input.sha256);
+});
+
+it("wraps a competing package/ companion so the installer and scanner share a single root", async () => {
+  const files = { ...contents, "package/notes.txt": strToU8("unchanged companion") };
+  const f = await fixture(zipSync(files));
+  const receipt = await f.publish();
+  const release = await f.t.run((ctx) => ctx.db.get(receipt.releaseId));
+  expect(release?.files.map((file) => file.path).sort()).toEqual(Object.keys(files).sort());
+  expect(release?.clawpackSha256).not.toBe(f.input.sha256);
+  const download = await f.t.run(async (ctx) =>
+    (await ctx.storage.get(release!.clawpackStorageId!))!.arrayBuffer(),
+  );
+  const packed = unzipSync(new Uint8Array(download));
+  expect(Object.keys(packed).sort()).toEqual(
+    Object.keys(files)
+      .map((path) => "package/" + path)
+      .sort(),
+  );
+  for (const [path, bytes] of Object.entries(files))
+    expect(packed["package/" + path]).toEqual(bytes);
 });
 
 it("a second archive with identical file inventory but different container bytes cannot claim the earlier receipt", async () => {

@@ -65,6 +65,15 @@ describe("plugin portal archives", () => {
     expect(zip(packed)).toEqual(entries);
     expect(packPluginPortalFolder(entries)).toEqual(packed);
   });
+  it("compresses a text-heavy plugin folder and retains its exact file bytes", () => {
+    const entries = [
+      file(".codex-plugin/plugin.json", "{}"),
+      file("skills/guide/SKILL.md", "A repeatable instruction.\n".repeat(4096)),
+    ];
+    const packed = packPluginPortalFolder(entries);
+    expect(packed.length).toBeLessThan(entries[1].bytes.length / 10);
+    expect(zip(packed)).toEqual(entries);
+  });
   it("strips exactly one shared, manifest-bearing wrapper and reports the original root", () => {
     const wrapped = zipSync({
       "plugin/": new Uint8Array(),
@@ -85,6 +94,33 @@ describe("plugin portal archives", () => {
       expect(inspectPluginPortalArchive(z, "zip").wrapper).toBeUndefined();
       expect(zip(z).map((f) => f.path)).toEqual(inputs.filter((p) => !p.endsWith("/")));
     }
+  });
+  it("identifies a competing top-level package directory that would change the install root", () => {
+    const raw = zipSync({ ".codex-plugin/plugin.json": text("{}"), "Package/": new Uint8Array() });
+    expect(inspectPluginPortalArchive(raw, "zip")).toMatchObject({
+      requiresNormalizedZip: true,
+      entries: [file(".codex-plugin/plugin.json", "{}")],
+    });
+  });
+  it("reads the macOS Archive Utility layout with Info-ZIP timestamp fields", () => {
+    // Generated with ditto -c -k --sequesterRsrc --keepParent plugin finder.zip.
+    const result = inspectPluginPortalArchive(
+      base64(
+        "UEsDBAoAAAAAAL19gV0AAAAAAAAAAAAAAAAHABAAcGx1Z2luL1VYDAA1XA9rNVwPa/UBAABQSwMEFAAIAAgAvX2BXQAAAAAAAAAAAAAAABAAEABwbHVnaW4vUkVBRE1FLm1kVVgMADVcD2s1XA9r9QEAAFNWcMvMS0ktUigoys9P4wIAUEsHCIC1gr0RAAAADwAAAFBLAwQKAAAAAAC9fYFdAAAAAAAAAAAAAAAAFQAQAHBsdWdpbi8uY29kZXgtcGx1Z2luL1VYDAA1XA9rNVwPa/UBAABQSwMEFAAIAAgAvX2BXQAAAAAAAAAAAAAAACAAEABwbHVnaW4vLmNvZGV4LXBsdWdpbi9wbHVnaW4uanNvblVYDAA1XA9rNVwPa/UBAACrVspLzE1VslJKy8xLSS3SLSjKz09T0lEqSy0qzszPA0oY6hnoGSjVAgBQSwcIqDUgfCoAAAApAAAAUEsBAhUDCgAAAAAAvX2BXQAAAAAAAAAAAAAAAAcADAAAAAAAAAAAQMBBAAAAAHBsdWdpbi9VWAgANVwPazVcD2tQSwECFQMUAAgACAC9fYFdgLWCvREAAAAPAAAAEAAMAAAAAAAAAABAgIE1AAAAcGx1Z2luL1JFQURNRS5tZFVYCAA1XA9rNVwPa1BLAQIVAwoAAAAAAL19gV0AAAAAAAAAAAAAAAAVAAwAAAAAAAAAAEDAQZQAAABwbHVnaW4vLmNvZGV4LXBsdWdpbi9VWAgANVwPazVcD2tQSwECFQMUAAgACAC9fYFdqDUgfCoAAAApAAAAIAAMAAAAAAAAAABAgIHXAAAAcGx1Z2luLy5jb2RleC1wbHVnaW4vcGx1Z2luLmpzb25VWAgANVwPazVcD2tQSwUGAAAAAAQABAA0AQAAXwEAAAAA",
+      ),
+      "zip",
+    );
+    expect(result.wrapper).toBe("plugin");
+    expect(result.entries.map((e) => e.path).sort()).toEqual([
+      ".codex-plugin/plugin.json",
+      "README.md",
+    ]);
+  });
+  it("accepts tar's current-directory marker without accepting path aliases", () => {
+    expect(
+      tgz(tar(tarHeader("./", "5"), tarHeader("./.codex-plugin/plugin.json", "0", text("{}")))),
+    ).toEqual([file(".codex-plugin/plugin.json", "{}")]);
+    expect(() => tgz(tar(tarHeader("./safe"), tarHeader("safe")))).toThrow(/colliding/);
   });
   it("reads a real npm-pack tarball with PAX filenames and unmodified data", () => {
     const { wrapper, entries } = inspectPluginPortalArchive(npmPack, "tgz");

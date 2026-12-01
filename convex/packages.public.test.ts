@@ -13302,136 +13302,138 @@ describe("packages public queries", () => {
   });
 
   it("refuses unbound storage IDs from old portal clients", async () => {
-    await expect(publishReleaseHandler({} as never, { payload: { family: "bundle-plugin", files: [] } })).rejects.toThrow("Refresh the publish page");
+    await expect(
+      publishReleaseHandler({} as never, { payload: { family: "bundle-plugin", files: [] } }),
+    ).rejects.toThrow("Refresh the publish page");
   });
 
-  it(
-    "stages server-prepared requests as pending releases before pre-publication checks",
-    async () => {
-      vi.mocked(getAuthUserId).mockResolvedValue("users:owner" as never);
-      const storedFiles = new Map<string, string>([
-        [
-          "storage:package",
-          JSON.stringify({
-            name: "staged-plugin",
-            openclaw: {
-              extensions: ["./dist/index.js"],
-              compat: { pluginApi: "^1.0.0" },
-              build: { openclawVersion: "2026.3.14" },
-              configSchema: { type: "object" },
-            },
-          }),
-        ],
-        ["storage:manifest", JSON.stringify({ id: "staged.plugin" })],
-        ["storage:code", "export default {};"],
-      ]);
-      const owner = {
-        _id: "users:owner",
-        role: "user",
-        githubCreatedAt: Date.now() - 20 * 24 * 60 * 60 * 1000,
-      };
-      const runQuery = vi.fn(async (ref: FunctionReference<"query">) => {
+  it("stages server-prepared user publish requests as pending releases before pre-publication security checks", async () => {
+    vi.mocked(getAuthUserId).mockResolvedValue("users:owner" as never);
+    const storedFiles = new Map<string, string>([
+      [
+        "storage:package",
+        JSON.stringify({
+          name: "staged-plugin",
+          openclaw: {
+            extensions: ["./dist/index.js"],
+            compat: { pluginApi: "^1.0.0" },
+            build: { openclawVersion: "2026.3.14" },
+            configSchema: { type: "object" },
+          },
+        }),
+      ],
+      ["storage:manifest", JSON.stringify({ id: "staged.plugin" })],
+      ["storage:code", "export default {};"],
+    ]);
+    const owner = {
+      _id: "users:owner",
+      role: "user",
+      githubCreatedAt: Date.now() - 20 * 24 * 60 * 60 * 1000,
+    };
+    const runQuery = vi.fn(async (ref: FunctionReference<"query">) => {
+      const name = getFunctionName(ref);
+      if (name === "users:getByIdInternal") return owner;
+      if (name === "publishers:getByIdInternal") {
+        return {
+          _id: "publishers:owner",
+          kind: "user",
+          handle: "owner",
+          linkedUserId: owner._id,
+        };
+      }
+      return null;
+    });
+    const runMutation = vi.fn(
+      async (ref: FunctionReference<"mutation">, args: Record<string, unknown>) => {
         const name = getFunctionName(ref);
-        if (name === "users:getByIdInternal") return owner;
-        if (name === "publishers:getByIdInternal") {
+        if (name === "publishers:resolvePublishTargetForUserInternal") {
+          return { publisherId: "publishers:owner", linkedUserId: owner._id };
+        }
+        if (name === "packages:insertReleaseInternal") {
           return {
-            _id: "publishers:owner",
-            kind: "user",
-            handle: "owner",
-            linkedUserId: owner._id,
+            ok: true,
+            packageId: "packages:staged",
+            releaseId: "packageReleases:staged",
+            publicationStatus: args.publicationStatus,
+            createdNewParent: true,
           };
         }
+        if (name === "publishAttempts:createPackagePublishAttemptInternal") {
+          return STAGED_PACKAGE_ATTEMPT;
+        }
         return null;
-      });
-      const runMutation = vi.fn(
-        async (ref: FunctionReference<"mutation">, args: Record<string, unknown>) => {
-          const name = getFunctionName(ref);
-          if (name === "publishers:resolvePublishTargetForUserInternal") {
-            return { publisherId: "publishers:owner", linkedUserId: owner._id };
-          }
-          if (name === "packages:insertReleaseInternal") {
-            return {
-              ok: true,
-              packageId: "packages:staged",
-              releaseId: "packageReleases:staged",
-              publicationStatus: args.publicationStatus,
-              createdNewParent: true,
-            };
-          }
-          if (name === "publishAttempts:createPackagePublishAttemptInternal") {
-            return STAGED_PACKAGE_ATTEMPT;
-          }
-          return null;
+      },
+    );
+    const ctx = {
+      runQuery,
+      runMutation,
+      runAction: makePublishRunActionMock(),
+      scheduler: { runAfter: vi.fn() },
+      storage: {
+        get: vi.fn(async (storageId: string) => {
+          const content = storedFiles.get(storageId);
+          return content ? new Blob([content]) : null;
+        }),
+        store: vi.fn(async () => "storage:legacy-zip"),
+      },
+    };
+    const payload = {
+      name: "staged-plugin",
+      displayName: "Staged Plugin",
+      family: "code-plugin",
+      version: "1.0.0",
+      changelog: "init",
+      source: {
+        kind: "github",
+        url: "https://github.com/openclaw/staged-plugin",
+        repo: "openclaw/staged-plugin",
+        ref: "refs/tags/v1.0.0",
+        commit: "abc123",
+        path: ".",
+        importedAt: Date.now(),
+      },
+      files: [
+        { path: "package.json", size: 1, storageId: "storage:package", sha256: "package" },
+        {
+          path: "openclaw.plugin.json",
+          size: 1,
+          storageId: "storage:manifest",
+          sha256: "manifest",
         },
-      );
-      const ctx = {
-        runQuery,
-        runMutation,
-        runAction: makePublishRunActionMock(),
-        scheduler: { runAfter: vi.fn() },
-        storage: {
-          get: vi.fn(async (storageId: string) => {
-            const content = storedFiles.get(storageId);
-            return content ? new Blob([content]) : null;
-          }),
-          store: vi.fn(async () => "storage:legacy-zip"),
-        },
-      };
-      const payload = {
-        name: "staged-plugin",
-        displayName: "Staged Plugin",
-        family: "code-plugin",
-        version: "1.0.0",
-        changelog: "init",
-        source: {
-          kind: "github",
-          url: "https://github.com/openclaw/staged-plugin",
-          repo: "openclaw/staged-plugin",
-          ref: "refs/tags/v1.0.0",
-          commit: "abc123",
-          path: ".",
-          importedAt: Date.now(),
-        },
-        files: [
-          { path: "package.json", size: 1, storageId: "storage:package", sha256: "package" },
-          {
-            path: "openclaw.plugin.json",
-            size: 1,
-            storageId: "storage:manifest",
-            sha256: "manifest",
-          },
-          { path: "dist/index.js", size: 1, storageId: "storage:code", sha256: "code" },
-        ],
-      };
+        { path: "dist/index.js", size: 1, storageId: "storage:code", sha256: "code" },
+      ],
+    };
 
-      const result = await publishPackageForUserInternalHandler(ctx as never, { actorUserId: owner._id, payload });
+    const result = await publishPackageForUserInternalHandler(ctx as never, {
+      actorUserId: owner._id,
+      payload,
+    });
 
-      expect(result).toEqual({
-        ok: true,
-        status: "pending",
-        packageId: "packages:staged",
-        releaseId: "packageReleases:staged",
-        publicationStatus: "pending",
-        attemptId: STAGED_PACKAGE_ATTEMPT.attemptId,
-        packageName: "staged-plugin",
-        version: "1.0.0",
-      });
-      const mutationNames = runMutation.mock.calls.map(([ref]) => getFunctionName(ref));
-      expect(mutationNames).toEqual([
-        "publishers:resolvePublishTargetForUserInternal",
-        "packages:insertReleaseInternal",
-        "publishAttempts:createPackagePublishAttemptInternal",
-      ]);
-      expect(runMutation.mock.calls[1]?.[1]).toMatchObject({ publicationStatus: "pending" });
-      expect(runMutation.mock.calls[2]?.[1]).toMatchObject({
-        packageId: "packages:staged",
-        packageReleaseId: "packageReleases:staged",
-        artifactFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
-      });
-      // Nothing is published, scanned post-hoc, or announced before the checks finish.
-      expect(ctx.scheduler.runAfter).not.toHaveBeenCalled();
-    },
-  );
+    expect(result).toEqual({
+      ok: true,
+      status: "pending",
+      packageId: "packages:staged",
+      releaseId: "packageReleases:staged",
+      publicationStatus: "pending",
+      attemptId: STAGED_PACKAGE_ATTEMPT.attemptId,
+      packageName: "staged-plugin",
+      version: "1.0.0",
+    });
+    const mutationNames = runMutation.mock.calls.map(([ref]) => getFunctionName(ref));
+    expect(mutationNames).toEqual([
+      "publishers:resolvePublishTargetForUserInternal",
+      "packages:insertReleaseInternal",
+      "publishAttempts:createPackagePublishAttemptInternal",
+    ]);
+    expect(runMutation.mock.calls[1]?.[1]).toMatchObject({ publicationStatus: "pending" });
+    expect(runMutation.mock.calls[2]?.[1]).toMatchObject({
+      packageId: "packages:staged",
+      packageReleaseId: "packageReleases:staged",
+      artifactFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
+    // Nothing is published, scanned post-hoc, or announced before the checks finish.
+    expect(ctx.scheduler.runAfter).not.toHaveBeenCalled();
+  });
 
   it("allows package names that match an unrelated skill slug", async () => {
     const storedFiles = new Map<string, string>([

@@ -1,13 +1,19 @@
 import { PLUGIN_BUNDLE_MANIFESTS } from "clawhub-schema/pluginInput";
 import { isSafeTemplatePackagePath, portablePathKey } from "clawhub-schema/templatePaths";
-import { Gunzip, Zip, ZipPassThrough } from "fflate/browser";
-import { MAX_PUBLISH_FILE_BYTES, MAX_PUBLISH_TOTAL_BYTES } from "./publishLimits";
+import { Gunzip, Zip, ZipDeflate } from "fflate/browser";
+import {
+  MAX_CLAWPACK_BYTES,
+  MAX_PUBLISH_FILE_BYTES,
+  MAX_PUBLISH_TOTAL_BYTES,
+} from "./publishLimits";
 
 type PluginPortalEntry = { path: string; bytes: Uint8Array };
-export const MAX_PLUGIN_PORTAL_ENTRIES = 2048;
-// Allow container headers and padding in addition to the 50 MiB of file contents.
-export const MAX_PLUGIN_PORTAL_ARCHIVE_BYTES = MAX_PUBLISH_TOTAL_BYTES + 4 * 1024 * 1024;
-const MAX_TAR_BYTES = MAX_PLUGIN_PORTAL_ARCHIVE_BYTES;
+// The release inventory is a Convex array (maximum 8,192 items). Bound all
+// records, including empty directories, so metadata cannot evade the byte gates.
+export const MAX_PLUGIN_PORTAL_ENTRIES = 8192;
+export const MAX_PLUGIN_PORTAL_ARCHIVE_BYTES = MAX_CLAWPACK_BYTES;
+// Same ceiling as ClawPack: tar headers and block padding need headroom above 50 MiB.
+const MAX_TAR_BYTES = 64 * 1024 * 1024;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const markers = new Set<string>([
@@ -96,6 +102,12 @@ class Inventory {
       !files.some((f) => markers.has(f.path)) &&
       files.some((f) => f.path.startsWith(prefix) && markers.has(f.path.slice(prefix.length)));
     return {
+      // OpenClaw prefers a top-level package/ directory over root markers. If
+      // one is merely a companion directory, serve a normalized ZIP so installer,
+      // release inventory, and scanner cannot select different plugin roots.
+      ...(!wrapped && this.names.get(portablePathKey("package"))?.dir
+        ? { requiresNormalizedZip: true as const }
+        : {}),
       wrapper: wrapped ? root : undefined,
       entries: wrapped
         ? files.map((f) => ({ path: f.path.slice(prefix.length), bytes: f.bytes }))
@@ -117,28 +129,29 @@ export function validatePluginPortalFolder(entries: readonly { path: string; siz
 export function packPluginPortalFolder(entries: PluginPortalEntry[]): Uint8Array<ArrayBuffer> {
   check(entries.length <= MAX_PLUGIN_PORTAL_ENTRIES, "too many entries");
   validatePluginPortalFolder(entries.map((e) => ({ path: e.path, size: e.bytes.length })));
-  // Use a streaming writer (not a filename-keyed JS object); __proto__ is a valid file.
-  // STORE avoids wasting UI time recompressing assets. ZIP32 data descriptors add 16 bytes/file.
-  const size = entries.reduce(
-    (n, e) => n + 92 + 2 * encoder.encode(e.path).length + e.bytes.length,
-    22,
-  );
-  check(size <= MAX_PLUGIN_PORTAL_ARCHIVE_BYTES, "encoded archive too large");
-  const output = new Uint8Array(size);
-  let offset = 0;
+  // A filename-keyed object would lose special names such as __proto__.
+  // The browser invokes this streaming DEFLATE writer in a dedicated worker.
+  const chunks: Uint8Array[] = [];
+  let size = 0;
   const archive = new Zip((err, data) => {
     if (err) throw err;
-    output.set(data, offset);
-    offset += data.length;
+    size += data.byteLength;
+    check(size <= MAX_PLUGIN_PORTAL_ARCHIVE_BYTES, "encoded archive too large");
+    chunks.push(data);
   });
   for (const { path, bytes } of entries) {
-    const file = new ZipPassThrough(path);
+    const file = new ZipDeflate(path, { level: 6 });
     file.mtime = new Date(1980, 0, 1);
     archive.add(file);
     file.push(bytes, true);
   }
   archive.end();
-  check(offset === size, "ZIP writer size mismatch");
+  const output = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
   return output;
 }
 
@@ -189,11 +202,16 @@ function inflateExactly(
 // ZIP64, encryption, platform-specific forks, and other unknown semantics.
 function zipExtras(bytes: Uint8Array, p: number, end: number) {
   while (p < end) {
+    check(p + 4 <= end, "truncated ZIP extra field");
+    const id = u16(bytes, p),
+      length = u16(bytes, p + 2);
+    // Finder/ditto writes Info-ZIP Unix timestamps and an optional uid/gid.
+    // No variable payload (which could carry link or device data) is allowed.
     check(
-      p + 4 <= end && [0x5455, 0x7875, 0x7855].includes(u16(bytes, p)),
+      [0x5455, 0x7875, 0x7855].includes(id) || (id === 0x5855 && (length === 8 || length === 12)),
       "unsupported ZIP extra field",
     );
-    p += 4 + u16(bytes, p + 2);
+    p += 4 + length;
     check(p <= end, "truncated ZIP extra field");
   }
 }
@@ -405,12 +423,20 @@ function readTgz(b: Uint8Array, inventory: Inventory) {
         allZero(block.subarray(157, 257)) && (dir || type === 48 || type === 0 || type === 120),
         "tar links and special entries are not supported",
       );
-      const pathOf = (s: string) => (dir && s.endsWith("/") ? s.slice(0, -1) : s);
-      check(isSafeTemplatePackagePath(pathOf(name)), "unsafe tar header path");
+      // tar -czf plugin.tgz -C plugin . writes one root directory followed by
+      // ./member paths. Strip only that literal leading component; aliases and
+      // traversal are still rejected by the common portable namespace.
+      const pathOf = (s: string) => {
+        const relative = s.startsWith("./") ? s.slice(2) : s;
+        return dir && relative.endsWith("/") ? relative.slice(0, -1) : relative;
+      };
+      const rootRecord = count === 1 && dir && length === 0 && (name === "." || name === "./");
+      check(rootRecord || isSafeTemplatePackagePath(pathOf(name)), "unsafe tar header path");
       const start = next + 512;
       previousBodyEnd = start + length;
       next = start + Math.ceil(length / 512) * 512;
       check(next <= size, "truncated tar entry");
+      if (rootRecord) continue;
       if (type === 120) {
         check(!paxPayload && length > 0 && length <= 4096, "invalid PAX header");
         paxPayload = output.subarray(start, start + length);

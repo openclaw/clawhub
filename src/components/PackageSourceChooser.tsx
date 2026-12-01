@@ -1,5 +1,10 @@
 import { Package, Upload } from "lucide-react";
 import { type DragEvent, useRef, useState } from "react";
+import {
+  MAX_PLUGIN_PORTAL_ARCHIVE_BYTES,
+  MAX_PLUGIN_PORTAL_ENTRIES,
+} from "../../convex/lib/pluginPortalArchive";
+import { MAX_PUBLISH_FILE_BYTES, MAX_PUBLISH_TOTAL_BYTES } from "../../convex/lib/publishLimits";
 import type { PackagePickSource } from "../lib/pluginPortalSelection";
 import { expandDroppedItems } from "../lib/uploadFiles";
 import { formatBytes } from "../lib/uploadUtils";
@@ -316,6 +321,12 @@ export function PackageSourceChooser(props: {
               </div>
               <span className="max-w-[520px] text-sm text-[color:var(--ink-soft)]">
                 Drop one plugin folder or a .zip, .tgz, or .tar.gz archive here.
+              </span>
+              <span className="text-xs text-[color:var(--ink-soft)]">
+                Up to {MAX_PUBLISH_FILE_BYTES / 2 ** 20} MiB per file,{" "}
+                {MAX_PUBLISH_TOTAL_BYTES / 2 ** 20} MiB unpacked, and{" "}
+                {MAX_PLUGIN_PORTAL_ARCHIVE_BYTES / 2 ** 20} MiB per archive. Maximum{" "}
+                {MAX_PLUGIN_PORTAL_ENTRIES.toLocaleString("en-US")} entries, including directories.
               </span>
               <div className="flex gap-3 pt-2">
                 <Button
