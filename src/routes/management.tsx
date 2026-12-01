@@ -939,9 +939,7 @@ export function Management() {
             userEmptyLabel={userEmptyLabel}
             onBanUser={requestBanUser}
             onChangeSearch={setUserSearch}
-            onSetRole={(userId, role) => {
-              void setRole({ userId, role });
-            }}
+            onSetRole={(userId, role) => setRole({ userId, role })}
             onUnbanUser={requestUnbanUser}
           />
         ) : null}
