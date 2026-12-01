@@ -113,6 +113,33 @@ describe("ManagedMcpTools", () => {
     ).toBe(false);
   });
 
+  it("focuses each publish rejection next to the retry button without discarding the draft", async () => {
+    getDefinition.mockResolvedValue(definition);
+    publish.mockRejectedValue(new Error("Version must be a stable semantic version"));
+    render(<ManagedMcpTools packageName="@openclaw/deepwiki" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit MCP integration" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Publish an updated MCP integration",
+    });
+    const version = within(dialog).getByLabelText("Version") as HTMLInputElement;
+    fireEvent.change(version, { target: { value: "1.1" } });
+    const button = within(dialog).getByRole("button", {
+      name: "Publish version",
+    }) as HTMLButtonElement;
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      button.focus();
+      submitForm();
+      const alert = await within(dialog).findByRole("alert");
+      expect(alert.textContent).toContain("Version must be a stable semantic version");
+      expect(alert.nextElementSibling).toBe(button);
+      expect(document.activeElement).toBe(alert);
+      expect(button.disabled).toBe(false);
+      expect(version.value).toBe("1.1");
+    }
+    expect(publish).toHaveBeenCalledTimes(2);
+  });
+
   it("retains a new pending submission receipt without a broken public link", async () => {
     publish.mockResolvedValue({
       ok: true,
