@@ -1,4 +1,6 @@
 import { Link } from "@tanstack/react-router";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import type { Doc, Id } from "../../../convex/_generated/dataModel";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
@@ -19,6 +21,7 @@ import {
   formatAuditActionLabel,
   formatAuditMetadataSummary,
   formatManagementUserLabel,
+  formatMutationError,
   formatTimestamp,
   resolveOwnerParam,
   SKILL_AUDIT_LOG_LIMIT,
@@ -26,6 +29,81 @@ import {
   type ManagementUserListResult,
   type SkillBySlugResult,
 } from "./managementShared";
+
+export function useSkillActionDrafts(
+  skillId: Id<"skills"> | null,
+  canonicalSlug: string,
+  ownerUserId: Id<"users"> | null,
+) {
+  const [selectedDuplicate, setSelectedDuplicate] = useState(canonicalSlug);
+  const [selectedOwner, setSelectedOwner] = useState<Id<"users"> | "">(ownerUserId ?? "");
+
+  // Each draft follows its own persisted value, not the other action's updates.
+  useEffect(() => setSelectedDuplicate(canonicalSlug), [canonicalSlug, skillId]);
+  useEffect(() => setSelectedOwner(ownerUserId ?? ""), [ownerUserId, skillId]);
+
+  return { selectedDuplicate, setSelectedDuplicate, selectedOwner, setSelectedOwner };
+}
+
+type SkillAction = "duplicate" | "owner" | "featured" | "official" | "deprecated";
+type ActionFeedback = { type: "success" | "error"; message: string };
+
+function actionFeedbackId(action: SkillAction) {
+  return `management-skill-${action}-feedback`;
+}
+
+function SkillActionFeedback({
+  action,
+  feedback,
+}: {
+  action: SkillAction;
+  feedback?: ActionFeedback;
+}) {
+  if (!feedback) return null;
+  return (
+    <p
+      id={actionFeedbackId(action)}
+      className={
+        feedback.type === "error"
+          ? "m-0 wrap-break-word text-sm text-[var(--status-error-fg)]"
+          : "section-subtitle m-0"
+      }
+      role={feedback.type === "error" ? "alert" : "status"}
+    >
+      {feedback.message}
+    </p>
+  );
+}
+
+function SkillToggleAction({
+  action,
+  busy,
+  feedback,
+  label,
+  onClick,
+}: {
+  action: "featured" | "official" | "deprecated";
+  busy?: string;
+  feedback?: ActionFeedback;
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <div className="grid content-start gap-2">
+      <Button
+        className="management-action-btn"
+        type="button"
+        disabled={Boolean(busy)}
+        aria-busy={Boolean(busy)}
+        aria-describedby={feedback ? actionFeedbackId(action) : undefined}
+        onClick={onClick}
+      >
+        {busy ?? label}
+      </Button>
+      <SkillActionFeedback action={action} feedback={feedback} />
+    </div>
+  );
+}
 
 export function SkillsPage({
   admin,
@@ -67,19 +145,76 @@ export function SkillsPage({
   skillSearch: string;
   staff: boolean;
   onBanUser: (userId: Id<"users">, label: string) => void;
-  onChangeOwner: (skillId: Id<"skills">, ownerUserId: Id<"users">) => void;
+  onChangeOwner: (skillId: Id<"skills">, ownerUserId: Id<"users">) => Promise<unknown>;
   onChangeOwnerSearch: (value: string) => void;
   onChangeSelectedDuplicate: (value: string) => void;
   onChangeSelectedOwner: (value: Id<"users"> | "") => void;
   onChangeSkillSearch: (value: string) => void;
   onHardDeleteSkill: (skill: Doc<"skills">) => void;
   onManageSkill: () => void;
-  onSetBatch: (skillId: Id<"skills">, batch: "highlighted" | undefined) => void;
-  onSetDeprecatedBadge: (skillId: Id<"skills">, deprecated: boolean) => void;
-  onSetDuplicate: (skillId: Id<"skills">, canonicalSlug: string | undefined) => void;
-  onSetOfficialBadge: (skillId: Id<"skills">, official: boolean) => void;
+  onSetBatch: (skillId: Id<"skills">, batch: "highlighted" | undefined) => Promise<unknown>;
+  onSetDeprecatedBadge: (skillId: Id<"skills">, deprecated: boolean) => Promise<unknown>;
+  onSetDuplicate: (skillId: Id<"skills">, canonicalSlug: string | undefined) => Promise<unknown>;
+  onSetOfficialBadge: (skillId: Id<"skills">, official: boolean) => Promise<unknown>;
   onToggleSkillHidden: (skill: Doc<"skills">) => void;
 }) {
+  const skillId = selectedSkill?.skill?._id;
+  const selection = useMemo(() => ({ slug: selectedSlug, skillId }), [selectedSlug, skillId]);
+  const activeSelection = useRef<typeof selection | null>(null);
+  const inFlight = useRef(new Map<string, string>());
+  const [pending, setPending] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [results, setResults] = useState<{
+    selection: typeof selection;
+    actions: Partial<Record<SkillAction, ActionFeedback>>;
+  }>();
+
+  useLayoutEffect(() => {
+    activeSelection.current = selection;
+    return () => {
+      activeSelection.current = null;
+    };
+  }, [selection]);
+
+  const feedback = results?.selection === selection ? results.actions : {};
+  const pendingLabel = (action: SkillAction) => pending.get(`${skillId}:${action}`);
+  const describedBy = (action: SkillAction) => feedback[action] && actionFeedbackId(action);
+
+  async function runAction(
+    action: SkillAction,
+    workingLabel: string,
+    success: string,
+    mutate: () => Promise<unknown>,
+  ) {
+    if (!skillId) return;
+    const key = `${skillId}:${action}`;
+    // Keep the synchronous lock even if staff switch away and back while it runs.
+    if (inFlight.current.has(key)) return;
+    inFlight.current.set(key, workingLabel);
+    setPending(new Map(inFlight.current));
+
+    function setFeedback(result: ActionFeedback | undefined) {
+      setResults((current) => ({
+        selection,
+        actions: { ...(current?.selection === selection ? current.actions : {}), [action]: result },
+      }));
+    }
+    setFeedback(undefined);
+    try {
+      await mutate();
+      if (activeSelection.current !== selection) return;
+      setFeedback({ type: "success", message: success });
+      toast.success(success);
+    } catch (error) {
+      if (activeSelection.current !== selection) return;
+      const message = formatMutationError(error);
+      setFeedback({ type: "error", message });
+      toast.error(message);
+    } finally {
+      inFlight.current.delete(key);
+      if (activeSelection.current) setPending(new Map(inFlight.current));
+    }
+  }
+
   return (
     <div className="management-view">
       <h2 className="section-title text-[1.2rem] m-0">Skill tools</h2>
@@ -150,6 +285,14 @@ export function SkillsPage({
             const isOfficial = isSkillOfficial(skill);
             const isDeprecated = isSkillDeprecated(skill);
             const badges = getSkillBadges(skill);
+            const setDuplicateBusy = pendingLabel("duplicate");
+            const changeOwnerBusy = pendingLabel("owner");
+            const featuredBusy = pendingLabel("featured");
+            const officialBusy = pendingLabel("official");
+            const deprecatedBusy = pendingLabel("deprecated");
+            const canSetDuplicate =
+              canonicalSlug !== "" &&
+              canonicalSlug.toLowerCase() !== currentDuplicateSlug?.toLowerCase();
             const ownerUserId = skill.ownerUserId ?? null;
             const ownerHandle = owner?.handle ?? owner?.displayName ?? "user";
             const ownerRecord = ownerUsers.find((user) => user._id === ownerUserId);
@@ -237,6 +380,7 @@ export function SkillsPage({
                         <input
                           aria-describedby="management-duplicate-target"
                           className="management-field"
+                          disabled={Boolean(setDuplicateBusy)}
                           value={selectedDuplicate}
                           onChange={(event) => onChangeSelectedDuplicate(event.target.value)}
                           placeholder="canonical-slug"
@@ -244,22 +388,49 @@ export function SkillsPage({
                       </label>
                       <Button
                         type="button"
-                        disabled={!canonicalSlug}
+                        disabled={!canSetDuplicate || Boolean(setDuplicateBusy)}
+                        aria-busy={setDuplicateBusy === "Setting duplicate…"}
+                        aria-describedby={describedBy("duplicate")}
                         onClick={() => {
-                          // The mutation treats an omitted slug as a clear, not a no-op.
-                          if (canonicalSlug) onSetDuplicate(skill._id, canonicalSlug);
+                          // The mutation treats an omitted slug as an explicit clear.
+                          if (!canSetDuplicate) return;
+                          void runAction(
+                            "duplicate",
+                            "Setting duplicate…",
+                            "Duplicate target set.",
+                            () => onSetDuplicate(skill._id, canonicalSlug),
+                          );
                         }}
                       >
-                        Set duplicate
+                        {setDuplicateBusy === "Setting duplicate…"
+                          ? setDuplicateBusy
+                          : "Set duplicate"}
                       </Button>
                       {hasDuplicate ? (
                         <Button
                           type="button"
                           variant="outline"
-                          onClick={() => onSetDuplicate(skill._id, undefined)}
+                          disabled={Boolean(setDuplicateBusy)}
+                          aria-busy={setDuplicateBusy === "Clearing duplicate…"}
+                          aria-describedby={describedBy("duplicate")}
+                          onClick={() =>
+                            void runAction(
+                              "duplicate",
+                              "Clearing duplicate…",
+                              "Duplicate target cleared.",
+                              () => onSetDuplicate(skill._id, undefined),
+                            )
+                          }
                         >
-                          Clear duplicate
+                          {setDuplicateBusy === "Clearing duplicate…"
+                            ? setDuplicateBusy
+                            : "Clear duplicate"}
                         </Button>
+                      ) : null}
+                      {feedback.duplicate ? (
+                        <div className="w-full">
+                          <SkillActionFeedback action="duplicate" feedback={feedback.duplicate} />
+                        </div>
                       ) : null}
                     </div>
                     {admin ? (
@@ -279,6 +450,7 @@ export function SkillsPage({
                           <span className="mono">owner</span>
                           <Select
                             value={selectedOwner}
+                            disabled={Boolean(changeOwnerBusy)}
                             onValueChange={(value) => {
                               const option = ownerOptions.find(
                                 (ownerOption) => ownerOption.userId === value,
@@ -303,19 +475,32 @@ export function SkillsPage({
                           <Button
                             className="management-action-btn"
                             type="button"
+                            disabled={
+                              !selectedOwner ||
+                              selectedOwner === ownerUserId ||
+                              Boolean(changeOwnerBusy)
+                            }
+                            aria-busy={Boolean(changeOwnerBusy)}
+                            aria-describedby={describedBy("owner")}
                             onClick={() => {
-                              if (!selectedOwner) return;
-                              onChangeOwner(skill._id, selectedOwner);
+                              if (!selectedOwner || selectedOwner === ownerUserId) return;
+                              void runAction(
+                                "owner",
+                                "Changing owner…",
+                                "Skill owner changed.",
+                                () => onChangeOwner(skill._id, selectedOwner),
+                              );
                             }}
                           >
-                            Change owner
+                            {changeOwnerBusy ?? "Change owner"}
                           </Button>
+                          <SkillActionFeedback action="owner" feedback={feedback.owner} />
                         </div>
                       </>
                     ) : null}
                   </div>
                 </div>
-                <div className="management-actions management-action-grid">
+                <div className="management-actions management-action-grid items-start">
                   <Button asChild className="management-action-btn">
                     <Link
                       to="/$owner/skills/$slug"
@@ -331,13 +516,20 @@ export function SkillsPage({
                   >
                     {skill.softDeletedAt ? "Restore" : "Hide"}
                   </Button>
-                  <Button
-                    className="management-action-btn"
-                    type="button"
-                    onClick={() => onSetBatch(skill._id, isFeatured ? undefined : "highlighted")}
-                  >
-                    {isFeatured ? "Unfeature" : "Feature"}
-                  </Button>
+                  <SkillToggleAction
+                    action="featured"
+                    busy={featuredBusy}
+                    feedback={feedback.featured}
+                    label={isFeatured ? "Unfeature" : "Feature"}
+                    onClick={() =>
+                      void runAction(
+                        "featured",
+                        isFeatured ? "Unfeaturing…" : "Featuring…",
+                        isFeatured ? "Skill unfeatured." : "Skill featured.",
+                        () => onSetBatch(skill._id, isFeatured ? undefined : "highlighted"),
+                      )
+                    }
+                  />
                   {admin ? (
                     <Button
                       className="management-action-btn"
@@ -364,20 +556,34 @@ export function SkillsPage({
                   ) : null}
                   {admin ? (
                     <>
-                      <Button
-                        className="management-action-btn"
-                        type="button"
-                        onClick={() => onSetOfficialBadge(skill._id, !isOfficial)}
-                      >
-                        {isOfficial ? "Remove official" : "Mark official"}
-                      </Button>
-                      <Button
-                        className="management-action-btn"
-                        type="button"
-                        onClick={() => onSetDeprecatedBadge(skill._id, !isDeprecated)}
-                      >
-                        {isDeprecated ? "Remove deprecated" : "Mark deprecated"}
-                      </Button>
+                      <SkillToggleAction
+                        action="official"
+                        busy={officialBusy}
+                        feedback={feedback.official}
+                        label={isOfficial ? "Remove official" : "Mark official"}
+                        onClick={() =>
+                          void runAction(
+                            "official",
+                            isOfficial ? "Removing official…" : "Marking official…",
+                            isOfficial ? "Official badge removed." : "Skill marked official.",
+                            () => onSetOfficialBadge(skill._id, !isOfficial),
+                          )
+                        }
+                      />
+                      <SkillToggleAction
+                        action="deprecated"
+                        busy={deprecatedBusy}
+                        feedback={feedback.deprecated}
+                        label={isDeprecated ? "Remove deprecated" : "Mark deprecated"}
+                        onClick={() =>
+                          void runAction(
+                            "deprecated",
+                            isDeprecated ? "Removing deprecated…" : "Marking deprecated…",
+                            isDeprecated ? "Deprecated badge removed." : "Skill marked deprecated.",
+                            () => onSetDeprecatedBadge(skill._id, !isDeprecated),
+                          )
+                        }
+                      />
                     </>
                   ) : null}
                 </div>

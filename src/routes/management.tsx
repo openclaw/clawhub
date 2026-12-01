@@ -70,7 +70,7 @@ import { PromotionsPage } from "./-management/PromotionsPage";
 import { RecentPushesPage } from "./-management/RecentPushesPage";
 import { ReportsPage } from "./-management/ReportsPage";
 import { SearchInsightsPage } from "./-management/SearchInsightsPage";
-import { SkillsPage } from "./-management/SkillsPage";
+import { SkillsPage, useSkillActionDrafts } from "./-management/SkillsPage";
 import { UsersPage } from "./-management/UsersPage";
 
 const MANAGEMENT_VIEWS = new Set<string>(Object.keys(MANAGEMENT_VIEW_LABELS));
@@ -289,8 +289,6 @@ export function Management() {
     api.publisherAbuseTemporalScan.cancelPublisherAbuseSignalScan,
   );
 
-  const [selectedDuplicate, setSelectedDuplicate] = useState("");
-  const [selectedOwner, setSelectedOwner] = useState<Id<"users"> | "">("");
   const [reportSearch, setReportSearch] = useState("");
   const [reportSearchDebounced, setReportSearchDebounced] = useState("");
   const [userSearch, setUserSearch] = useState("");
@@ -352,6 +350,8 @@ export function Management() {
 
   const selectedOwnerUserId = selectedSkill?.skill?.ownerUserId ?? null;
   const selectedCanonicalSlug = selectedSkill?.canonical?.skill?.slug ?? "";
+  const { selectedDuplicate, setSelectedDuplicate, selectedOwner, setSelectedOwner } =
+    useSkillActionDrafts(selectedSkillId, selectedCanonicalSlug, selectedOwnerUserId);
   const publisherAbuseDashboardFallbackItems = useMemo(
     () =>
       publisherAbuseDashboard
@@ -381,12 +381,6 @@ export function Management() {
     () => filterPublisherAbuseSignals(publisherAbuseSignalItems, publisherAbuseSearch),
     [publisherAbuseSignalItems, publisherAbuseSearch],
   );
-
-  useEffect(() => {
-    if (!selectedSkillId || !selectedOwnerUserId) return;
-    setSelectedDuplicate(selectedCanonicalSlug);
-    setSelectedOwner(selectedOwnerUserId);
-  }, [selectedCanonicalSlug, selectedOwnerUserId, selectedSkillId]);
 
   useEffect(() => {
     setPluginSearch(selectedPluginName ?? "");
@@ -892,27 +886,19 @@ export function Management() {
             skillSearch={skillSearch}
             staff={staff}
             onBanUser={requestBanUser}
-            onChangeOwner={(skillId, ownerUserId) => {
-              void changeOwner({ skillId, ownerUserId });
-            }}
+            onChangeOwner={(skillId, ownerUserId) => changeOwner({ skillId, ownerUserId })}
             onChangeOwnerSearch={setOwnerSearch}
             onChangeSelectedDuplicate={setSelectedDuplicate}
             onChangeSelectedOwner={setSelectedOwner}
             onChangeSkillSearch={setSkillSearch}
             onHardDeleteSkill={requestHardDeleteSkill}
             onManageSkill={manageSkill}
-            onSetBatch={(skillId, batch) => {
-              void setBatch({ skillId, batch });
-            }}
-            onSetDeprecatedBadge={(skillId, deprecated) => {
-              void setDeprecatedBadge({ skillId, deprecated });
-            }}
-            onSetDuplicate={(skillId, canonicalSlug) => {
-              void setDuplicate({ skillId, canonicalSlug });
-            }}
-            onSetOfficialBadge={(skillId, official) => {
-              void setOfficialBadge({ skillId, official });
-            }}
+            onSetBatch={(skillId, batch) => setBatch({ skillId, batch })}
+            onSetDeprecatedBadge={(skillId, deprecated) =>
+              setDeprecatedBadge({ skillId, deprecated })
+            }
+            onSetDuplicate={(skillId, canonicalSlug) => setDuplicate({ skillId, canonicalSlug })}
+            onSetOfficialBadge={(skillId, official) => setOfficialBadge({ skillId, official })}
             onToggleSkillHidden={requestToggleSkillHidden}
           />
         ) : null}
