@@ -10135,11 +10135,21 @@ a.skills-sh-security-audit-row:focus-visible {
 
 .pa-empty-row td {
   padding: var(--space-7) var(--space-4);
+}
+
+.pa-nomination-empty {
+  padding-block: var(--space-7);
+  font-size: var(--fs-sm);
+}
+
+.pa-empty-row td,
+.pa-nomination-empty {
   color: var(--ink-soft);
   text-align: center;
 }
 
-.pa-empty-row strong {
+.pa-empty-row strong,
+.pa-nomination-empty strong {
   display: block;
   margin-bottom: 4px;
   color: var(--ink);
