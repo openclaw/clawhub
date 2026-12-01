@@ -197,7 +197,7 @@ describe("collectAttentionItems", () => {
         severity: "info",
         apiRetirements,
         reason: "OpenClaw API update",
-        href: "/plugins/beta-plugin",
+        href: "/local/plugins/beta-plugin",
       }),
     ]);
     const mixed = collectAttentionItems(
@@ -255,7 +255,7 @@ describe("collectAttentionItems", () => {
 
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({
-      href: "/plugins/beta-plugin#validation",
+      href: "/local/plugins/beta-plugin#validation",
       actionLabel: "View validation →",
       issueType: "validation",
       preview: "Package min host version drift. Fix: Bump openclaw.minHostVersion in package.json",
@@ -317,7 +317,7 @@ describe("collectAttentionItems", () => {
       {
         issueType: "validation",
         actionLabel: "View validation →",
-        href: "/plugins/beta-plugin#validation",
+        href: "/local/plugins/beta-plugin#validation",
       },
       {
         issueType: "security",

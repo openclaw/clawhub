@@ -3143,9 +3143,9 @@ describe("publishers membership controls", () => {
         ownerPublisherId: "publishers:openclaw",
         softDeletedAt: undefined,
         family: "code-plugin",
-        name: "@openclaw/low-download-plugin",
+        name: "low-download-plugin",
         displayName: "Low Download Plugin",
-        summary: "Scoped plugin",
+        summary: "Unscoped plugin",
         stats: { downloads: 7, installs: 300, stars: 1, versions: 1 },
         updatedAt: 6,
       },
@@ -3204,13 +3204,13 @@ describe("publishers membership controls", () => {
       {
         displayName: "High Download Plugin",
         downloads: 70,
-        href: "/plugins/@openclaw/high-download-plugin",
+        href: "/openclaw/plugins/high-download-plugin",
         installs: 3,
       },
       {
         displayName: "Low Download Plugin",
         downloads: 7,
-        href: "/plugins/@openclaw/low-download-plugin",
+        href: "/openclaw/plugins/low-download-plugin",
         installs: 300,
       },
     ]);
@@ -3646,8 +3646,8 @@ describe("publishers membership controls", () => {
       page.map((item) => [item.displayName, item.kind, item.href]);
 
     const expectedPlugins = [
-      ["OpenClaw Pet", "plugin", "/plugins/@openclaw/pet"],
-      ["Travel Themes", "plugin", "/plugins/openclaw-travel-themes"],
+      ["OpenClaw Pet", "plugin", "/openclaw/plugins/pet"],
+      ["Travel Themes", "plugin", "/openclaw/plugins/openclaw-travel-themes"],
     ];
     const expectedTemplates = [
       ["Travel Copilot", "template", "/openclaw/templates/travel-copilot"],

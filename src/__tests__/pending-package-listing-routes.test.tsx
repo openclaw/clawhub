@@ -1,4 +1,5 @@
 import {
+  type AnyRoute,
   createMemoryHistory,
   createRootRoute,
   createRouter,
@@ -10,12 +11,7 @@ import { getFunctionName, type FunctionReference } from "convex/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GenericNotFoundPage } from "../components/GenericNotFoundPage";
 import { PackageApiError } from "../lib/packageApi";
-import { Route as pluginRoute } from "../routes/$owner/plugins/$slug";
-import { Route as templateRoute } from "../routes/$owner/templates/$slug";
-import { Route as legacyPackageRoute } from "../routes/packages/$name";
-import { Route as legacyPluginRoute } from "../routes/plugins/$name";
-import { Route as legacyAuditRoute } from "../routes/plugins/$name/security-audit";
-import { Route as legacyScannerRoute } from "../routes/plugins/$name/security/$scanner";
+import { routeTree } from "../routeTree.gen";
 
 const mocks = vi.hoisted(() => ({
   auth: { isLoading: false, isAuthenticated: true },
@@ -84,44 +80,24 @@ const pending = {
 type Kind = "plugin" | "template";
 function makeRouter(kind: Kind, isServer = false, suffix = "") {
   const root = createRootRoute({ notFoundComponent: GenericNotFoundPage });
-  const path = "/$owner/" + kind + "s/$slug";
-  const route = (kind === "plugin" ? pluginRoute : templateRoute).update({
-    id: path,
-    path,
-    getParentRoute: () => root,
-  } as never);
+  // Use production branches (including the competing legacy skill aliases), without app-shell auth.
+  const paths =
+    kind === "plugin"
+      ? [
+          "/$owner/plugins/$slug",
+          "/plugins/$name",
+          "/plugins/$scope/$name",
+          "/packages/$name",
+          "/packages/$scope/$name",
+          "/$owner/$slug",
+        ]
+      : ["/$owner/templates/$slug"];
+  const branches = (Object.values(routeTree.children ?? {}) as AnyRoute[])
+    .filter((route) => "path" in route.options && paths.includes(route.options.path))
+    .map((route) => route.update({ getParentRoute: () => root } as never));
   return createRouter({
     isServer,
-    routeTree: root.addChildren(
-      kind === "plugin"
-        ? [
-            route,
-            legacyPackageRoute.update({
-              id: "/packages/$name",
-              path: "/packages/$name",
-              getParentRoute: () => root,
-            } as never),
-            legacyPluginRoute
-              .update({
-                id: "/plugins/$name",
-                path: "/plugins/$name",
-                getParentRoute: () => root,
-              } as never)
-              .addChildren([
-                legacyAuditRoute.update({
-                  id: "/security-audit",
-                  path: "/security-audit",
-                  getParentRoute: () => legacyPluginRoute,
-                } as never),
-                legacyScannerRoute.update({
-                  id: "/security/$scanner",
-                  path: "/security/$scanner",
-                  getParentRoute: () => legacyPluginRoute,
-                } as never),
-              ]),
-          ]
-        : [route],
-    ),
+    routeTree: root.addChildren(branches),
     history: createMemoryHistory({ initialEntries: ["/maker/" + kind + "s/brief" + suffix] }),
     defaultPendingMinMs: 0,
   });
@@ -163,6 +139,18 @@ function requestListing(kind: Kind, path: string) {
 
 it.each([
   ["/plugins/meta", "/openclaw/plugins/meta-provider"],
+  ["/plugins/@acme/meta/security/endor?version=1", "/acme/plugins/meta/security-audit?version=1"],
+  [
+    "/packages/@acme/meta/security/endor?version=1",
+    "/plugins/%40acme%2Fmeta/security-audit?version=1",
+  ],
+  ["/packages/meta?view=detail", "/openclaw/plugins/meta-provider?view=detail"],
+  [
+    "/packages/meta/security/endor?version=1",
+    "/openclaw/plugins/meta-provider/security-audit?version=1",
+  ],
+  ["/packages/special/security-audit", "/partner/skills/special/security-audit"],
+  ["/packages/%40acme%2Fmeta/security-audit", "/acme/plugins/meta/security-audit"],
   [
     "/plugins/parallel/security-audit?version=1.2.3%2Bbuild",
     "/openclaw/plugins/parallel-plugin/security-audit?version=1.2.3%2Bbuild",
@@ -191,23 +179,32 @@ it.each([
   );
   const response = await requestListing("plugin", path);
   expect(response.headers.get("location")).toBe(expected);
-  expect(mocks.shortcut).toHaveBeenCalledTimes(path.includes("%40acme") ? 0 : 1);
+  expect(mocks.shortcut).toHaveBeenCalledTimes(path.includes("acme") ? 0 : 1);
   expect(mocks.detail).not.toHaveBeenCalled();
 });
 
-it("forwards a legacy /packages link to the same ownerless resolver without dropping search", async () => {
-  const hop = await requestListing("plugin", "/packages/meta?version=1.0.0");
-  expect(hop.headers.get("location")).toBe("/plugins/meta?version=1.0.0");
-  mocks.shortcut.mockResolvedValue({
-    kind: "plugin",
-    name: "@openclaw/meta-provider",
-    ownerHandle: "openclaw",
+it.each([
+  "/plugins/deep-research",
+  "/plugins/deep-research/security-audit?version=1.0.0",
+  "/plugins/deep-research/security/virustotal",
+  "/packages/deep-research",
+  "/packages/deep-research/security-audit?version=1.0.0",
+  "/packages/deep-research/security/virustotal",
+])("returns HTTP 404 for %s without consulting community package loaders", async (path) => {
+  mocks.shortcut.mockResolvedValue(null);
+  mocks.detail.mockResolvedValue({
+    package: { name: "deep-research", displayName: "Community research", latestVersion: "1.0.0" },
+    owner: { handle: "community" },
   });
-  const canonical = await requestListing("plugin", hop.headers.get("location")!);
-  expect(canonical.headers.get("location")).toBe("/openclaw/plugins/meta-provider?version=1.0.0");
+  const response = await requestListing("plugin", path);
+  expect(response.status).toBe(404);
+  expect(response.headers.get("location")).toBeNull();
+  expect(mocks.shortcut).toHaveBeenCalledWith("deep-research", expect.any(AbortSignal));
+  expect(mocks.detail).not.toHaveBeenCalled();
+  expect(mocks.version).not.toHaveBeenCalled();
 });
 
-it("follows legacy package and plugin redirects to a public skill without a private plugin preview", async () => {
+it("renders an explicitly addressed public skill-family package without a private plugin preview", async () => {
   mocks.detail.mockImplementation(async (name: string) =>
     name === "brief"
       ? {
@@ -226,17 +223,7 @@ it("follows legacy package and plugin redirects to a public skill without a priv
       : { package: null, owner: null },
   );
   mocks.pending.mockReturnValue({ ...pending, name: "brief" });
-  const packages = await requestListing("plugin", "/packages/brief");
-  expect(packages.status).toBeGreaterThanOrEqual(300);
-  expect(packages.status).toBeLessThan(400);
-  const legacy = packages.headers.get("location")!;
-  expect(legacy).toBe("/plugins/brief");
-  const plugins = await requestListing("plugin", legacy);
-  expect(plugins.status).toBeGreaterThanOrEqual(300);
-  expect(plugins.status).toBeLessThan(400);
-  const canonical = plugins.headers.get("location")!;
-  expect(canonical).toBe("/maker/plugins/brief");
-  const response = await requestListing("plugin", canonical);
+  const response = await requestListing("plugin", "/maker/plugins/brief");
   expect(response.status).toBe(200);
   const page = new DOMParser().parseFromString(await response.text(), "text/html");
   expect(page.querySelector("pre code")?.textContent).toBe("openclaw skills install @maker/brief");
@@ -248,7 +235,7 @@ it("follows legacy package and plugin redirects to a public skill without a priv
   expect(mocks.pending).not.toHaveBeenCalled();
 });
 
-it("redirects a legacy public Template link to its published Template page", async () => {
+it("redirects a publisher-qualified Template link to its published Template page", async () => {
   mocks.detail.mockImplementation(async (name: string) =>
     name === "brief"
       ? {
@@ -266,20 +253,34 @@ it("redirects a legacy public Template link to its published Template page", asy
         }
       : { package: null, owner: null },
   );
-  for (const [from, to] of [
-    ["/packages/brief", "/plugins/brief"],
-    ["/plugins/brief", "/maker/plugins/brief"],
-    ["/maker/plugins/brief", "/maker/templates/brief"],
-  ] as const) {
-    const response = await requestListing("plugin", from);
-    expect(response.status).toBeGreaterThanOrEqual(300);
-    expect(response.status).toBeLessThan(400);
-    expect(response.headers.get("location")).toBe(to);
-  }
+  const response = await requestListing("plugin", "/maker/plugins/brief");
+  expect(response.headers.get("location")).toBe("/maker/templates/brief");
   const published = await requestListing("template", "/maker/templates/brief");
   expect(published.status).toBe(200);
   expect(await published.text()).toContain("Published Template");
   expect(mocks.pending).not.toHaveBeenCalled();
+});
+
+it("keeps the explicitly named community publisher’s historical audit", async () => {
+  mocks.detail.mockImplementation(async (name: string) =>
+    name === "deep-research" || name === "@openclaw/deep-research"
+      ? {
+          package: { name, family: "code-plugin", displayName: "Research", latestVersion: "2.0.0" },
+          owner: { handle: name === "deep-research" ? "maker" : "openclaw" },
+        }
+      : { package: null, owner: null },
+  );
+  mocks.version.mockResolvedValue({ version: { version: "1.0.0", files: [] } });
+  const response = await requestListing(
+    "plugin",
+    "/maker/plugins/deep-research/security-audit?version=1.0.0",
+  );
+  expect(response.status).toBe(200);
+  expect(response.headers.get("location")).toBeNull();
+  expect(await response.text()).toContain("Research");
+  expect(mocks.version).toHaveBeenCalledWith("deep-research", "1.0.0");
+  expect(mocks.detail).not.toHaveBeenCalledWith("@openclaw/deep-research");
+  expect(mocks.shortcut).not.toHaveBeenCalled();
 });
 
 it("offers sign-in only on a signed-out Template submission link and returns to the clean listing", async () => {

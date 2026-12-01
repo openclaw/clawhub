@@ -459,7 +459,7 @@ describe("user profile route", () => {
                 kind: "plugin",
                 displayName: "Diagnostics",
                 summary: "Plugin diagnostics",
-                href: "/nvidia/plugins/diagnostics",
+                href: "/plugins/diagnostics",
               },
             ]
           : args.kind === "skill"
@@ -487,7 +487,9 @@ describe("user profile route", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /plugins 1/i }));
 
-    expect(within(catalog).getByText("Diagnostics")).toBeTruthy();
+    expect(
+      within(catalog).getByRole("link", { name: "Plugin: Diagnostics" }).getAttribute("href"),
+    ).toBe("/nvidia/plugins/diagnostics");
     expect(within(catalog).getByLabelText("Official")).toBeTruthy();
   });
 

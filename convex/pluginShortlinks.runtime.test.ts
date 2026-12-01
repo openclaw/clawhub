@@ -101,7 +101,7 @@ it("checks curated aliases for endorsement and uses the current owner badge or r
   expect((await lookup()).target?.ownerHandle).toBe("openclaw");
 });
 
-it("prefers the public official plugin, then the official skill, then the existing fallback", async () => {
+it("prefers the public official plugin, then the official skill, then no target", async () => {
   const { t, publisher, pkg, user } = await fixture();
   const community = await publisher("community");
   const partner = await publisher("partner", true);

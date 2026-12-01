@@ -12,6 +12,7 @@ import {
   type MarketplaceIconComponent,
 } from "../lib/marketplaceIcons";
 import { formatCompactStat } from "../lib/numberFormat";
+import { buildPluginDetailHref } from "../lib/pluginRoutes";
 import { presentationTitle } from "../lib/presentationTitle";
 
 type AuditTarget = "skills" | "plugins";
@@ -188,7 +189,7 @@ function useAuditFeed(type: AuditTarget) {
 }
 
 function itemHref(row: AuditRow) {
-  if (row.kind === "plugin") return `/plugins/${encodeURIComponent(row.package.name)}`;
+  if (row.kind === "plugin") return buildPluginDetailHref(row.package.name, row.package);
   const owner = row.ownerHandle?.trim() || "unknown";
   return `/${encodeURIComponent(owner)}/${encodeURIComponent(row.skill.slug)}`;
 }

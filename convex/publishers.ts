@@ -1,5 +1,7 @@
 import { paginationOptsValidator } from "convex/server";
 import { ConvexError, v } from "convex/values";
+import { buildPluginDetailHref } from "../src/lib/pluginRoutes";
+import { buildTemplateDetailHref } from "../src/lib/templateRoutes";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
@@ -497,31 +499,6 @@ function getPublisherPublishedItems(
     }));
 }
 
-function buildPluginDetailHref(name: string) {
-  const trimmed = name.trim();
-  if (!trimmed.startsWith("@")) return `/plugins/${encodeURIComponent(trimmed)}`;
-  const slashIndex = trimmed.indexOf("/");
-  if (slashIndex <= 1 || slashIndex === trimmed.length - 1) {
-    return `/plugins/${encodeURIComponent(trimmed)}`;
-  }
-  const scope = trimmed.slice(1, slashIndex);
-  const packageName = trimmed.slice(slashIndex + 1);
-  if (packageName.includes("/")) return `/plugins/${encodeURIComponent(trimmed)}`;
-  return `/plugins/@${encodeURIComponent(scope)}/${encodeURIComponent(packageName)}`;
-}
-
-/** Templates live at `/<publisher>/templates/<slug>`, never under the plugin routes. */
-function buildTemplateDetailHref(name: string, publisherHandle: string) {
-  const normalized = name.trim().replace(/^@+/, "");
-  const slashIndex = normalized.indexOf("/");
-  const owner = (slashIndex > 0 ? normalized.slice(0, slashIndex) : publisherHandle)
-    .trim()
-    .toLowerCase();
-  const slug = slashIndex > 0 ? normalized.slice(slashIndex + 1) : normalized;
-  if (!owner || !slug || slug.includes("/")) return buildPluginDetailHref(name);
-  return `/${encodeURIComponent(owner)}/templates/${encodeURIComponent(slug)}`;
-}
-
 function comparePublisherCatalogItems(sort: PublisherCatalogSort) {
   return (a: PublisherCatalogItem, b: PublisherCatalogItem) => {
     if (sort === "recent") {
@@ -663,9 +640,9 @@ function toPublisherPackageCatalogItem(
       pkg.channel === "private" || isPackageBlockedFromPublic(pkg.scanStatus)
         ? null
         : (pkg.icon ?? null),
-    href: isTemplate
-      ? buildTemplateDetailHref(pkg.name, publisher.handle)
-      : buildPluginDetailHref(pkg.name),
+    href:
+      (isTemplate ? buildTemplateDetailHref(pkg.name, publisher.handle) : null) ??
+      buildPluginDetailHref(pkg.name, { ownerHandle: publisher.handle }),
     installs: pkg.stats.installs,
     downloads: pkg.stats.downloads,
     stars: pkg.stats.stars,

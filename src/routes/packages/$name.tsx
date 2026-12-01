@@ -1,10 +1,6 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
-import { buildLegacyPluginRedirectHref } from "../../lib/pluginRoutes";
+import { createFileRoute } from "@tanstack/react-router";
+import { resolveLegacyPluginShortcut } from "../../lib/legacyPluginShortcut";
 
 export const Route = createFileRoute("/packages/$name")({
-  beforeLoad: ({ params, location }) => {
-    throw redirect({
-      href: buildLegacyPluginRedirectHref(`/plugins/${encodeURIComponent(params.name)}`, location),
-    });
-  },
+  beforeLoad: resolveLegacyPluginShortcut,
 });

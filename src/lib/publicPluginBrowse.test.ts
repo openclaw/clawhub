@@ -14,9 +14,10 @@ const missing = new Error(
 );
 describe("official shortlink rollout compatibility", () => {
   beforeEach(() => query.mockReset());
-  it("uses the historical lookup when an older deployment lacks the query", async () => {
+  it("reports no official target when an older deployment lacks the query", async () => {
     query.mockRejectedValueOnce(missing);
-    await expect(fetchOfficialShortlinkTarget("meta")).resolves.toBeNull();
+    await expect(fetchOfficialShortlinkTarget("deep-research")).resolves.toBeNull();
+    expect(query).toHaveBeenCalledTimes(1);
   });
   it("does not send users to a different publisher on a failed lookup", async () => {
     query.mockRejectedValueOnce(new Error("unavailable"));

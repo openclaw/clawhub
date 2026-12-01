@@ -58,7 +58,7 @@ export const Route = createFileRoute("/$owner/plugins/$slug")({
     // Keep the existing nested audit/scanner routes independent of the listing preview.
     const isListing = isPublisherListingPath(location.pathname);
     const pkg = data.detail.package;
-    // Legacy /packages URLs also resolve public skill-family packages here. Templates
+    // Explicit publisher URLs can also address public skill-family packages. Templates
     // have their own canonical page; a missing public plugin may still be in review.
     if (isListing && data.rateLimited?.scope !== "detail") {
       if (!pkg) throw notFound({ data: "listing" });

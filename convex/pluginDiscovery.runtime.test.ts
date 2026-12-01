@@ -86,6 +86,52 @@ async function fixture(setupCount = 0, workflowCategories = ["documents-files"])
   return { t, ...seeded };
 }
 
+it("links an unscoped community plugin to its publisher in audits and Featured", async () => {
+  const { t, ids, ownerUserId } = await fixture();
+  registerRateLimiter(t, "rateLimiterV2");
+  const name = "community-workflow";
+  const packageId = ids.find((row) => row.name === name)!.packageId;
+  await t.run(async (ctx) => {
+    const publisherId = await ctx.db.insert("publishers", {
+      kind: "org",
+      handle: "workflow-org",
+      displayName: "Workflow Org",
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    await ctx.db.patch(packageId, { ownerPublisherId: publisherId });
+    const pkg = await ctx.db.get(packageId);
+    await ctx.db.patch(pkg!.latestReleaseId!, { sha256hash: "c".repeat(64) });
+    await ctx.db.insert("packageBadges", {
+      packageId,
+      kind: "highlighted",
+      byUserId: ownerUserId,
+      at: 1,
+    });
+  });
+  const path = "/workflow-org/plugins/community-workflow";
+  const security = await t.fetch(`/api/v1/packages/${name}/versions/1.0.0/security`);
+  const detail = await t.fetch(`/api/v1/packages/${name}/detail?version=1.0.0`);
+  expect(security.status).toBe(200);
+  expect(detail.status).toBe(200);
+  for (const audit of [await security.json(), (await detail.json()).security]) {
+    expect.soft(audit).toMatchObject({
+      securityAuditUrl: `https://some.convex.site${path}/security-audit?version=1.0.0`,
+      release: { version: "1.0.0", artifactSha256: "c".repeat(64) },
+    });
+  }
+  const featured = await t.query(internal.featuredArtifacts.readInternal, {
+    identities: [`plugin:${name}`, `plugin:${agentMail}`],
+  });
+  expect.soft(featured.map((row) => row.url)).toEqual([path, "/agentmail/plugins/agentmail"]);
+  // Unavailable Featured members remain visible to editors, not under an official shortcut.
+  await t.run((ctx) => ctx.db.patch(packageId, { channel: "private" }));
+  const unavailable = await t.query(internal.featuredArtifacts.readCurrentFeaturedInternal, {
+    artifactKind: "plugin",
+  });
+  expect(unavailable).toMatchObject([{ url: path, eligibleForFeatured: false }]);
+});
+
 it.each([
   [agentMail, "agentmail"],
   ["inference", "inference"],
