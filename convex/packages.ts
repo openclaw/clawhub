@@ -2934,8 +2934,7 @@ export const getVersionSecurityByNameForViewerInternal = internalQuery({
       isPackageBlockedFromPublic(publicPackage.scanStatus) &&
       !(await viewerCanAccessPackageOwner(ctx, pkg, args.viewerUserId));
     const family = toPublicPackageFamily(resolvePackageReleaseFamily(pkg.family, release));
-    const ownerHandle =
-      family === "skill" ? null : await getUnscopedPackageLinkOwnerHandle(ctx, pkg);
+    const ownerHandle = await getUnscopedPackageLinkOwnerHandle(ctx, pkg);
     return {
       package: {
         ...publicPackage,
