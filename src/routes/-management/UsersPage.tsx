@@ -58,13 +58,15 @@ export function UsersPage({
             const removed = Boolean(user.deletedAt || user.deactivatedAt);
             const removedAt = user.deactivatedAt ?? user.deletedAt ?? user._creationTime;
             const label = `@${user.handle ?? user.name ?? "user"}`;
+            // Scrubbed accounts can share the same visible fallback label.
+            const roleTarget = user.handle ? label : `${label} (account ${user._id})`;
             return (
               <div
                 key={user._id}
                 className={removed ? "management-item is-removed" : "management-item"}
               >
                 <div className="management-item-main">
-                  <span className="mono">@{user.handle ?? user.name ?? "user"}</span>
+                  <span className="mono">{label}</span>
                   <div className="management-item-meta">
                     {removed
                       ? user.banReason && user.deletedAt
@@ -82,7 +84,11 @@ export function UsersPage({
                       }
                     }}
                   >
-                    <SelectTrigger size="sm" className="w-[130px]">
+                    <SelectTrigger
+                      size="sm"
+                      className="w-[130px]"
+                      aria-label={`Role for ${roleTarget}`}
+                    >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
