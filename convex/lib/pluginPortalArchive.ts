@@ -14,6 +14,7 @@ export const MAX_PLUGIN_PORTAL_ENTRIES = 8192;
 export const MAX_PLUGIN_PORTAL_ARCHIVE_BYTES = MAX_CLAWPACK_BYTES;
 // Same ceiling as ClawPack: tar headers and block padding need headroom above 50 MiB.
 const MAX_TAR_BYTES = 64 * 1024 * 1024;
+const entryLimit = `maximum ${MAX_PLUGIN_PORTAL_ENTRIES} entries including directories and tar metadata`;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const markers = new Set<string>([
@@ -51,7 +52,7 @@ class Inventory {
   private total = 0;
   private roots = new Set<string>();
   add(path: string, size: number, dir = false) {
-    check(++this.count <= MAX_PLUGIN_PORTAL_ENTRIES, "too many entries");
+    check(++this.count <= MAX_PLUGIN_PORTAL_ENTRIES, entryLimit);
     check(
       path.length <= 512 &&
         isSafeTemplatePackagePath(path) &&
@@ -60,7 +61,7 @@ class Inventory {
       "unsafe path",
     );
     const parts = path.split("/");
-    check(parts.length <= 32, "path too deep");
+    check(parts.length <= 32, "path too deep (maximum 32 components)");
     check(
       parts.every(
         (part) =>
@@ -120,14 +121,14 @@ class Inventory {
 export function validatePluginPortalFolder(entries: readonly { path: string; size: number }[]) {
   check(
     entries.length > 0 && entries.length <= MAX_PLUGIN_PORTAL_ENTRIES,
-    "empty folder or too many entries",
+    "empty folder or too many entries; " + entryLimit,
   );
   const inventory = new Inventory();
   for (const { path, size } of entries) inventory.add(path, size);
 }
 
 export function packPluginPortalFolder(entries: PluginPortalEntry[]): Uint8Array<ArrayBuffer> {
-  check(entries.length <= MAX_PLUGIN_PORTAL_ENTRIES, "too many entries");
+  check(entries.length <= MAX_PLUGIN_PORTAL_ENTRIES, entryLimit);
   validatePluginPortalFolder(entries.map((e) => ({ path: e.path, size: e.bytes.length })));
   // A filename-keyed object would lose special names such as __proto__.
   // The browser invokes this streaming DEFLATE writer in a dedicated worker.
@@ -226,12 +227,10 @@ function readZip(b: Uint8Array, inventory: Inventory) {
   const count = u16(b, eocd + 10),
     central = u32(b, eocd + 16);
   check(
-    u32(b, eocd + 4) === 0 &&
-      u16(b, eocd + 8) === count &&
-      count <= MAX_PLUGIN_PORTAL_ENTRIES &&
-      central + u32(b, eocd + 12) === eocd,
-    "unsupported ZIP directory or entry count",
+    u32(b, eocd + 4) === 0 && u16(b, eocd + 8) === count && central + u32(b, eocd + 12) === eocd,
+    "unsupported ZIP directory",
   );
+  check(count <= MAX_PLUGIN_PORTAL_ENTRIES, "ZIP entry count exceeds limit; " + entryLimit);
   const records = [];
   let p = central;
   for (let i = 0; i < count; i++) {
@@ -381,7 +380,7 @@ function readTgz(b: Uint8Array, inventory: Inventory) {
   const size = u32(b, b.length - 4);
   check(
     size >= 1024 && size <= MAX_TAR_BYTES && size % 512 === 0,
-    "invalid or excessive expanded tar size",
+    "invalid or excessive expanded tar size (maximum 64 MiB including headers and padding)",
   );
   let next = 0,
     end = -1,
@@ -401,7 +400,7 @@ function readTgz(b: Uint8Array, inventory: Inventory) {
         );
         break;
       }
-      check(++count <= MAX_PLUGIN_PORTAL_ENTRIES, "too many tar entries");
+      check(++count <= MAX_PLUGIN_PORTAL_ENTRIES, entryLimit);
       const sum = block.reduce((s, byte, i) => s + (i >= 148 && i < 156 ? 32 : byte), 0);
       check(tarOctal(block.subarray(148, 156)) === sum, "invalid tar header checksum");
       const magic = decoder.decode(block.subarray(257, 265));

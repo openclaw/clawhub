@@ -9,16 +9,18 @@ export async function compressPluginFolder(
   });
   try {
     return await new Promise<Uint8Array<ArrayBuffer>>((resolve, reject) => {
-      worker.onmessage = (
-        event: MessageEvent<{ bytes: Uint8Array<ArrayBuffer> } | { error: string }>,
-      ) => {
-        if ("error" in event.data) reject(new Error(event.data.error));
-        else resolve(event.data.bytes);
-      };
+      worker.addEventListener(
+        "message",
+        (event: MessageEvent<{ bytes: Uint8Array<ArrayBuffer> } | { error: string }>) => {
+          if ("error" in event.data) reject(new Error(event.data.error));
+          else resolve(event.data.bytes);
+        },
+        { once: true },
+      );
       const fail = () =>
         reject(new Error("Could not compress the plugin folder. Try selecting it again."));
-      worker.onerror = fail;
-      worker.onmessageerror = fail;
+      worker.addEventListener("error", fail, { once: true });
+      worker.addEventListener("messageerror", fail, { once: true });
       worker.postMessage(
         entries,
         entries.map((entry) => entry.bytes.buffer),
