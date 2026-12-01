@@ -37,13 +37,14 @@ export function RecentPushesPage({
                   <Button asChild>
                     <Link
                       to="/management"
+                      aria-label={`Manage skill: ${entry.skill.displayName} (${entry.skill.slug}), v${entry.version.version} push`}
                       search={{
                         view: "skills",
                         skill: entry.skill.slug,
                         plugin: undefined,
                       }}
                     >
-                      Manage
+                      Manage skill
                     </Link>
                   </Button>
                 ) : null}
@@ -51,6 +52,7 @@ export function RecentPushesPage({
                   <Button asChild>
                     <Link
                       to="/$owner/skills/$slug"
+                      aria-label={`View public page: ${entry.skill.displayName} (${entry.skill.slug}), v${entry.version.version} push`}
                       params={{
                         owner: resolveOwnerParam(
                           entry.owner?.handle ?? null,
@@ -59,7 +61,7 @@ export function RecentPushesPage({
                         slug: entry.skill.slug,
                       }}
                     >
-                      View
+                      View public page
                     </Link>
                   </Button>
                 ) : null}
