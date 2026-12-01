@@ -26,6 +26,7 @@ import {
 } from "./lib/packageInspectorOutcome";
 import { packagePublishTokenFields } from "./lib/packagePublishTokenValidators";
 import {
+  bundleManifestFormatValidator,
   packagePublishActorValidator,
   packageTemplateInventoryValidator,
 } from "./lib/packageReleaseValidators";
@@ -1709,6 +1710,7 @@ const packageReleases = defineTable({
   extractedPackageJson: v.optional(v.any()),
   extractedPluginManifest: v.optional(v.any()),
   normalizedBundleManifest: v.optional(v.any()),
+  bundleManifestFormat: bundleManifestFormatValidator,
   manifestSearchTerms: v.optional(v.array(v.string())),
   pluginManifestSummary: v.optional(pluginManifestSummaryValidator),
   categoryClassification: v.optional(pluginCategoryClassificationValidator),

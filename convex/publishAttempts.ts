@@ -628,6 +628,7 @@ function buildPackageAttemptScanContext(
     package: withoutUndefined({ family }),
     release: withoutUndefined({
       pluginManifestSummary: packageInsertArgs.pluginManifestSummary,
+      bundleManifestFormat: packageInsertArgs.bundleManifestFormat,
       verification: packageInsertArgs.verification,
       artifactKind: packageInsertArgs.artifactKind,
       npmIntegrity: packageInsertArgs.npmIntegrity,

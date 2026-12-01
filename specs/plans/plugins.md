@@ -325,8 +325,9 @@ parent, preserving genuine bundle history and all original artifacts.
 
 Already-admitted scan jobs are distinct from new publication admission. Retained
 legacy bundles may contain several supported harness manifests or only a native
-envelope. Workers use the same deterministic Codex/Cursor/Claude precedence for
-bundle scans, falling back to a retained native envelope when none is present.
+envelope. New bundle releases record the admitted host format; workers verify it
+against the artifact. Jobs predating this field keep their original Codex/Claude/Cursor
+precedence and native-envelope fallback.
 Native-family scans continue selecting the native envelope. ClawScan validates
 the selected manifest's identity and inspects every file in the original root;
 the worker never synthesizes an identity or edits the artifact to fit new rules.

@@ -90,7 +90,7 @@ it.each([
   {
     family: "bundle-plugin",
     paths: [".claude-plugin/plugin.json", ".cursor-plugin/plugin.json"],
-    selected: ".cursor-plugin/plugin.json",
+    selected: ".claude-plugin/plugin.json",
   },
   {
     family: "bundle-plugin",
@@ -113,6 +113,24 @@ it.each([
     target: { package: { family } },
   } as unknown as ClaimedJob;
   await expect(resolveClawScanTarget(workspace, job)).resolves.toBe(`./artifact/${selected}`);
+});
+
+it("scans the admitted host manifest for new multi-host bundles", async () => {
+  const workspace = await tempDirs.create();
+  for (const format of ["claude", "cursor"]) {
+    const directory = join(workspace, "artifact", `.${format}-plugin`);
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, "plugin.json"), '{"name":"demo"}');
+  }
+  const job = (format: string) =>
+    ({
+      job: { targetKind: "packageRelease" },
+      target: { package: { family: "bundle-plugin" }, release: { bundleManifestFormat: format } },
+    }) as unknown as ClaimedJob;
+  await expect(resolveClawScanTarget(workspace, job("cursor"))).resolves.toBe(
+    "./artifact/.cursor-plugin/plugin.json",
+  );
+  await expect(resolveClawScanTarget(workspace, job("claude"))).rejects.toThrow("does not match");
 });
 
 afterEach(async () => {

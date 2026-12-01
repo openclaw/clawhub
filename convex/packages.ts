@@ -163,6 +163,7 @@ import {
 } from "./lib/packageReleaseFamily";
 import {
   type PackagePublishActor,
+  bundleManifestFormatValidator,
   packagePublishActorValidator,
   packageTemplateInventoryValidator,
 } from "./lib/packageReleaseValidators";
@@ -8579,6 +8580,7 @@ async function publishPackageImpl(
     extractedPackageJson: storedPackageJson,
     extractedPluginManifest: storedPluginManifest,
     normalizedBundleManifest: family === "bundle-plugin" ? storedBundleManifest : undefined,
+    bundleManifestFormat: detectedBundleFormat,
     pluginManifestSummary,
     categoryClassification,
     clawManifestSummary: validatedTemplate?.summary,
@@ -9205,6 +9207,7 @@ function buildPackagePublishAttemptScanContext(insertArgs: Record<string, unknow
     package: { family: insertArgs.family },
     release: {
       pluginManifestSummary: insertArgs.pluginManifestSummary,
+      bundleManifestFormat: insertArgs.bundleManifestFormat,
       verification: insertArgs.verification,
       artifactKind: insertArgs.artifactKind,
       npmIntegrity: insertArgs.npmIntegrity,
@@ -11363,6 +11366,7 @@ export const insertReleaseInternal = internalMutation({
     extractedPackageJson: v.optional(v.any()),
     extractedPluginManifest: v.optional(v.any()),
     normalizedBundleManifest: v.optional(v.any()),
+    bundleManifestFormat: bundleManifestFormatValidator,
     pluginManifestSummary: v.optional(v.any()),
     categoryClassification: v.optional(pluginCategoryClassificationValidator),
     clawManifestSummary: v.optional(v.any()),
@@ -11699,6 +11703,7 @@ export const insertReleaseInternal = internalMutation({
       extractedPackageJson: args.extractedPackageJson,
       extractedPluginManifest: args.extractedPluginManifest,
       normalizedBundleManifest: args.normalizedBundleManifest,
+      bundleManifestFormat: args.bundleManifestFormat,
       pluginManifestSummary: args.pluginManifestSummary,
       categoryClassification: args.categoryClassification,
       clawManifestSummary: args.clawManifestSummary,
