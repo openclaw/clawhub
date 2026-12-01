@@ -296,13 +296,24 @@ test("plugin catalog rail keeps browse links and audit reachable at phone and de
   await expect(rail.getByLabel("Categories").getByRole("link").first()).toBeVisible();
   await expect(rail.getByLabel("Topics").getByRole("link").first()).toBeVisible();
   await expect(install.getByRole("button", { name: "Desktop", pressed: true })).toBeVisible();
-  await install.getByRole("button", { name: "CLI" }).click();
   for (const width of [320, 600, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(install).toBeVisible();
+    await install.getByRole("button", { name: "Desktop" }).click();
+    const button = install.getByRole("link", { name: "Install in OpenClaw" });
+    await expect(button).toHaveCSS("height", "36px");
+    await install.getByRole("button", { name: "CLI" }).click();
+    await expect(install.locator(".skill-install-command-shell-cli")).toHaveCSS("height", "36px");
     const command = install.locator("pre code");
     await expect(command).toHaveCSS("white-space", "nowrap");
     await expect(command).toHaveCSS("text-overflow", "ellipsis");
+    const verb = command.locator(".skill-install-command-verb");
+    const target = command.locator(".skill-install-command-target");
+    await expect(verb).toHaveCSS("text-overflow", "ellipsis");
+    await expect(target).toHaveCSS("text-overflow", "ellipsis");
+    if (width === 1280) {
+      expect(await verb.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    }
     const main = await detail.locator(".catalog-detail__main").boundingBox();
     const facts = await rail.boundingBox();
     expect(main).not.toBeNull();
