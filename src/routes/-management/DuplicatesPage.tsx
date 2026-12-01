@@ -4,6 +4,20 @@ import { resolveOwnerParam, type DuplicateCandidateEntry } from "./managementSha
 
 type DuplicateSkillId = DuplicateCandidateEntry["skill"]["_id"];
 
+function DuplicateSkillLink({ skill, owner }: Pick<DuplicateCandidateEntry, "skill" | "owner">) {
+  const ownerParam = resolveOwnerParam(owner?.handle, owner?._id ?? skill.ownerUserId);
+  return (
+    <Link
+      to="/$owner/skills/$slug"
+      params={{ owner: ownerParam, slug: skill.slug }}
+      className="justify-self-start font-semibold underline! underline-offset-2"
+      aria-label={`${skill.displayName} (@${ownerParam}/${skill.slug})`}
+    >
+      {skill.displayName}
+    </Link>
+  );
+}
+
 export function DuplicatesPage({
   duplicateCandidates,
   onSetDuplicate,
@@ -28,18 +42,7 @@ export function DuplicatesPage({
             <div key={entry.skill._id} className="management-item management-dupe">
               <div className="management-dupe-head">
                 <div className="management-item-main">
-                  <Link
-                    to="/$owner/skills/$slug"
-                    params={{
-                      owner: resolveOwnerParam(
-                        entry.owner?.handle ?? null,
-                        entry.owner?._id ?? entry.skill.ownerUserId,
-                      ),
-                      slug: entry.skill.slug,
-                    }}
-                  >
-                    {entry.skill.displayName}
-                  </Link>
+                  <DuplicateSkillLink skill={entry.skill} owner={entry.owner} />
                   <div className="section-subtitle m-0">
                     @{entry.owner?.handle ?? entry.owner?.name ?? "user"} · v
                     {entry.latestVersion?.version ?? "—"} ·{" "}
@@ -47,22 +50,6 @@ export function DuplicatesPage({
                       {entry.fingerprint ? entry.fingerprint.slice(0, 8) : "—"}
                     </span>
                   </div>
-                </div>
-                <div className="management-actions">
-                  <Button asChild>
-                    <Link
-                      to="/$owner/skills/$slug"
-                      params={{
-                        owner: resolveOwnerParam(
-                          entry.owner?.handle ?? null,
-                          entry.owner?._id ?? entry.skill.ownerUserId,
-                        ),
-                        slug: entry.skill.slug,
-                      }}
-                    >
-                      View
-                    </Link>
-                  </Button>
                 </div>
               </div>
               <div className="management-dupe-matches">
@@ -72,26 +59,12 @@ export function DuplicatesPage({
                 {entry.matches.map((match) => (
                   <div key={match.skill._id} className="management-dupe-match">
                     <div className="management-item-main">
-                      <strong>{match.skill.displayName}</strong>
+                      <DuplicateSkillLink skill={match.skill} owner={match.owner} />
                       <div className="section-subtitle m-0">
                         @{match.owner?.handle ?? match.owner?.name ?? "user"} · {match.skill.slug}
                       </div>
                     </div>
                     <div className="management-actions">
-                      <Button asChild>
-                        <Link
-                          to="/$owner/skills/$slug"
-                          params={{
-                            owner: resolveOwnerParam(
-                              match.owner?.handle ?? null,
-                              match.owner?._id ?? match.skill.ownerUserId,
-                            ),
-                            slug: match.skill.slug,
-                          }}
-                        >
-                          View
-                        </Link>
-                      </Button>
                       <Button
                         type="button"
                         onClick={() => onSetDuplicate(entry.skill._id, match.skill._id)}
