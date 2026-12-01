@@ -1,3 +1,4 @@
+import { useId, useRef, useState } from "react";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { Button } from "../../components/ui/button";
 import {
@@ -10,6 +11,7 @@ import {
 import { formatTimestamp, type ManagementUserListResult } from "./managementShared";
 
 type ManagementRole = "admin" | "moderator" | "user";
+type RoleChangeStatus = "saving" | "failed";
 
 export function UsersPage({
   currentUserId,
@@ -29,9 +31,37 @@ export function UsersPage({
   userEmptyLabel: string;
   onBanUser: (userId: Id<"users">, label: string) => void;
   onChangeSearch: (value: string) => void;
-  onSetRole: (userId: Id<"users">, role: ManagementRole) => void;
+  onSetRole: (userId: Id<"users">, role: ManagementRole) => Promise<unknown>;
   onUnbanUser: (userId: Id<"users">, label: string) => void;
 }) {
+  const roleStatusPrefix = useId();
+  const [roleChanges, setRoleChanges] = useState(() => new Map<Id<"users">, RoleChangeStatus>());
+  // Keep the lock above the rows so filtering out a pending user cannot unlock them.
+  const pendingRoleChanges = useRef(new Set<Id<"users">>());
+
+  async function changeRole(
+    userId: Id<"users">,
+    currentRole: ManagementRole,
+    role: ManagementRole,
+  ) {
+    if (currentRole === role || pendingRoleChanges.current.has(userId)) return;
+
+    pendingRoleChanges.current.add(userId);
+    setRoleChanges((changes) => new Map(changes).set(userId, "saving"));
+    try {
+      await onSetRole(userId, role);
+      setRoleChanges((changes) => {
+        const next = new Map(changes);
+        next.delete(userId);
+        return next;
+      });
+    } catch {
+      setRoleChanges((changes) => new Map(changes).set(userId, "failed"));
+    } finally {
+      pendingRoleChanges.current.delete(userId);
+    }
+  }
+
   return (
     <div className="management-view">
       <h2 className="section-title text-[1.2rem] m-0">Users</h2>
@@ -60,6 +90,9 @@ export function UsersPage({
             const label = `@${user.handle ?? user.name ?? "user"}`;
             // Scrubbed accounts can share the same visible fallback label.
             const roleTarget = user.handle ? label : `${label} (account ${user._id})`;
+            const role = user.role ?? "user";
+            const roleChange = roleChanges.get(user._id);
+            const roleStatusId = `${roleStatusPrefix}-role-${user._id}`;
             return (
               <div
                 key={user._id}
@@ -74,29 +107,24 @@ export function UsersPage({
                         : `Deleted ${formatTimestamp(removedAt)}`
                       : `${user.role ?? "user"} · joined ${formatTimestamp(user._creationTime)}`}
                   </div>
+                  {roleChange === "saving" ? (
+                    <div id={roleStatusId} className="management-item-meta" role="status">
+                      Saving role…
+                    </div>
+                  ) : roleChange === "failed" ? (
+                    <div id={roleStatusId} className="text-sm text-status-error-fg" role="alert">
+                      Could not change role. Choose a role to try again.
+                    </div>
+                  ) : null}
                 </div>
                 <div className="management-actions">
-                  <Select
-                    value={user.role ?? "user"}
-                    onValueChange={(value) => {
-                      if (value === "admin" || value === "moderator" || value === "user") {
-                        onSetRole(user._id, value);
-                      }
-                    }}
-                  >
-                    <SelectTrigger
-                      size="sm"
-                      className="w-[130px]"
-                      aria-label={`Role for ${roleTarget}`}
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="user">User</SelectItem>
-                      <SelectItem value="moderator">Moderator</SelectItem>
-                      <SelectItem value="admin">Admin</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  <UserRoleSelect
+                    role={role}
+                    label={`Role for ${roleTarget}`}
+                    describedBy={roleChange ? roleStatusId : undefined}
+                    saving={roleChange === "saving"}
+                    onChange={(next) => void changeRole(user._id, role, next)}
+                  />
                   <Button
                     type="button"
                     variant="destructive"
@@ -120,5 +148,50 @@ export function UsersPage({
         )}
       </div>
     </div>
+  );
+}
+
+function UserRoleSelect({
+  role,
+  label,
+  describedBy,
+  saving,
+  onChange,
+}: {
+  role: ManagementRole;
+  label: string;
+  describedBy?: string;
+  saving: boolean;
+  onChange: (role: ManagementRole) => void;
+}) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <Select
+      value={role}
+      open={open && !saving}
+      onOpenChange={(nextOpen) => setOpen(nextOpen && !saving)}
+      onValueChange={(value) => {
+        if (!saving && (value === "admin" || value === "moderator" || value === "user")) {
+          onChange(value);
+        }
+      }}
+    >
+      {/* Native disabled prevents Radix from returning keyboard focus to the trigger. */}
+      <SelectTrigger
+        size="sm"
+        className="w-[130px] aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+        aria-label={label}
+        aria-describedby={describedBy}
+        aria-disabled={saving || undefined}
+      >
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="user">User</SelectItem>
+        <SelectItem value="moderator">Moderator</SelectItem>
+        <SelectItem value="admin">Admin</SelectItem>
+      </SelectContent>
+    </Select>
   );
 }
