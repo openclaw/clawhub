@@ -502,6 +502,22 @@ describe("Template detail composition and interactions", () => {
     mocks.fetchPackageFile.mockResolvedValue("# Workspace instructions\n\nActual file contents.");
   });
 
+  it.each([
+    { isOfficial: true, ownerOfficial: false },
+    { isOfficial: false, ownerOfficial: true },
+  ])(
+    "shows the Official check for either kind of Template endorsement: %j",
+    ({ isOfficial, ownerOfficial }) => {
+      const detail = packageDetail();
+      detail.package!.isOfficial = isOfficial;
+      detail.owner!.official = ownerOfficial;
+      render(
+        <TemplateDetailPage detail={detail} contents={templateContents} fallbackOwner="maker" />,
+      );
+      expect(screen.getByLabelText("Official")).toBeTruthy();
+    },
+  );
+
   it("renders title, summary and personality without browsing files when the archive exceeds inventory capacity", async () => {
     const ordinary = packageDetail();
     ordinary.package!.scanStatus = "clean";

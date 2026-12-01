@@ -6,6 +6,7 @@ type PublicPageCursorState = {
   mode?: "packages" | "digest";
   sort?: "updated" | "downloads" | "recommended" | "installs" | "trending";
   packageIndex?: "family-official-downloads";
+  effectiveOfficial?: true;
 };
 const PUBLIC_PAGE_CURSOR_PREFIX = "pkgpage:";
 
@@ -37,6 +38,7 @@ export function decodePublicPageCursor(raw: string | null | undefined): PublicPa
         parsed.sort === "trending"
           ? parsed.sort
           : undefined,
+      effectiveOfficial: parsed.effectiveOfficial === true || undefined,
       packageIndex:
         parsed.packageIndex === "family-official-downloads" ? parsed.packageIndex : undefined,
     };

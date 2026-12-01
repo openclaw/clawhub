@@ -56,6 +56,7 @@ export type PublicPackageDocLike = {
   latestReleaseId?: Id<"packageReleases">;
   channel: "official" | "community" | "private";
   isOfficial: boolean;
+  inheritsOfficial?: boolean;
   scanStatus?: Doc<"packages">["scanStatus"];
   publicDownloadBlocked?: boolean;
   runtimeId?: string;
@@ -106,7 +107,11 @@ export function toPackageMetadataResponse(
   tags: Record<string, string>,
 ) {
   return {
-    package: { ...toPackageDetailResponsePackage(pkg), tags },
+    package: {
+      ...toPackageDetailResponsePackage(pkg),
+      isOfficial: pkg.isOfficial || pkg.inheritsOfficial === true,
+      tags,
+    },
     owner: owner
       ? {
           handle: owner.handle ?? null,
@@ -120,6 +125,7 @@ export function toPackageMetadataResponse(
 
 function toPackageDetailResponsePackage(pkg: PublicPackageDocLike) {
   const {
+    inheritsOfficial: _inheritsOfficial,
     capabilityTags: _capabilityTags,
     capabilities: _capabilities,
     executesCode: _executesCode,

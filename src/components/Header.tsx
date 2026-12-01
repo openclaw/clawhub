@@ -34,6 +34,7 @@ import {
   emitAnalytics,
   publicAnalyticsContentId,
 } from "../lib/analyticsEvents";
+import { hasOfficialBadge, isSkillOfficial } from "../lib/badges";
 import { gravatarUrl } from "../lib/gravatar";
 import {
   navigateWithManualCatalogSearch,
@@ -1146,7 +1147,10 @@ function getTypeaheadRowBody(item: TypeaheadItem) {
       meta: (
         <TypeaheadPublisherMeta
           owner={owner}
-          official={item.result.owner?.official === true}
+          official={hasOfficialBadge(
+            isSkillOfficial(item.result.skill),
+            item.result.owner?.official,
+          )}
           packageName={item.result.skill.slug}
         />
       ),
@@ -1157,14 +1161,15 @@ function getTypeaheadRowBody(item: TypeaheadItem) {
     const owner = item.result.plugin.ownerHandle ? `@${item.result.plugin.ownerHandle}` : null;
     return {
       title: presentationTitle(item.result.plugin.displayName, item.result.plugin.name),
-      meta: owner ? (
+      meta: (
         <TypeaheadPublisherMeta
           owner={owner}
-          official={item.result.plugin.isOfficial || item.result.plugin.ownerOfficial === true}
+          official={hasOfficialBadge(
+            item.result.plugin.isOfficial,
+            item.result.plugin.ownerOfficial,
+          )}
           packageName={packageName}
         />
-      ) : (
-        packageName
       ),
     };
   }
@@ -1191,15 +1196,15 @@ function TypeaheadPublisherMeta({
   official,
   packageName,
 }: {
-  owner: string;
+  owner: string | null;
   official: boolean;
   packageName: string;
 }) {
   return (
     <>
-      <span className="navbar-search-typeahead-publisher">{owner}</span>
+      {owner ? <span className="navbar-search-typeahead-publisher">{owner}</span> : null}
       {official ? <OfficialBadge /> : null}
-      <span className="navbar-search-typeahead-separator"> / </span>
+      {owner ? <span className="navbar-search-typeahead-separator"> / </span> : null}
       <span className="navbar-search-typeahead-package">{packageName}</span>
     </>
   );

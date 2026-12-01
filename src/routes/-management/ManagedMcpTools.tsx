@@ -4,6 +4,7 @@ import { useAction } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "../../../convex/_generated/api";
+import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
 import {
   Dialog,
@@ -211,7 +212,7 @@ function ManagedMcpForm({
   const publish = useAction(api.managedMcp.publish);
   const [auth, setAuth] = useState<string>(initial?.connection.auth.kind ?? "oauth");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [publishError, setPublishError] = useState<{ message: string } | null>(null);
   const [iconPreview, setIconPreview] = useState(initial?.icon.pngBase64 ?? "");
   const [iconReading, setIconReading] = useState(false);
   const [iconError, setIconError] = useState("");
@@ -220,7 +221,15 @@ function ManagedMcpForm({
   const [iconSourceUrl, setIconSourceUrl] = useState(initial?.icon.sourceUrl ?? "");
   const [iconLicenseUrl, setIconLicenseUrl] = useState(initial?.icon.licenseUrl ?? "");
   const iconReader = useRef<FileReader | null>(null);
+  const publishAlertRef = useRef<HTMLDivElement>(null);
+  const publishActionsRef = useRef<HTMLDivElement>(null);
   useEffect(() => () => iconReader.current?.abort(), []);
+  useEffect(() => {
+    if (!publishError) return;
+    // The inserted error can push the retry button below the dialog viewport.
+    publishAlertRef.current?.focus({ preventScroll: true });
+    publishActionsRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [publishError]);
   const nextVersion = initial
     ? initial.version.replace(/\d+$/, (patch) => String(Number(patch) + 1))
     : "1.0.0";
@@ -267,7 +276,7 @@ function ManagedMcpForm({
     event.preventDefault();
     if (iconReading || iconError) return;
     setBusy(true);
-    setError("");
+    setPublishError(null);
     const data = new FormData(event.currentTarget);
     const text = (name: string) => {
       const value = data.get(name);
@@ -318,7 +327,7 @@ function ManagedMcpForm({
         publicationStatus: result.publicationStatus,
       });
     } catch (caught) {
-      setError(message(caught));
+      setPublishError({ message: message(caught) });
     } finally {
       setBusy(false);
     }
@@ -486,14 +495,20 @@ function ManagedMcpForm({
           wrapper and icon under their stated licenses.
         </label>
       </fieldset>
-      {error ? <p role="alert">{error}</p> : null}
       <p className="section-subtitle m-0">
         Normal publication checks apply. Scanning the package does not certify the remote service or
         its future tools.
       </p>
-      <Button type="submit" disabled={busy || iconReading || Boolean(iconError)}>
-        {busy ? "Submitting…" : "Publish version"}
-      </Button>
+      <div ref={publishActionsRef} className="grid gap-2">
+        {publishError ? (
+          <Alert ref={publishAlertRef} variant="destructive" tabIndex={-1}>
+            <AlertDescription>{publishError.message}</AlertDescription>
+          </Alert>
+        ) : null}
+        <Button type="submit" disabled={busy || iconReading || Boolean(iconError)}>
+          {busy ? "Submitting…" : "Publish version"}
+        </Button>
+      </div>
     </form>
   );
 }

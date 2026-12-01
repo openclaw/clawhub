@@ -4,6 +4,7 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
+import { getOfficialSkillOwner } from "./lib/badges";
 import {
   CANONICAL_TRENDING_FIRST_PAGE_SIZE,
   CANONICAL_TRENDING_LANE_LIMIT,
@@ -17,6 +18,7 @@ import {
   decodeCanonicalTrendingCursor,
   encodeCanonicalTrendingCursor,
   isFreshExternalTrendingRun,
+  nativeTrendingIdentity,
   SKILLS_SH_TRENDING_RUN_MAX_AGE_MS,
   retainCanonicalTrendingLaneCandidates,
   type CanonicalTrendingMaterializationCandidate,
@@ -1276,7 +1278,9 @@ export const getPageInternal = internalQuery({
       return { status: "invalid-cursor" as const };
     }
     const emittedBefore = decoded?.emitted ?? 0;
-    const visibleRows: Array<Doc<"canonicalTrendingItems"> & { categories?: string[] }> = [];
+    const visibleRows: Array<
+      Doc<"canonicalTrendingItems"> & { categories?: string[]; digest?: Doc<"skillSearchDigest"> }
+    > = [];
     let nextOffset = offset;
     while (
       emittedBefore + visibleRows.length < visibleTotal &&
@@ -1294,9 +1298,8 @@ export const getPageInternal = internalQuery({
         )
         .take(batchSize);
       if (rows.length === 0) break;
-      // Reuse the live visibility read for taxonomy, including snapshots made before categories shipped.
-      // null means hidden; an empty array means visible but unclassified.
-      const liveCategories = await Promise.all(
+      // Reuse the live visibility read for taxonomy and publisher identity.
+      const liveRows = await Promise.all(
         rows.map(async (row) => {
           if (!isEnglishTrendingText(row.card.displayName, row.card.summary)) return null;
           const sourceRef = row.sourceRef;
@@ -1309,7 +1312,7 @@ export const getPageInternal = internalQuery({
               !shouldExcludeSkillFromPublicBrowse(digest) &&
               digest.publicVersion?.status === "available" &&
               isEnglishTrendingText(digest.displayName, digest.summary)
-              ? resolveStoredSkillCategories(digest)
+              ? { digest, categories: resolveStoredSkillCategories(digest) }
               : null;
           }
           if (!skillsShPublicCatalogEnabled) return null;
@@ -1320,19 +1323,38 @@ export const getPageInternal = internalQuery({
           return digest &&
             isPublicSkillsShMirrorDigest(digest) &&
             isEnglishTrendingText(digest.displayName, digest.searchSummary)
-            ? (getMirrorBrowseCategories(digest) ?? [])
+            ? { categories: getMirrorBrowseCategories(digest) ?? [] }
             : null;
         }),
       );
       for (let index = 0; index < rows.length; index += 1) {
         const row = rows[index]!;
         nextOffset = row.position + 1;
-        const categories = liveCategories[index];
-        if (categories) visibleRows.push(categories.length ? { ...row, categories } : row);
+        const live = liveRows[index];
+        if (live) visibleRows.push({ ...row, ...live });
         if (visibleRows.length >= args.limit) break;
       }
     }
     const emitted = emittedBefore + visibleRows.length;
+    const items = await Promise.all(
+      visibleRows.map(async (row, index) => {
+        const digest = row.digest;
+        const identity = digest
+          ? nativeTrendingIdentity(
+              digest,
+              digest.ownerHandle || String(digest.ownerPublisherId ?? digest.ownerUserId),
+              (await getOfficialSkillOwner(ctx, digest.ownerPublisherId))?.kind ?? null,
+            )
+          : null;
+        return {
+          ...row.card,
+          ...identity,
+          ...(row.categories?.length ? { categories: row.categories } : {}),
+          rank: skillsShPublicCatalogEnabled ? row.position + 1 : emittedBefore + index + 1,
+          lane: row.lane,
+        };
+      }),
+    );
     return {
       status: "ok" as const,
       page: {
@@ -1348,12 +1370,7 @@ export const getPageInternal = internalQuery({
         windowHours: snapshot.windowHours,
         rankingVersion: snapshot.rankingVersion,
         totalItems: visibleTotal,
-        items: visibleRows.map((row, index) => ({
-          ...row.card,
-          ...(row.categories ? { categories: row.categories } : {}),
-          rank: skillsShPublicCatalogEnabled ? row.position + 1 : emittedBefore + index + 1,
-          lane: row.lane,
-        })),
+        items,
         nextCursor:
           emitted < visibleTotal && nextOffset < snapshot.totalItems
             ? encodeCanonicalTrendingCursor({

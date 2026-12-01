@@ -31,12 +31,6 @@ vi.mock("./lib/embeddings", () => ({
   generateEmbeddings: generateEmbeddingsMock,
 }));
 
-vi.mock("./lib/badges", () => ({
-  isSkillHighlighted: (skill: { badges?: Record<string, unknown> }) =>
-    Boolean(skill.badges?.highlighted),
-  isSkillOfficial: (skill: { badges?: Record<string, unknown> }) => Boolean(skill.badges?.official),
-}));
-
 const searchSkillsHandler = getTestHandler<
   unknown,
   Array<{
@@ -95,7 +89,7 @@ describe("search helpers", () => {
         }),
         version: null,
         ownerHandle: "author",
-        owner: { official: index === 0 },
+        owner: { kind: "org", official: index === 0 },
       }));
       const runMutation = vi.fn().mockResolvedValue(null);
       const ctx = { runQuery: vi.fn().mockResolvedValue(rows), runMutation };
@@ -353,7 +347,8 @@ describe("search helpers", () => {
     );
     const ctx = makeDirectPrefixCtx(skills);
     for (let request = 1; request <= 2; request++) {
-      const results = await directPrefixSkillMatchesHandler(ctx, { query: "calendar" });
+      // Convex allocates a new context for each query, even against the same data.
+      const results = await directPrefixSkillMatchesHandler({ ...ctx }, { query: "calendar" });
       expect(results.map((entry) => entry.skill._id)).toEqual(skills.map((skill) => skill._id));
       expect(
         ctx.db.query.mock.calls.filter(([table]) => table === "officialPublishers"),
@@ -857,6 +852,29 @@ describe("search helpers", () => {
     expect(ctx.usedIndexes).toEqual(
       expect.arrayContaining(["by_active_updated", "by_active_created"]),
     );
+  });
+
+  it("resolves legacy org eligibility before slicing the lexical window", async () => {
+    const recentSkills = Array.from({ length: 71 }, (_, index) =>
+      makeSkillDoc({
+        id: `skills:calendar-${index}`,
+        slug: `calendar-${index}`,
+        displayName: "Calendar",
+        ownerPublisherId: index < 70 ? "publishers:community" : "publishers:official",
+      }),
+    );
+    const ctx = makeLexicalCtx({ recentSkills, officialPublisherIds: ["publishers:official"] });
+    const rows = await lexicalFallbackSkillsHandler(ctx, {
+      query: "calendar",
+      queryTokens: ["calendar"],
+      skipExactSlugLookup: true,
+      limit: 10,
+      officialOnly: true,
+    });
+    expect(rows.map((row) => row.skill.slug)).toEqual(["calendar-70"]);
+    expect(
+      ctx.db.query.mock.calls.filter(([table]) => table === "officialPublishers"),
+    ).toHaveLength(2);
   });
 
   it("uses the requested fallback limit as the digest scan budget", async () => {
@@ -1383,6 +1401,33 @@ describe("search helpers", () => {
       ),
     ).rejects.toThrow("skillIds exceeds 20");
   });
+
+  it.each(["org", "user"] as const)(
+    "applies Official filtering to owner-qualified %s results",
+    async (kind) => {
+      generateEmbeddingMock.mockResolvedValueOnce(null);
+      const entry = {
+        ...makeSearchResult(
+          makePublicSkill({ id: "skills:calendar", slug: "calendar", displayName: "Calendar" }),
+          "author",
+        ),
+        owner: { kind, official: true, handle: "author" },
+      };
+      const runQuery = vi.fn(async (ref: Parameters<typeof getFunctionName>[0]) => {
+        const name = getFunctionName(ref);
+        if (name === "search:getExternalSkillSearchCandidates")
+          throw new Error("External rows cannot be Official");
+        return name === "search:getOwnerQualifiedSkillMatch" ? [entry] : [];
+      });
+      const rows = await canonicalSearchSkillsHandler(
+        { runQuery },
+        { query: "author/calendar", officialOnly: true },
+      );
+      expect(rows.map((row) => row.canonicalUrl)).toEqual(
+        kind === "org" ? ["/author/skills/calendar"] : [],
+      );
+    },
+  );
 
   it("returns one ordered native and external contract with canonical routes and install refs", async () => {
     generateEmbeddingMock.mockRejectedValueOnce(new Error("embedding unavailable"));
