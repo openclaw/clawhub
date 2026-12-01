@@ -79,12 +79,19 @@ describe("publisher abuse queue tabs", () => {
 
   it("associates each tab with its panel and keeps search intact on activation", () => {
     const onChangeTab = vi.fn();
+    const onChangeSearch = vi.fn();
     function ControlledQueue() {
       const [tab, setTab] = useState<PublisherAbuseTab>("potential_ban_candidate");
+      const [search, setSearch] = useState("");
       return (
         <AbusePage
           {...props}
+          search={search}
           tab={tab}
+          onChangeSearch={(value) => {
+            onChangeSearch(value);
+            setSearch(value);
+          }}
           onChangeTab={(next) => {
             onChangeTab(next);
             setTab(next);
@@ -102,7 +109,10 @@ describe("publisher abuse queue tabs", () => {
       expect(panel?.getAttribute("aria-labelledby")).toBe(button.id);
       expect(panel?.hidden).toBe(button.getAttribute("aria-selected") === "false");
     }
-    const search = screen.getByRole("searchbox");
+    const search = screen.getByRole<HTMLInputElement>("searchbox", { name: "Filter nominations" });
+    fireEvent.change(search, { target: { value: "kept search" } });
+    expect(onChangeSearch).toHaveBeenCalledExactlyOnceWith("kept search");
+    expect(search.labels?.[0]?.textContent).toBe("Filter nominations");
     expect(screen.getByRole("tabpanel", { name: /^Potential ban/ }).contains(search)).toBe(true);
     const signals = queueTabs().getByRole("tab", { name: /^Signals/ });
     fireEvent.click(signals);
@@ -110,7 +120,9 @@ describe("publisher abuse queue tabs", () => {
     expectTabStop(signals);
     expect(screen.getByRole("tabpanel", { name: /^Signals/ }).contains(search)).toBe(true);
     expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
+    expect(screen.getByRole("searchbox", { name: "Filter signals" })).toBe(search);
+    expect(search.labels?.[0]?.textContent).toBe("Filter signals");
     expect(search.getAttribute("placeholder")).toBe("Search signal, skill, publisher, or user");
-    expect((search as HTMLInputElement).value).toBe("kept search");
+    expect(search.value).toBe("kept search");
   });
 });
