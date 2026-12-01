@@ -12,7 +12,7 @@ import {
   ShieldOff,
   XCircle,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { MetricTrendCard, MetricTrendCardSkeleton } from "../../components/MetricTrendCard";
@@ -107,6 +107,9 @@ export function AbusePage({
   onSelect: (value: Id<"publisherAbuseReviewNominations">) => void;
   onToggleAutoban: () => void;
 }) {
+  const queueId = useId();
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [focusedTab, setFocusedTab] = useState<PublisherAbuseTab | null>(null);
   const [selectedSignalItem, setSelectedSignalItem] = useState<PublisherAbuseSignalEntry | null>(
     null,
   );
@@ -216,6 +219,45 @@ export function AbusePage({
     allPendingTabHasMore,
   );
   const resolvedTabCountLabel = formatAbuseTabCountLabel(resolved, resolvedTabHasMore);
+  const queueTabs: {
+    value: PublisherAbuseTab;
+    label: string;
+    countLabel?: string;
+    loading: boolean;
+  }[] = [
+    {
+      value: "potential_ban_candidate",
+      label: "Potential ban",
+      countLabel: dashboardLoaded ? potentialBanTabCountLabel : undefined,
+      loading: !dashboardLoaded,
+    },
+    {
+      value: "review",
+      label: "On the brink",
+      countLabel: dashboardLoaded ? reviewTabCountLabel : undefined,
+      loading: !dashboardLoaded,
+    },
+    {
+      value: "all_pending",
+      label: "All flagged",
+      countLabel: dashboardLoaded ? allPendingTabCountLabel : undefined,
+      loading: !dashboardLoaded,
+    },
+    {
+      value: "resolved",
+      label: "Resolved",
+      countLabel: dashboardLoaded ? resolvedTabCountLabel : undefined,
+      loading: !dashboardLoaded,
+    },
+    {
+      value: "signals",
+      label: "Signals",
+      countLabel: dashboardLoaded || signalsLoaded ? signalTabCountLabel : undefined,
+      loading: tab === "signals" && !signalsLoaded,
+    },
+  ];
+  const tabId = (value: PublisherAbuseTab) => `${queueId}-tab-${value}`;
+  const panelId = (value: PublisherAbuseTab) => `${queueId}-panel-${value}`;
   const signalsCanLoadMore = signalPageStatus === "CanLoadMore";
   const signalsLoadingMore = signalPageStatus === "LoadingMore";
   const activeNominationHasMore =
@@ -412,50 +454,66 @@ export function AbusePage({
         </div>
       ) : null}
 
-      <div className="pa-tabs" role="tablist" aria-label="Publisher abuse queue">
-        <PublisherAbuseTabButton
-          active={tab === "potential_ban_candidate"}
-          count={dashboardLoaded ? potentialBanTabCount : undefined}
-          countLabel={dashboardLoaded ? potentialBanTabCountLabel : undefined}
-          label="Potential ban"
-          loading={!dashboardLoaded}
-          onClick={() => onChangeTab("potential_ban_candidate")}
-        />
-        <PublisherAbuseTabButton
-          active={tab === "review"}
-          count={dashboardLoaded ? reviewTabCount : undefined}
-          countLabel={dashboardLoaded ? reviewTabCountLabel : undefined}
-          label="On the brink"
-          loading={!dashboardLoaded}
-          onClick={() => onChangeTab("review")}
-        />
-        <PublisherAbuseTabButton
-          active={tab === "all_pending"}
-          count={dashboardLoaded ? allPendingTabCount : undefined}
-          countLabel={dashboardLoaded ? allPendingTabCountLabel : undefined}
-          label="All flagged"
-          loading={!dashboardLoaded}
-          onClick={() => onChangeTab("all_pending")}
-        />
-        <PublisherAbuseTabButton
-          active={tab === "resolved"}
-          count={dashboardLoaded ? resolved : undefined}
-          countLabel={dashboardLoaded ? resolvedTabCountLabel : undefined}
-          label="Resolved"
-          loading={!dashboardLoaded}
-          onClick={() => onChangeTab("resolved")}
-        />
-        <PublisherAbuseTabButton
-          active={tab === "signals"}
-          count={dashboardLoaded || signalsLoaded ? signalTabCount : undefined}
-          countLabel={dashboardLoaded || signalsLoaded ? signalTabCountLabel : undefined}
-          label="Signals"
-          loading={tab === "signals" && !signalsLoaded}
-          onClick={() => onChangeTab("signals")}
-        />
+      <div
+        className="pa-tabs"
+        role="tablist"
+        aria-label="Publisher abuse queue"
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setFocusedTab(null);
+        }}
+      >
+        {queueTabs.map(({ value, label, countLabel, loading }, index) => (
+          <button
+            key={value}
+            type="button"
+            role="tab"
+            id={tabId(value)}
+            aria-controls={panelId(value)}
+            aria-selected={tab === value}
+            tabIndex={(focusedTab ?? tab) === value ? 0 : -1}
+            className={tab === value ? "pa-tab is-active" : "pa-tab"}
+            ref={(node) => {
+              tabRefs.current[index] = node;
+            }}
+            onFocus={() => setFocusedTab(value)}
+            onClick={() => onChangeTab(value)}
+            onKeyDown={(event) => {
+              if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+              let next: number;
+              if (event.key === "ArrowRight") next = (index + 1) % queueTabs.length;
+              else if (event.key === "ArrowLeft")
+                next = (index + queueTabs.length - 1) % queueTabs.length;
+              else if (event.key === "Home") next = 0;
+              else if (event.key === "End") next = queueTabs.length - 1;
+              else return;
+              // Keep URL and queue loads on activation (native Enter/Space or click).
+              event.preventDefault();
+              tabRefs.current[next]?.focus();
+            }}
+          >
+            {label}{" "}
+            {loading ? (
+              <span className="pa-tab-count pa-count-loading" aria-label="Loading" />
+            ) : countLabel === undefined ? null : (
+              <span className="pa-tab-count">{countLabel}</span>
+            )}
+          </button>
+        ))}
       </div>
 
-      <Card className="pa-queue">
+      {/* Keep every aria-controls target available without remounting the shared search input. */}
+      {queueTabs.map(({ value }) =>
+        value === tab ? null : (
+          <div
+            key={value}
+            id={panelId(value)}
+            role="tabpanel"
+            aria-labelledby={tabId(value)}
+            hidden
+          />
+        ),
+      )}
+      <Card className="pa-queue" id={panelId(tab)} role="tabpanel" aria-labelledby={tabId(tab)}>
         <label className="pa-search">
           <Search size={16} />
           <input
@@ -807,39 +865,6 @@ export function AbusePage({
         </SheetContent>
       </Sheet>
     </section>
-  );
-}
-
-function PublisherAbuseTabButton({
-  active,
-  count,
-  countLabel,
-  label,
-  loading = false,
-  onClick,
-}: {
-  active: boolean;
-  count: number | undefined;
-  countLabel?: string;
-  label: string;
-  loading?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={active}
-      className={active ? "pa-tab is-active" : "pa-tab"}
-      onClick={onClick}
-    >
-      {label}{" "}
-      {loading ? (
-        <span className="pa-tab-count pa-count-loading" aria-label="Loading" />
-      ) : count === undefined ? null : (
-        <span className="pa-tab-count">{countLabel ?? formatWholeNumber(count)}</span>
-      )}
-    </button>
   );
 }
 
