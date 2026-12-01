@@ -71,7 +71,9 @@ export function ReportsPage({
                   </Link>
                   <div className="section-subtitle m-0">
                     <span className="wrap-anywhere">{skillTarget}</span> · v
-                    {latestVersion?.version ?? "—"} ·{skill.reportCount ?? 0} report
+                    {latestVersion?.version ?? "—"}
+                    {" · "}
+                    {skill.reportCount ?? 0} report
                     {(skill.reportCount ?? 0) === 1 ? "" : "s"}
                     {skill.lastReportedAt ? ` · last ${formatTimestamp(skill.lastReportedAt)}` : ""}
                   </div>

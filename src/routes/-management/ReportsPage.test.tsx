@@ -95,7 +95,7 @@ describe("ReportsPage", () => {
       expect(screen.getByRole("button", { name: `Hard delete ${target}` }).textContent).toBe(
         "Hard delete",
       );
-      expect(screen.getByText(target)).toBeTruthy();
+      expect(screen.getByText(target).parentElement?.textContent).toBe(`${target} · v— · 1 report`);
     }
 
     fireEvent.click(screen.getByRole("button", { name: "Hide alice/example-skill" }));
