@@ -1656,6 +1656,36 @@ describe("Management", () => {
     expect(setAutobanEnabled).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])("labels the plugin curation action for featured=%s", (featured) => {
+    searchState = { view: "plugins", plugin: "example-plugin" };
+    const setBatch = vi.fn().mockResolvedValue(undefined);
+    useMutationMock.mockImplementation((ref) =>
+      getFunctionName(ref) === "packages:setBatch" ? setBatch : vi.fn(),
+    );
+    useQueryMock.mockImplementation((ref, args) =>
+      args !== "skip" && getFunctionName(ref) === "packages:getByNameForStaff"
+        ? {
+            package: {
+              _id: "packages:example",
+              name: "example-plugin",
+              displayName: "Example",
+              family: "code-plugin",
+              channel: "community",
+              updatedAt: 1,
+            },
+            highlighted: featured ? { at: 1 } : null,
+          }
+        : undefined,
+    );
+    render(<Management />);
+    expect(screen.getByText(featured ? /^Featured \d/ : "Not featured")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: featured ? "Unfeature" : "Feature" }));
+    expect(setBatch).toHaveBeenCalledWith({
+      packageId: "packages:example",
+      batch: featured ? undefined : "highlighted",
+    });
+  });
+
   it("keeps owner search available in the skill tools view", async () => {
     searchState = { view: "skills", skill: "owned-skill" };
     const currentOwner = makeManagementUser("users:owner", "owner");
