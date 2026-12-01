@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- User statistics: use canonical skill stars and downloads when recomputing user totals, retaining legacy fallback for older skills.
+
 - Proof tooling: close launched browsers when preview or UI proof initialization and context cleanup fail.
 
 - Skill scans: update SkillSpector to 2.13.7 so reaching a scanner budget leaves a partial-coverage record without adding a HIGH finding against the skill. Content-related findings remain visible.

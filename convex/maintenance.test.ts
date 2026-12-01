@@ -91,6 +91,7 @@ const {
   backfillSkillFingerprintsInternalHandler,
   backfillSkillSummariesInternalHandler,
   backfillUserStatsInternalHandler,
+  getUserOwnedSkillsBackfillPageInternal,
   cleanupEmptySkillsInternalHandler,
   applySkillLineageCycleRepairInternalHandler,
   inspectSkillLineageCycleInternalHandler,
@@ -836,6 +837,76 @@ describe("maintenance backfill", () => {
     expect(runAfter).not.toHaveBeenCalled();
   });
 
+  it.each([
+    {
+      name: "canonical values over divergent legacy values",
+      canonical: { statsStars: 9, statsDownloads: 80 },
+      expected: { stars: 9, downloads: 80 },
+    },
+    {
+      name: "canonical zero over nonzero legacy values",
+      canonical: { statsStars: 0, statsDownloads: 0 },
+      expected: { stars: 0, downloads: 0 },
+    },
+    {
+      name: "legacy-only values",
+      canonical: {},
+      expected: { stars: 4, downloads: 30 },
+    },
+    {
+      name: "independent fallback for missing canonical stars",
+      canonical: { statsDownloads: 80 },
+      expected: { stars: 4, downloads: 80 },
+    },
+    {
+      name: "independent fallback for missing canonical downloads",
+      canonical: { statsStars: 9 },
+      expected: { stars: 9, downloads: 30 },
+    },
+  ])("projects $name for the user stats backfill", async ({ canonical, expected }) => {
+    const paginate = vi.fn().mockResolvedValue({
+      page: [
+        {
+          stats: {
+            stars: 4,
+            downloads: 30,
+            installsCurrent: 2,
+            installsAllTime: 7,
+            comments: 3,
+            versions: 1,
+          },
+          ...canonical,
+          softDeletedAt: 0,
+        },
+      ],
+      continueCursor: "next-skill-page",
+      isDone: false,
+    });
+    const eq = vi.fn();
+    const withIndex = vi.fn((_name, range) => {
+      range({ eq });
+      return { paginate };
+    });
+    const db = { query: vi.fn().mockReturnValue({ withIndex }) };
+    const handler = (
+      getUserOwnedSkillsBackfillPageInternal as unknown as {
+        _handler: (ctx: { db: typeof db }, args: unknown) => Promise<unknown>;
+      }
+    )._handler;
+
+    await expect(
+      handler({ db }, { ownerUserId: "users:1", cursor: "previous-skill-page", batchSize: 1 }),
+    ).resolves.toEqual({
+      items: [{ stats: expected, softDeletedAt: 0 }],
+      cursor: "next-skill-page",
+      isDone: false,
+    });
+    expect(db.query).toHaveBeenCalledWith("skills");
+    expect(withIndex).toHaveBeenCalledWith("by_owner", expect.any(Function));
+    expect(eq).toHaveBeenCalledWith("ownerUserId", "users:1");
+    expect(paginate).toHaveBeenCalledWith({ cursor: "previous-skill-page", numItems: 1 });
+  });
+
   it("backfills denormalized user hover stats from indexed owner pages", async () => {
     const runQuery = vi
       .fn()
@@ -896,6 +967,78 @@ describe("maintenance backfill", () => {
         totalDownloads: 35,
       },
     );
+  });
+
+  it("totals canonical projections across user and skill pages without counting deleted skills", async () => {
+    const runQuery = vi
+      .fn()
+      .mockResolvedValueOnce({
+        items: [{ _id: "users:1" }],
+        cursor: "next-user-page",
+        isDone: false,
+      })
+      .mockResolvedValueOnce({
+        items: [{ stats: { stars: 9, downloads: 80 } }, { stats: { stars: 0, downloads: 0 } }],
+        cursor: "next-skill-page",
+        isDone: false,
+      })
+      .mockResolvedValueOnce({
+        items: [
+          { stats: { stars: 1, downloads: 5 } },
+          { stats: { stars: 99, downloads: 999 }, softDeletedAt: 123 },
+        ],
+        cursor: null,
+        isDone: true,
+      })
+      .mockResolvedValueOnce({
+        items: [{ _id: "users:2" }, { _id: "users:3" }],
+        cursor: null,
+        isDone: true,
+      })
+      .mockResolvedValueOnce({
+        items: [{ stats: { stars: 2, downloads: 10 }, softDeletedAt: 0 }],
+        cursor: null,
+        isDone: true,
+      })
+      .mockResolvedValueOnce({ items: [], cursor: null, isDone: true });
+    const runMutation = vi.fn().mockResolvedValue({ ok: true });
+
+    await expect(
+      backfillUserStatsInternalHandler({ runQuery, runMutation } as never, {
+        batchSize: 2,
+        skillBatchSize: 2,
+        maxBatches: 2,
+      }),
+    ).resolves.toEqual({
+      ok: true,
+      stats: { usersScanned: 3, usersPatched: 3 },
+      isDone: true,
+      cursor: null,
+    });
+    expect(runQuery).toHaveBeenNthCalledWith(
+      3,
+      internal.maintenance.getUserOwnedSkillsBackfillPageInternal,
+      { ownerUserId: "users:1", cursor: "next-skill-page", batchSize: 2 },
+    );
+    expect(runQuery).toHaveBeenNthCalledWith(
+      4,
+      internal.maintenance.getUserStatsBackfillPageInternal,
+      { cursor: "next-user-page", batchSize: 2 },
+    );
+    expect(runMutation.mock.calls).toEqual([
+      [
+        internal.maintenance.applyUserStatsBackfillPatchInternal,
+        { userId: "users:1", publishedSkills: 3, totalStars: 10, totalDownloads: 85 },
+      ],
+      [
+        internal.maintenance.applyUserStatsBackfillPatchInternal,
+        { userId: "users:2", publishedSkills: 1, totalStars: 2, totalDownloads: 10 },
+      ],
+      [
+        internal.maintenance.applyUserStatsBackfillPatchInternal,
+        { userId: "users:3", publishedSkills: 0, totalStars: 0, totalDownloads: 0 },
+      ],
+    ]);
   });
 
   it("backfills denormalized publisher stats through the recompute mutation", async () => {
