@@ -1,5 +1,5 @@
 /* @vitest-environment jsdom */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DownloadsPage } from "./DownloadsPage";
 
@@ -85,20 +85,94 @@ describe("admin download dashboard", () => {
     expect(screen.getByText("12,345")).toBeTruthy();
   });
 
-  it("surfaces background refresh failure while retaining the completed report", async () => {
-    query.mockResolvedValue({ ...summary, lastError: "Report refresh failed. Retry refresh." });
+  it("disables refresh for a background build found on load and allows retry after failure", async () => {
+    vi.useFakeTimers();
+    let page: ReturnType<typeof render> | undefined;
+    try {
+      query.mockResolvedValueOnce({ ...summary, refreshInProgress: true });
+      await act(async () => {
+        page = render(<DownloadsPage />);
+      });
+      const busyButton = screen.getByRole<HTMLButtonElement>("button", {
+        name: "Refresh in progress…",
+      });
+      expect(busyButton.disabled).toBe(true);
+      fireEvent.click(busyButton);
+      expect(refresh).not.toHaveBeenCalled();
+
+      query.mockResolvedValueOnce({
+        ...summary,
+        refreshInProgress: false,
+        lastError: "Report refresh failed. Retry refresh.",
+      });
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(screen.getByRole("alert").textContent).toMatch(/Report refresh failed/);
+      expect(screen.getByText("12,345")).toBeTruthy();
+      const retry = screen.getByRole<HTMLButtonElement>("button", { name: "Refresh summary" });
+      expect(retry.disabled).toBe(false);
+      await act(async () => {
+        fireEvent.click(retry);
+      });
+      expect(refresh).toHaveBeenCalledOnce();
+    } finally {
+      page?.unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it("stays disabled after the request resolves with background work in progress", async () => {
+    const queued = { ...summary, refreshInProgress: true };
+    let resolveRefresh!: (value: typeof queued) => void;
+    refresh.mockReturnValueOnce(
+      new Promise<typeof queued>((resolve) => {
+        resolveRefresh = resolve;
+      }),
+    );
     render(<DownloadsPage />);
-    expect((await screen.findByRole("alert")).textContent).toMatch(/Report refresh failed/);
+    await screen.findByText("12,345");
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Refresh summary" });
+    fireEvent.click(button);
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Requesting refresh…" }).disabled,
+    ).toBe(true);
+    await act(async () => {
+      resolveRefresh(queued);
+    });
+    expect(button.disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "Refresh in progress…" })).toBe(button);
+    expect(screen.getByText(/background processing may take a few minutes/i)).toBeTruthy();
+    expect(refresh).toHaveBeenCalledWith({});
     expect(screen.getByText("12,345")).toBeTruthy();
   });
 
-  it("labels scheduled refresh as pending, not completed", async () => {
-    render(<DownloadsPage />);
-    await screen.findByText("12,345");
-    fireEvent.click(screen.getByRole("button", { name: /refresh summary/i }));
-    expect(await screen.findByText(/Refresh requested/i)).toBeTruthy();
-    expect(refresh).toHaveBeenCalledWith({});
-    expect(screen.getByText("12,345")).toBeTruthy();
+  it("allows a retry when the active build reaches its expiry deadline", async () => {
+    vi.useFakeTimers();
+    let page: ReturnType<typeof render> | undefined;
+    try {
+      query.mockResolvedValue({
+        ...summary,
+        refreshInProgress: true,
+        refreshExpiresAt: Date.now() + 30_000,
+      });
+      await act(async () => {
+        page = render(<DownloadsPage />);
+      });
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: "Refresh in progress…" }).disabled,
+      ).toBe(true);
+
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(screen.queryByText(/background processing may take a few minutes/i)).toBeNull();
+      const retry = screen.getByRole<HTMLButtonElement>("button", { name: "Refresh summary" });
+      expect(retry.disabled).toBe(false);
+      await act(async () => {
+        fireEvent.click(retry);
+      });
+      expect(refresh).toHaveBeenCalledOnce();
+    } finally {
+      page?.unmount();
+      vi.useRealTimers();
+    }
   });
 
   it("does not invent a queued refresh during the server cooldown", async () => {
@@ -107,7 +181,10 @@ describe("admin download dashboard", () => {
     await screen.findByText("12,345");
     fireEvent.click(screen.getByRole("button", { name: /refresh summary/i }));
     await waitFor(() => expect(refresh).toHaveBeenCalled());
-    expect(screen.queryByText(/Refresh requested/i)).toBeNull();
+    expect(screen.queryByText(/background processing may take a few minutes/i)).toBeNull();
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Refresh summary" }).disabled,
+    ).toBe(false);
   });
 
   it("warns that paused counting can leave gaps", async () => {
