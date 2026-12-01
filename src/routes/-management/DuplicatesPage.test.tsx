@@ -28,7 +28,7 @@ function makeSkill(slug: string, owner: string): DuplicateCandidateEntry["skill"
 
 afterEach(() => vi.restoreAllMocks());
 
-it("links each skill once with a destination-specific name and keeps duplicate actions", async () => {
+it("identifies the candidate and original for each duplicate action without changing its target", async () => {
   vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
   const candidate = makeSkill("calendar-digest", "candidate-owner");
   const original = makeSkill("calendar-digest-original", "original-owner");
@@ -73,9 +73,23 @@ it("links each skill once with a destination-specific name and keeps duplicate a
     expect(screen.getByRole("link", { name })).toBeTruthy();
   }
 
-  const actions = screen.getAllByRole("button", { name: "Mark duplicate" });
-  expect(actions).toHaveLength(2);
-  for (const action of actions) fireEvent.click(action);
+  expect(screen.getByText("Candidate", { exact: true })).toBeTruthy();
+  expect(screen.getByText("Possible originals", { exact: true })).toBeTruthy();
+  expect(screen.getByText("@candidate-owner/calendar-digest", { exact: true })).toBeTruthy();
+
+  const actions = screen.getAllByRole("button", { name: /^Mark duplicate:/ });
+  expect(actions).toEqual([
+    screen.getByRole("button", {
+      name: "Mark duplicate: Calendar Digest (@candidate-owner/calendar-digest) as a duplicate of Calendar Digest (@original-owner/calendar-digest-original)",
+    }),
+    screen.getByRole("button", {
+      name: "Mark duplicate: Calendar Digest (@candidate-owner/calendar-digest) as a duplicate of Calendar Digest (@legacy-owner-id/calendar-digest-legacy)",
+    }),
+  ]);
+  for (const action of actions) {
+    expect(action.textContent).toBe("Mark duplicate");
+    fireEvent.click(action);
+  }
   expect(onSetDuplicate.mock.calls).toEqual([
     [candidate._id, original._id],
     [candidate._id, legacy._id],
