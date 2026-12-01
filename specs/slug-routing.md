@@ -114,7 +114,8 @@ canonical publisher URL. A user who names the community publisher must still
 reach that publisher’s listing.
 
 A runtime ID is a lookup key, not proof of official status. The listing must
-be publicly visible and have an official item or an active official publisher.
+be publicly visible and either explicitly endorsed or owned by an active Official
+organization. A personal publisher’s identity badge alone does not endorse its items.
 For example, `/plugins/meta` finds `@openclaw/meta-provider` by its `meta`
 runtime ID without changing which artifact a bare API or CLI request selects.
 No archive, ownership, or canonical publisher link changes.

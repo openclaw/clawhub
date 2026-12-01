@@ -8,6 +8,7 @@ import { internalQuery, query, type QueryCtx } from "./_generated/server";
 import { isOfficialPublisher } from "./lib/officialPublishers";
 import {
   getPackageByNormalizedName,
+  inheritsOrganizationBadge,
   packageListScanStatusValidator,
 } from "./lib/packageCatalogRead";
 import { tryNormalizePackageName } from "./lib/packageReadName";
@@ -42,7 +43,10 @@ async function officialShortlinkOwner(ctx: QueryCtx, pkg: Doc<"packages">) {
     }
   }
   if (!publisher || !isPublisherActive(publisher)) return null;
-  return pkg.isOfficial || (await isOfficialPublisher(ctx, publisher)) ? publisher.handle : null;
+  if (pkg.isOfficial) return publisher.handle;
+  return inheritsOrganizationBadge(pkg, publisher, await isOfficialPublisher(ctx, publisher))
+    ? publisher.handle
+    : null;
 }
 
 async function officialShortlinkTarget(ctx: QueryCtx, pkg: Doc<"packages"> | null) {
