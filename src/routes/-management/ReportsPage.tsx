@@ -60,6 +60,8 @@ export function ReportsPage({
               owner?.handle ?? null,
               owner?._id ?? skill.ownerUserId,
             );
+            const skillTarget = `${ownerParam}/${skill.slug}`;
+            const visibilityAction = skill.softDeletedAt ? "Restore" : "Hide";
             const reportEntries = reports ?? [];
             return (
               <div key={skill._id} className="management-item">
@@ -68,8 +70,8 @@ export function ReportsPage({
                     {skill.displayName}
                   </Link>
                   <div className="section-subtitle m-0">
-                    @{owner?.handle ?? owner?.name ?? "user"} · v{latestVersion?.version ?? "—"} ·
-                    {skill.reportCount ?? 0} report
+                    <span className="wrap-anywhere">{skillTarget}</span> · v
+                    {latestVersion?.version ?? "—"} ·{skill.reportCount ?? 0} report
                     {(skill.reportCount ?? 0) === 1 ? "" : "s"}
                     {skill.lastReportedAt ? ` · last ${formatTimestamp(skill.lastReportedAt)}` : ""}
                   </div>
@@ -96,6 +98,7 @@ export function ReportsPage({
                   <Button asChild>
                     <Link
                       to="/management"
+                      aria-label={`Manage ${skillTarget}`}
                       search={{
                         view: "skills",
                         skill: skill.slug,
@@ -105,13 +108,18 @@ export function ReportsPage({
                       Manage
                     </Link>
                   </Button>
-                  <Button type="button" onClick={() => onToggleSkillHidden(skill)}>
-                    {skill.softDeletedAt ? "Restore" : "Hide"}
+                  <Button
+                    type="button"
+                    aria-label={`${visibilityAction} ${skillTarget}`}
+                    onClick={() => onToggleSkillHidden(skill)}
+                  >
+                    {visibilityAction}
                   </Button>
                   {admin ? (
                     <Button
                       type="button"
                       variant="destructive"
+                      aria-label={`Hard delete ${skillTarget}`}
                       onClick={() => onHardDeleteSkill(skill)}
                     >
                       Hard delete
