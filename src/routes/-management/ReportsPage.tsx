@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { useId } from "react";
 import type { Doc } from "../../../convex/_generated/dataModel";
 import { Button } from "../../components/ui/button";
 import { formatTimestamp, resolveOwnerParam, type ReportedSkillEntry } from "./managementShared";
@@ -22,6 +23,8 @@ export function ReportsPage({
   onHardDeleteSkill: (skill: Doc<"skills">) => void;
   onToggleSkillHidden: (skill: Doc<"skills">) => void;
 }) {
+  const searchId = useId();
+
   return (
     <div className="management-view">
       <h2 className="section-title text-[1.2rem] m-0">Reported skills</h2>
@@ -30,15 +33,20 @@ export function ReportsPage({
       </p>
       <div className="management-controls">
         <div className="management-control management-search">
-          <span className="mono">Filter</span>
+          <label className="mono" htmlFor={searchId}>
+            Filter
+          </label>
           <input
+            id={searchId}
             type="search"
             placeholder="Search reported skills"
             value={search}
             onChange={(event) => onChangeSearch(event.target.value)}
           />
         </div>
-        <div className="management-count">{summary}</div>
+        <div className="management-count" role="status" aria-atomic="true">
+          {summary}
+        </div>
       </div>
       <div className="management-list">
         {!items ? (
