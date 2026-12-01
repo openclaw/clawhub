@@ -2,6 +2,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useAction, useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import {
   AlertTriangle,
+  ChevronDown,
   ChevronRight,
   ClipboardList,
   Download,
@@ -12,7 +13,7 @@ import {
   UserRound,
   Wrench,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { api } from "../../convex/_generated/api";
 import type { Doc, Id } from "../../convex/_generated/dataModel";
@@ -1042,108 +1043,101 @@ function ManagementSidebar({
   reportCount?: number;
   userCount?: number;
 }) {
+  const [open, setOpen] = useState(false);
+  const linksId = useId();
+  const pickerRef = useRef<HTMLButtonElement>(null);
+
+  function closePicker() {
+    setOpen(false);
+    pickerRef.current?.focus();
+  }
+
+  function sectionLink(view: ManagementView, icon: ReactNode, badge?: string) {
+    const active = activeView === view;
+    return (
+      <Link
+        className={active ? "management-sidebar-link is-active" : "management-sidebar-link"}
+        to="/management"
+        search={{ view, skill: undefined, plugin: undefined }}
+        activeOptions={{ exact: true }}
+        aria-current={active ? "page" : undefined}
+        onClick={(event) => {
+          // Keep modified clicks native, including opening a section in a new tab.
+          if (
+            open &&
+            !event.defaultPrevented &&
+            event.button === 0 &&
+            !event.altKey &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.shiftKey
+          ) {
+            closePicker();
+          }
+        }}
+      >
+        {icon}
+        <span>{MANAGEMENT_VIEW_LABELS[view]}</span>
+        {badge ? <small>{badge}</small> : null}
+      </Link>
+    );
+  }
+
   return (
     <aside className="management-sidebar">
-      <nav aria-label="Management sections">
-        <div className="management-sidebar-heading">Management</div>
-        <div className="management-sidebar-section-title">Review</div>
-        <div className="management-sidebar-group">
-          <ManagementSidebarLink
-            active={activeView === "abuse"}
-            badge={queueBadge(abuseCount)}
-            icon={<AlertTriangle size={15} />}
-            view="abuse"
-          />
-          <ManagementSidebarLink
-            active={activeView === "reports"}
-            badge={queueBadge(reportCount)}
-            icon={<ClipboardList size={15} />}
-            view="reports"
-          />
-        </div>
+      <nav
+        aria-label="Management sections"
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || !open) return;
+          event.preventDefault();
+          event.stopPropagation();
+          closePicker();
+        }}
+      >
+        <button
+          ref={pickerRef}
+          type="button"
+          className="management-sidebar-picker"
+          aria-controls={linksId}
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          <span className="management-sidebar-picker-section">Management section</span>{" "}
+          <strong>{MANAGEMENT_VIEW_LABELS[activeView]}</strong>
+          <ChevronDown size={16} aria-hidden="true" />
+        </button>
+        <div className="management-sidebar-links" id={linksId}>
+          <div className="management-sidebar-heading">Management</div>
+          <div className="management-sidebar-section-title">Review</div>
+          <div className="management-sidebar-group">
+            {sectionLink("abuse", <AlertTriangle size={15} />, queueBadge(abuseCount))}
+            {sectionLink("reports", <ClipboardList size={15} />, queueBadge(reportCount))}
+          </div>
 
-        <div className="management-sidebar-section-title">Queues</div>
-        <div className="management-sidebar-group">
-          <ManagementSidebarLink
-            active={activeView === "duplicates"}
-            badge={queueBadge(duplicateCount)}
-            icon={<PackageSearch size={15} />}
-            view="duplicates"
-          />
-          <ManagementSidebarLink
-            active={activeView === "recent"}
-            badge={queueBadge(recentCount)}
-            icon={<GitBranch size={15} />}
-            view="recent"
-          />
-        </div>
+          <div className="management-sidebar-section-title">Queues</div>
+          <div className="management-sidebar-group">
+            {sectionLink("duplicates", <PackageSearch size={15} />, queueBadge(duplicateCount))}
+            {sectionLink("recent", <GitBranch size={15} />, queueBadge(recentCount))}
+          </div>
 
-        <div className="management-sidebar-section-title">Staff tools</div>
-        {admin ? (
-          <ManagementSidebarLink
-            active={activeView === "downloads"}
-            icon={<Download size={15} />}
-            view="downloads"
-          />
-        ) : null}
-        <ManagementSidebarLink
-          active={activeView === "search-insights"}
-          icon={<PackageSearch size={15} />}
-          view="search-insights"
-        />
-        <div className="management-sidebar-group">
-          {admin ? (
-            <ManagementSidebarLink
-              active={activeView === "users"}
-              badge={userCount === undefined ? undefined : formatWholeNumber(userCount)}
-              icon={<UserRound size={15} />}
-              view="users"
-            />
-          ) : null}
-          <ManagementSidebarLink
-            active={activeView === "skills"}
-            icon={<Wrench size={15} />}
-            view="skills"
-          />
-          <ManagementSidebarLink
-            active={activeView === "plugins"}
-            icon={<Plug size={15} />}
-            view="plugins"
-          />
-          {admin ? (
-            <ManagementSidebarLink
-              active={activeView === "promotions"}
-              icon={<Megaphone size={15} />}
-              view="promotions"
-            />
-          ) : null}
+          <div className="management-sidebar-section-title">Staff tools</div>
+          {admin ? sectionLink("downloads", <Download size={15} />) : null}
+          {sectionLink("search-insights", <PackageSearch size={15} />)}
+          <div className="management-sidebar-group">
+            {admin
+              ? sectionLink(
+                  "users",
+                  <UserRound size={15} />,
+                  userCount === undefined ? undefined : formatWholeNumber(userCount),
+                )
+              : null}
+            {sectionLink("skills", <Wrench size={15} />)}
+            {sectionLink("plugins", <Plug size={15} />)}
+            {admin ? sectionLink("promotions", <Megaphone size={15} />) : null}
+          </div>
         </div>
       </nav>
     </aside>
-  );
-}
-
-function ManagementSidebarLink({
-  active,
-  badge,
-  icon,
-  view,
-}: {
-  active: boolean;
-  badge?: string;
-  icon: ReactNode;
-  view: ManagementView;
-}) {
-  return (
-    <Link
-      className={active ? "management-sidebar-link is-active" : "management-sidebar-link"}
-      to="/management"
-      search={{ view, skill: undefined, plugin: undefined }}
-    >
-      {icon}
-      <span>{MANAGEMENT_VIEW_LABELS[view]}</span>
-      {badge ? <small>{badge}</small> : null}
-    </Link>
   );
 }
 

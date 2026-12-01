@@ -1,7 +1,7 @@
 /* @vitest-environment jsdom */
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Management, Route } from "./management";
 
@@ -252,7 +252,9 @@ vi.mock("@tanstack/react-router", () => ({
     useSearch: () => searchState,
   }),
   Link: ({
+    "aria-current": current,
     children,
+    onClick,
     search,
     to,
   }: {
@@ -260,7 +262,18 @@ vi.mock("@tanstack/react-router", () => ({
     to: string;
     params?: Record<string, string>;
     search?: unknown;
-  }) => <a href={linkHref(to, search)}>{children}</a>,
+  } & Pick<ComponentProps<"a">, "aria-current" | "onClick">) => (
+    <a
+      aria-current={current}
+      href={linkHref(to, search)}
+      onClick={(event) => {
+        onClick?.(event);
+        event.preventDefault();
+      }}
+    >
+      {children}
+    </a>
+  ),
   useNavigate: () => navigateMock,
 }));
 
@@ -1518,6 +1531,9 @@ describe("Management", () => {
     authUser = { ...authUser, role };
     render(<Management />);
     const nav = screen.getByRole("navigation", { name: "Management sections" });
+    fireEvent.click(
+      within(nav).getByRole("button", { name: "Management section Publisher abuse" }),
+    );
     const expectedViews = ["abuse", "reports", "duplicates", "recent"];
     if (role === "admin") expectedViews.push("downloads");
     expectedViews.push("search-insights");
@@ -1533,6 +1549,38 @@ describe("Management", () => {
         (group) => group.textContent,
       ),
     ).toEqual(["Review", "Queues", "Staff tools"]);
+  });
+
+  it("uses the resolved deep-link section and restores focus when the picker closes", () => {
+    searchState = { view: "reports", plugin: "example-plugin" };
+    render(<Management />);
+    const nav = within(screen.getByRole("navigation", { name: "Management sections" }));
+    const picker = nav.getByRole("button", { name: "Management section Plugins" });
+    const plugins = nav.getByRole("link", { name: "Plugins" });
+    const reports = nav.getByRole("link", { name: "Content reports" });
+
+    expect(picker.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      document.getElementById(picker.getAttribute("aria-controls") ?? "")?.contains(plugins),
+    ).toBe(true);
+    expect(plugins.getAttribute("aria-current")).toBe("page");
+    expect(reports.hasAttribute("aria-current")).toBe(false);
+    expect(reports.getAttribute("href")).toBe("/management?view=reports");
+
+    fireEvent.click(picker);
+    expect(picker.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(reports, { ctrlKey: true });
+    expect(picker.getAttribute("aria-expanded")).toBe("true");
+    reports.focus();
+    fireEvent.keyDown(reports, { key: "Escape" });
+    expect(picker.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(picker);
+
+    fireEvent.click(picker);
+    plugins.focus();
+    fireEvent.click(plugins);
+    expect(picker.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(picker);
   });
 
   it.each([undefined, 0, 2])("keeps queue badge visibility for count %j", (count) => {
