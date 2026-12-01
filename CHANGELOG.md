@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Proof tooling: close launched browsers when preview or UI proof initialization and context cleanup fail.
+
 - Skill scans: update SkillSpector to 2.13.7 so reaching a scanner budget leaves a partial-coverage record without adding a HIGH finding against the skill. Content-related findings remain visible.
 
 - Pagination: ignore callbacks and requests from previous audit tabs or catalog searches so stale pages cannot mix into the current results.

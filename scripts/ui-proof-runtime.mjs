@@ -98,11 +98,12 @@ export async function runUiProofScenario({ baseURL, lane, outputDir, scenario })
     args: ["--window-position=0,0", "--window-size=1280,900"],
     headless: false,
   });
-  const page = await browser.newPage({ viewport: { height: 900, width: 1280 } });
-  const proof = createProofContext({ lane, outputDir, page });
+  let proof;
   let status = "pass";
   let error;
   try {
+    const page = await browser.newPage({ viewport: { height: 900, width: 1280 } });
+    proof = createProofContext({ lane, outputDir, page });
     const imported = await import(pathToFileURL(path.resolve(scenario)).href);
     const scenarioFn = imported.default ?? imported.run;
     if (typeof scenarioFn !== "function") {
@@ -115,18 +116,20 @@ export async function runUiProofScenario({ baseURL, lane, outputDir, scenario })
     throw caught;
   } finally {
     await browser.close().catch(() => {});
-    const summary = {
-      baseURL,
-      error,
-      lane,
-      scenario: path.resolve(scenario),
-      status,
-      steps: proof.steps,
-    };
-    await fs.writeFile(
-      path.join(outputDir, "proof-steps.json"),
-      `${JSON.stringify(summary, null, 2)}\n`,
-    );
+    if (proof) {
+      const summary = {
+        baseURL,
+        error,
+        lane,
+        scenario: path.resolve(scenario),
+        status,
+        steps: proof.steps,
+      };
+      await fs.writeFile(
+        path.join(outputDir, "proof-steps.json"),
+        `${JSON.stringify(summary, null, 2)}\n`,
+      );
+    }
   }
 }
 

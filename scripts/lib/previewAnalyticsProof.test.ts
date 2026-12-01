@@ -1,5 +1,5 @@
 /* @vitest-environment node */
-import type { Route } from "@playwright/test";
+import { type Browser, chromium, type Route } from "@playwright/test";
 import { describe, expect, it, vi } from "vitest";
 import {
   assertPreviewPolicy,
@@ -9,6 +9,8 @@ import {
   assertSamePreviewPolicy,
   authorizedPreviewRequest,
   previewOrigin,
+  PreviewProofFailure,
+  provePreviewAnalytics,
   routePreviewRequest,
 } from "./previewAnalyticsProof";
 
@@ -24,6 +26,67 @@ const cache = () =>
     "cache-control": "private, no-store",
     "cdn-cache-control": "no-store",
   });
+
+describe("preview analytics browser cleanup", () => {
+  it.each([
+    ["context creation fails", true, false, false, "BROWSER_PROBE_FAILED"],
+    ["the probe fails", false, false, false, "BROWSER_HOME"],
+    ["context close fails", false, true, false, "BROWSER_CLEANUP_FAILED"],
+    ["browser close fails", false, false, true, "BROWSER_CLEANUP_FAILED"],
+    ["both closes fail", false, true, true, "BROWSER_CLEANUP_FAILED"],
+  ] as const)(
+    "closes the launched browser when %s",
+    async (_, creationFails, contextFails, browserFails, code) => {
+      const calls: string[] = [];
+      const context = {
+        addInitScript: vi.fn().mockRejectedValue(new PreviewProofFailure("BROWSER_HOME")),
+        close: vi.fn(async () => {
+          calls.push("context.close");
+          if (contextFails) throw new Error("context close failed");
+        }),
+      };
+      const browser = {
+        newContext: vi.fn(async () => {
+          calls.push("newContext");
+          if (creationFails) throw new Error("context creation failed");
+          return context;
+        }),
+        close: vi.fn(async () => {
+          calls.push("browser.close");
+          if (browserFails) throw new Error("browser close failed");
+        }),
+      };
+      const launch = vi.spyOn(chromium, "launch").mockResolvedValue(browser as unknown as Browser);
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockImplementation(async () => new Response(JSON.stringify(policy), { headers: cache() }));
+      vi.stubGlobal("fetch", fetchMock);
+      const evidence: Record<string, unknown> = {};
+      try {
+        const error = await provePreviewAnalytics(
+          origin,
+          "fixture-credential",
+          "a".repeat(40),
+          evidence,
+        ).catch((error: unknown) => error);
+        expect(fetchMock).toHaveBeenCalledTimes(3);
+        expect(launch).toHaveBeenCalledExactlyOnceWith({ headless: true });
+        expect(browser.newContext).toHaveBeenCalledExactlyOnceWith({ serviceWorkers: "block" });
+        expect(calls).toEqual(
+          creationFails
+            ? ["newContext", "browser.close"]
+            : ["newContext", "context.close", "browser.close"],
+        );
+        expect(error).toMatchObject({ name: "PreviewProofFailure", code });
+        expect(context.addInitScript).toHaveBeenCalledTimes(creationFails ? 0 : 1);
+        expect(evidence.browser_error_codes).toEqual(creationFails ? undefined : []);
+      } finally {
+        launch.mockRestore();
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+});
 
 describe("read-only hosted preview analytics proof", () => {
   it("binds expected commit to the exact runtime path and bytes, not an unrelated commit label", () => {
