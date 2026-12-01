@@ -282,7 +282,10 @@ export function Settings() {
     officialGitHubSourcePublishers[0] ??
     null;
   const selectedOrg =
-    orgs.find((entry) => entry.publisher.handle === selectedOrgHandle) ?? orgs[0] ?? null;
+    orgs.find((entry) => entry.publisher.handle === selectedOrgHandle) ??
+    orgs.find((entry) => entry.publisher.handle === requestedOwnerHandle) ??
+    orgs[0] ??
+    null;
   const githubOrgMembershipsFresh = Boolean(
     githubOrgMemberships?.syncedAt && Date.now() - githubOrgMemberships.syncedAt <= 15 * 60 * 1000,
   );
@@ -357,13 +360,6 @@ export function Settings() {
     setDisplayName(me.displayName ?? "");
     setBio(me.bio ?? "");
   }, [me]);
-
-  useEffect(() => {
-    if (selectedOrgHandle) return;
-    if (orgs[0]?.publisher.handle) {
-      setSelectedOrgHandle(orgs[0].publisher.handle);
-    }
-  }, [orgs, selectedOrgHandle]);
 
   useEffect(() => {
     if (!officialGitHubSourcePublishers.length) {
