@@ -29,7 +29,8 @@ export function DownloadsPage() {
   const convex = useConvex();
   const requestRefresh = useMutation(api.downloadAnalytics.refresh);
   const [summary, setSummary] = useState<DownloadSummary | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [now, setNow] = useState(Date.now);
 
@@ -41,13 +42,15 @@ export function DownloadsPage() {
         .then((value) => {
           if (active) {
             setSummary(value);
-            setError(null);
+            setSummaryError(null);
             setNow(Date.now());
           }
         })
         .catch(() => {
           if (active)
-            setError("Could not load the download summary. Retry or check your admin access.");
+            setSummaryError(
+              "Could not load the download summary. Retry or check your admin access.",
+            );
         });
     };
     read();
@@ -60,12 +63,15 @@ export function DownloadsPage() {
 
   const refresh = async () => {
     setRefreshing(true);
-    setError(null);
+    setRefreshError(null);
     try {
       setSummary(await requestRefresh({}));
+      setSummaryError(null);
       setNow(Date.now());
     } catch {
-      setError("Could not refresh the download summary. The last available numbers are unchanged.");
+      setRefreshError(
+        "Could not refresh the download summary. The last available numbers are unchanged.",
+      );
     } finally {
       setRefreshing(false);
     }
@@ -99,9 +105,14 @@ export function DownloadsPage() {
               : "Refresh summary"}
         </Button>
       </header>
-      {error ? (
+      {refreshError ? (
         <p role="alert" className="text-destructive">
-          {error}
+          {refreshError}
+        </p>
+      ) : null}
+      {summaryError ? (
+        <p role="alert" className="text-destructive">
+          {summaryError}
         </p>
       ) : null}
       {summary?.lastError ? <p role="alert">{summary.lastError}</p> : null}
@@ -112,7 +123,7 @@ export function DownloadsPage() {
           </p>
         </Card>
       ) : null}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2" aria-busy={!summary && !error}>
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2" aria-busy={!summary && !summaryError}>
         <Card>
           <h2 className="text-sm text-muted-foreground">Past 24 hours</h2>
           <p className="text-4xl font-semibold tabular-nums">{count(summary?.downloadsLast24h)}</p>
@@ -130,7 +141,7 @@ export function DownloadsPage() {
       </div>
       <Card>
         <h2 className="text-base font-semibold">Summary freshness</h2>
-        {!summary && !error ? <p role="status">Loading summary…</p> : null}
+        {!summary && !summaryError ? <p role="status">Loading summary…</p> : null}
         {summary?.status === "pending" ? (
           <p role="status">
             The first summary is not ready.

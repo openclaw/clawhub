@@ -62,13 +62,51 @@ describe("admin download dashboard", () => {
     expect(screen.queryByText(/first summary is not ready/i)).toBeNull();
   });
 
-  it("preserves the last summary and explains a failed refresh", async () => {
-    refresh.mockRejectedValue(new Error("Request failed"));
+  it("keeps a failed refresh visible while background reads fail and recover", async () => {
+    vi.useFakeTimers();
+    let page: ReturnType<typeof render> | undefined;
+    try {
+      refresh.mockRejectedValueOnce(new Error("Request failed"));
+      await act(async () => {
+        page = render(<DownloadsPage />);
+      });
+      const button = screen.getByRole("button", { name: "Refresh summary" });
+      await act(async () => fireEvent.click(button));
+      const refreshFailure = /could not refresh the download summary/i;
+      expect(screen.getByText(refreshFailure)).toBeTruthy();
+      expect(screen.getByText("12,345")).toBeTruthy();
+
+      query.mockRejectedValueOnce(new Error("Read failed"));
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      const readFailure = /could not load the download summary/i;
+      expect(screen.getByText(readFailure)).toBeTruthy();
+      expect(screen.getByText(refreshFailure)).toBeTruthy();
+
+      query.mockResolvedValueOnce({ ...summary, downloadsAllTime: 12346 });
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(screen.queryByText(readFailure)).toBeNull();
+      expect(screen.getByText(refreshFailure)).toBeTruthy();
+      expect(screen.getByText("12,346")).toBeTruthy();
+
+      await act(async () => fireEvent.click(button));
+      expect(refresh).toHaveBeenCalledTimes(2);
+      expect(screen.queryByText(refreshFailure)).toBeNull();
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: "Refresh in progress…" }).disabled,
+      ).toBe(true);
+    } finally {
+      page?.unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears the initial read error when a manual refresh returns a summary", async () => {
+    query.mockRejectedValueOnce(new Error("Read failed"));
     render(<DownloadsPage />);
-    await screen.findByText("12,345");
-    fireEvent.click(screen.getByRole("button", { name: /refresh summary/i }));
-    expect((await screen.findByRole("alert")).textContent).toMatch(/could not refresh/i);
-    expect(screen.getByText("12,345")).toBeTruthy();
+    expect((await screen.findByRole("alert")).textContent).toMatch(/could not load/i);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh summary" }));
+    expect(await screen.findByText("12,345")).toBeTruthy();
+    expect(screen.queryByText(/could not load/i)).toBeNull();
   });
 
   it("reports a failed initial read without displaying zero counts", async () => {
