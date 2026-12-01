@@ -2503,10 +2503,8 @@ export async function resolveClawScanTarget(workspace: string, job: ClaimedJob) 
   if (job.job.targetKind === "packageRelease") {
     const pkg = job.target.package as Record<string, unknown> | undefined;
     if (pkg?.family === "template" || pkg?.family === "claw") return root;
-    // Scan jobs contain already-admitted immutable artifacts. Older bundles may
-    // carry multiple harness manifests or only the native envelope. Preserve
-    // their prior selection order; strict new-publish admission lives separately
-    // in selectPluginManifest. Selecting a manifest still scans the full root.
+    // Match admission and OpenClaw for multi-host bundles. Only historic jobs
+    // can fall back to a native envelope. Inspection still covers the full root.
     if (pkg?.family === "bundle-plugin") {
       const marker = PLUGIN_BUNDLE_MANIFESTS.find((_, index) => present[index + 2]);
       if (marker) return `${root}/${marker.path}`;

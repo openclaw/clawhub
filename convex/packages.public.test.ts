@@ -13298,12 +13298,16 @@ describe("packages public queries", () => {
           files: [],
         },
       }),
-    ).rejects.toThrow("requires exactly one supported bundle manifest");
+    ).rejects.toThrow("requires a supported bundle manifest");
   });
 
-  it.each(["publishRelease", "publishPackageForUserInternal"] as const)(
-    "stages %s as a pending release before pre-publication checks",
-    async (entryPoint) => {
+  it("refuses unbound storage IDs from old portal clients", async () => {
+    await expect(publishReleaseHandler({} as never, { payload: { family: "bundle-plugin", files: [] } })).rejects.toThrow("Refresh the publish page");
+  });
+
+  it(
+    "stages server-prepared requests as pending releases before pre-publication checks",
+    async () => {
       vi.mocked(getAuthUserId).mockResolvedValue("users:owner" as never);
       const storedFiles = new Map<string, string>([
         [
@@ -13400,13 +13404,7 @@ describe("packages public queries", () => {
         ],
       };
 
-      const result =
-        entryPoint === "publishRelease"
-          ? await publishReleaseHandler(ctx as never, { payload })
-          : await publishPackageForUserInternalHandler(ctx as never, {
-              actorUserId: owner._id,
-              payload,
-            });
+      const result = await publishPackageForUserInternalHandler(ctx as never, { actorUserId: owner._id, payload });
 
       expect(result).toEqual({
         ok: true,
@@ -16331,7 +16329,7 @@ describe("packages public queries", () => {
           files: [],
         },
       }),
-    ).rejects.toThrow("requires exactly one supported bundle manifest");
+    ).rejects.toThrow("requires a supported bundle manifest");
 
     expect(runMutation).toHaveBeenCalledWith(
       expect.anything(),
@@ -16377,7 +16375,7 @@ describe("packages public queries", () => {
           files: [],
         },
       }),
-    ).rejects.toThrow("requires exactly one supported bundle manifest");
+    ).rejects.toThrow("requires a supported bundle manifest");
 
     expect(runMutation).toHaveBeenCalledWith(
       expect.anything(),

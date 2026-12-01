@@ -89,6 +89,11 @@ it.each([
   { family: "bundle-plugin", paths: ["openclaw.plugin.json"], selected: "openclaw.plugin.json" },
   {
     family: "bundle-plugin",
+    paths: [".claude-plugin/plugin.json", ".cursor-plugin/plugin.json"],
+    selected: ".cursor-plugin/plugin.json",
+  },
+  {
+    family: "bundle-plugin",
     paths: [
       "openclaw.plugin.json",
       ".claude-plugin/plugin.json",

@@ -294,8 +294,8 @@ Suggested storage model:
 New publication admission discriminates the existing `code-plugin` and
 `bundle-plugin` families before interpreting identity. Native manifests retain
 their required `id`, install-path grammar, config schema, entrypoint and source
-gates. Supported bundles have exactly one `.codex-plugin/plugin.json`,
-`.claude-plugin/plugin.json`, or `.cursor-plugin/plugin.json`; identity comes
+gates. Supported bundles select the first present host manifest in OpenClaw order:
+`.codex-plugin/plugin.json`, `.cursor-plugin/plugin.json`, `.claude-plugin/plugin.json`. Identity comes
 only from canonical name slugging. No missing-name directory fallback or
 upload-provided identity is permitted. Portable root Agent manifests are not
 part of this declared bundle support. Do not silently accept unknown formats.
@@ -304,7 +304,7 @@ Family and optional format/id claims must agree with artifact metadata. Native
 entrypoints belong to the native family. Explicit family selection can choose
 native versus bundle manifests in a mixed artifact. Native selection may retain
 multiple companion host manifests without interpreting their names as native
-identity. Bundle selection still requires exactly one supported bundle marker. The worker passes the exact
+identity. A bundle needs at least one supported marker; companion markers remain in the artifact. The worker passes the exact
 selected manifest to ClawScan, which resolves it back to the full artifact root.
 Legacy extracted artifacts are never relocated by a nested `package.json`.
 Bounded UTF-8 metadata reads must not escape the artifact. Never generate an id,
@@ -325,7 +325,7 @@ parent, preserving genuine bundle history and all original artifacts.
 
 Already-admitted scan jobs are distinct from new publication admission. Retained
 legacy bundles may contain several supported harness manifests or only a native
-envelope. Workers preserve deterministic Codex/Claude/Cursor precedence for those
+envelope. Workers use the same deterministic Codex/Cursor/Claude precedence for
 bundle scans, falling back to a retained native envelope when none is present.
 Native-family scans continue selecting the native envelope. ClawScan validates
 the selected manifest's identity and inspects every file in the original root;
@@ -333,13 +333,13 @@ the worker never synthesizes an identity or edits the artifact to fit new rules.
 Directory ambiguity remains an error unless an exact manifest is selected.
 
 For new admission, this is the discriminated-family parsing pattern:
-select one known parser, validate its own identity, and reject ambiguity or
+select one known parser by deterministic precedence, validate its identity, and reject
 contradictory claims before staging. OpenClaw source revision
 `36bd762422b348173b951819eef29e7fb2d307c3`, `src/plugins/bundle-manifest.ts`
 (`slugifyPluginId`, `loadBundleManifest`, `detectBundleManifestFormat`) and
 `src/plugins/manifest.ts` (`loadPluginManifest`) anchor the separate contracts.
-ClawHub remains stricter about named bundles and unambiguous inventory, rather
-than relying on machine-dependent directory fallbacks or marker precedence.
+ClawHub requires a named bundle rather than relying on a machine-dependent
+directory name. Companion manifests alone do not make the inventory ambiguous.
 
 ClawHub should stay open to community publishing.
 
