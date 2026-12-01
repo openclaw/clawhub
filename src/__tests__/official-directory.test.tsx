@@ -20,6 +20,7 @@ it("shows every organization on initial load and filters the loaded directory by
     bio: index === 59 ? "Robotics" : undefined,
     stats: { skills: 1, packages: 0, downloads: 0 },
   }));
+  queryMock.mockResolvedValueOnce({ catalogDiscovery: { officialOrganizationDirectory: true } });
   queryMock.mockImplementation((_ref, args) => {
     // The previous generic directory contract returns just the requested page.
     if (args.paginationOpts) {
@@ -55,5 +56,5 @@ it("shows every organization on initial load and filters the loaded directory by
 
   await act(async () => router.navigate({ to: "/official", search: {} }));
   expect(screen.getAllByRole("link", { name: /^Publisher:/ })).toHaveLength(60);
-  expect(queryMock).toHaveBeenCalledTimes(1);
+  expect(queryMock).toHaveBeenCalledTimes(2);
 });

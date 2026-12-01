@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import type { FunctionReturnType } from "convex/server";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import {
@@ -17,6 +18,44 @@ import { getClawHubSiteUrl, SITE_NAME } from "../../lib/site";
 type OfficialSearchState = {
   q?: string;
 };
+
+async function loadOfficialOrganizations() {
+  const capabilities = await convexHttp.query(api.rolloutCapabilities.getPublicCapabilities, {});
+  if (capabilities.catalogDiscovery?.officialOrganizationDirectory === true) {
+    return convexHttp.query(api.publishers.listOfficialOrganizations, {});
+  }
+
+  // During a frontend-first deploy only the paged API is available. Keep its
+  // Official-org filter, finish its cursor before rendering and omit previews.
+  const rows: FunctionReturnType<typeof api.publishers.listOfficialOrganizations> = [];
+  let cursor: string | null = null;
+  const seen = new Set<string>();
+  for (;;) {
+    const result: FunctionReturnType<typeof api.publishers.listPublicPage> = await convexHttp.query(
+      api.publishers.listPublicPage,
+      {
+        kind: "org",
+        official: true,
+        paginationOpts: { cursor, numItems: 50 },
+      },
+    );
+    for (const { _id, kind, handle, displayName, image, bio, stats } of result.page) {
+      rows.push({
+        _id,
+        kind,
+        handle,
+        displayName,
+        image,
+        bio,
+        stats: { skills: stats.skills, packages: stats.packages, downloads: stats.downloads },
+      });
+    }
+    if (result.isDone) return rows;
+    cursor = result.continueCursor;
+    if (!cursor || seen.has(cursor)) throw new Error("Official directory cursor did not advance");
+    seen.add(cursor);
+  }
+}
 
 export const Route = createFileRoute("/official/")({
   validateSearch: (search): OfficialSearchState => ({
@@ -46,7 +85,7 @@ export const Route = createFileRoute("/official/")({
       ],
     };
   },
-  loader: () => convexHttp.query(api.publishers.listOfficialOrganizations, {}),
+  loader: loadOfficialOrganizations,
   component: OfficialIndex,
 });
 

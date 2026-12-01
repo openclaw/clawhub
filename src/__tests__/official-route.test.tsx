@@ -80,11 +80,49 @@ describe("official route", () => {
   });
 
   it("loads the organization directory without a page limit or catalog previews", async () => {
+    queryMock.mockResolvedValueOnce({ catalogDiscovery: { officialOrganizationDirectory: true } });
     const route = await loadRoute();
     expect(await route.__config.loader?.()).toEqual([]);
-    const [[ref, args]] = queryMock.mock.calls;
+    const [[capabilities], [ref, args]] = queryMock.mock.calls;
+    expect(getFunctionName(capabilities)).toBe("rolloutCapabilities:getPublicCapabilities");
     expect(getFunctionName(ref)).toBe("publishers:listOfficialOrganizations");
     expect(args).toEqual({});
+  });
+
+  it("loads all available legacy official pages during a frontend-first rollout", async () => {
+    const a = { _id: "a", handle: "first", stats: { skills: 1, packages: 0, downloads: 3 } };
+    const b = { ...a, _id: "b", handle: "last" };
+    queryMock
+      .mockResolvedValueOnce({ catalogDiscovery: { apiVersion: 1 } })
+      .mockResolvedValueOnce({
+        page: [{ ...a, publishedItems: ["unused preview"] }],
+        continueCursor: "50",
+        isDone: false,
+      })
+      .mockResolvedValueOnce({ page: [b], continueCursor: "", isDone: true });
+    const route = await loadRoute();
+    const rows = await route.__config.loader?.();
+    expect(rows).toEqual([expect.objectContaining(a), expect.objectContaining(b)]);
+    expect(rows).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ publishedItems: expect.anything() })]),
+    );
+    expect(
+      queryMock.mock.calls.slice(1).map(([ref, args]) => [getFunctionName(ref), args]),
+    ).toEqual(
+      [null, "50"].map((cursor) => [
+        "publishers:listPublicPage",
+        { kind: "org", official: true, paginationOpts: { cursor, numItems: 50 } },
+      ]),
+    );
+  });
+
+  it("does not mask errors on a backend that supports the full directory", async () => {
+    queryMock
+      .mockResolvedValueOnce({ catalogDiscovery: { officialOrganizationDirectory: true } })
+      .mockRejectedValueOnce(new Error("backend unavailable"));
+    const route = await loadRoute();
+    await expect(route.__config.loader?.()).rejects.toThrow("backend unavailable");
+    expect(queryMock).toHaveBeenCalledTimes(2);
   });
 
   it("accepts URL search without exposing kind or official controls", async () => {
