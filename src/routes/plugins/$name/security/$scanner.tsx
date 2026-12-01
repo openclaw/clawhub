@@ -1,10 +1,10 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { buildPluginSecurityAuditHref } from "../../../../lib/pluginRoutes";
+import { buildLegacyPluginRedirectHref, buildPluginDetailHref } from "../../../../lib/pluginRoutes";
 
 export const Route = createFileRoute("/plugins/$name/security/$scanner")({
-  beforeLoad: ({ params }) => {
+  beforeLoad: ({ params, location }) => {
     throw redirect({
-      href: buildPluginSecurityAuditHref(params.name),
+      href: buildLegacyPluginRedirectHref(buildPluginDetailHref(params.name), location),
       statusCode: 308,
     });
   },

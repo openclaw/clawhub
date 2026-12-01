@@ -66,7 +66,7 @@ import { getActivityTrendEndDay } from "../../lib/activityTrend";
 import { formatRetryDelay } from "../../lib/formatRetryDelay";
 import { buildPluginMeta, buildSocialMetaHead } from "../../lib/og";
 import { getOpenClawPackageCandidateNames } from "../../lib/openClawExtensionSlugs";
-import { buildPublisherProfileHref } from "../../lib/ownerRoute";
+import { buildPublisherProfileHref, buildSkillDetailHref } from "../../lib/ownerRoute";
 import {
   fetchPackageDetail,
   fetchPackageFile,
@@ -80,13 +80,13 @@ import {
 } from "../../lib/packageApi";
 import { familyLabel } from "../../lib/packageLabels";
 import {
-  buildPluginCanonicalHrefForRequestedPath,
+  buildLegacyPluginRedirectHref,
   buildPluginDetailHref,
-  buildPluginSecurityAuditHref,
   parseScopedPackageName,
 } from "../../lib/pluginRoutes";
 import { formatValidationFindingMessage } from "../../lib/pluginValidationFormat";
 import { presentationTitle } from "../../lib/presentationTitle";
+import { fetchOfficialShortlinkTarget } from "../../lib/publicPluginBrowse";
 import { buildReadmeAssetBaseUrl } from "../../lib/readmeAssetBaseUrl";
 import { useAuthStatus } from "../../lib/useAuthStatus";
 import { useDeferredPackageActivityTrend } from "../../lib/useDeferredActivityTrend";
@@ -219,27 +219,21 @@ export function pluginDetailHead(name: string, loaderData?: PluginDetailLoaderDa
 }
 
 export const Route = createFileRoute("/plugins/$name")({
-  beforeLoad: ({ location, params }) => {
+  beforeLoad: async ({ location, params, abortController }) => {
     if (parseScopedPackageName(params.name)) {
-      const encodedSecurityPrefix = `/plugins/${encodeURIComponent(params.name)}/security/`;
-      const encodedSecurityAuditPath = `/plugins/${encodeURIComponent(params.name)}/security-audit`;
-      if (location.pathname.startsWith(encodedSecurityPrefix)) {
-        throw redirect({
-          href: buildPluginSecurityAuditHref(params.name),
-          statusCode: 308,
-        });
-      }
-      if (location.pathname === encodedSecurityAuditPath) {
-        throw redirect({
-          href: buildPluginSecurityAuditHref(params.name),
-          statusCode: 308,
-        });
-      }
-
       throw redirect({
-        href: buildPluginDetailHref(params.name),
+        href: buildLegacyPluginRedirectHref(buildPluginDetailHref(params.name), location),
         statusCode: 308,
       });
+    }
+    // Resolve once in the parent, before a nested scanner beforeLoad or audit loader can redirect.
+    const target = await fetchOfficialShortlinkTarget(params.name, abortController.signal);
+    if (target) {
+      const href =
+        target.kind === "plugin"
+          ? buildPluginDetailHref(target.name, target)
+          : buildSkillDetailHref(target.ownerHandle, target.slug);
+      throw redirect({ href: buildLegacyPluginRedirectHref(href, location), replace: true });
     }
   },
   loader: async ({ location, params }) => {
@@ -249,13 +243,9 @@ export const Route = createFileRoute("/plugins/$name")({
 
     if (packageName && ownerHandle) {
       throw redirect({
-        href: buildPluginCanonicalHrefForRequestedPath(
-          location?.pathname ?? buildPluginDetailHref(params.name),
-          params.name,
-          packageName,
-          {
-            ownerHandle,
-          },
+        href: buildLegacyPluginRedirectHref(
+          buildPluginDetailHref(packageName, { ownerHandle }),
+          location,
         ),
         replace: true,
       });

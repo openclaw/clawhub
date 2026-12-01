@@ -11,6 +11,7 @@ import {
   type PackageVersionDetail,
 } from "../../../lib/packageApi";
 import {
+  buildLegacyPluginRedirectHref,
   buildPluginDetailHref,
   buildPluginSecurityAuditHref,
   parseScopedPackageName,
@@ -31,9 +32,8 @@ export function parsePluginSecurityAuditSearch(search: Record<string, unknown>) 
 export async function loadPluginSecurityAudit(
   requestedName: string,
   requestedVersion?: string,
+  candidateNames = getOpenClawPackageCandidateNames(requestedName),
 ): Promise<PluginSecurityAuditLoaderData> {
-  const candidateNames = getOpenClawPackageCandidateNames(requestedName);
-
   let resolvedName = requestedName;
   let detail: PackageDetailResponse = { package: null, owner: null };
 
@@ -95,17 +95,17 @@ export const Route = createFileRoute("/plugins/$name/security-audit")({
       });
     }
   },
-  loader: async ({ params, deps }) => {
+  loader: async ({ params, deps, location }) => {
     const data = await loadPluginSecurityAudit(params.name, deps.version);
     const ownerHandle = data.detail.owner?.handle ?? null;
     const packageName = data.detail.package?.name ?? null;
 
     if (packageName && ownerHandle) {
       throw redirect({
-        href: buildPluginSecurityAuditHref(packageName, {
-          ownerHandle,
-          version: deps.version,
-        }),
+        href: buildLegacyPluginRedirectHref(
+          buildPluginDetailHref(packageName, { ownerHandle }),
+          location,
+        ),
         replace: true,
       });
     }

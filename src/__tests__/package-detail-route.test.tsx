@@ -2505,6 +2505,7 @@ describe("plugin detail route", () => {
       params,
     }: {
       params: { name: string };
+      location: { pathname: string };
     }) => Promise<PluginDetailLoaderData>;
     const fetchPackageDetailMock = vi.mocked(fetchPackageDetail);
     const fetchPackageFileMock = vi.mocked(fetchPackageFile);
@@ -2530,7 +2531,9 @@ describe("plugin detail route", () => {
     fetchPackageFileMock.mockResolvedValueOnce("README");
     fetchPackageVersionMock.mockResolvedValueOnce({ package: null, version: null });
 
-    await expect(loader({ params: { name: "matrix" } })).rejects.toEqual({
+    await expect(
+      loader({ params: { name: "matrix" }, location: { pathname: "/plugins/matrix" } }),
+    ).rejects.toEqual({
       redirect: { href: "/openclaw/plugins/matrix", replace: true },
     });
 
@@ -2547,6 +2550,7 @@ describe("plugin detail route", () => {
       params,
     }: {
       params: { name: string };
+      location: { pathname: string };
     }) => Promise<PluginDetailLoaderData>;
     const fetchPackageDetailMock = vi.mocked(fetchPackageDetail);
     const fetchPackageFileMock = vi.mocked(fetchPackageFile);
@@ -2572,7 +2576,9 @@ describe("plugin detail route", () => {
     fetchPackageFileMock.mockResolvedValueOnce("README");
     fetchPackageVersionMock.mockResolvedValueOnce({ package: null, version: null });
 
-    await expect(loader({ params: { name: "anthropic" } })).rejects.toEqual({
+    await expect(
+      loader({ params: { name: "anthropic" }, location: { pathname: "/plugins/anthropic" } }),
+    ).rejects.toEqual({
       redirect: { href: "/openclaw/plugins/anthropic-provider", replace: true },
     });
 
