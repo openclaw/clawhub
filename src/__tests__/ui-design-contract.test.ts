@@ -454,7 +454,7 @@ describe("restored UI design contract", () => {
     expect(cssRule(css, ".catalog-detail__fact--wide")).toContain("grid-column: 1 / -1");
     expect(cssRule(css, ".catalog-detail")).toContain("grid-template-columns: minmax(0, 1fr)");
     expect(cssRule(css, ".catalog-detail__content")).toContain(
-      "grid-template-columns: repeat(2, minmax(0, 1fr))",
+      "grid-template-columns: minmax(0, 1fr) 248px",
     );
     const narrow = balancedCssBlock(
       css,

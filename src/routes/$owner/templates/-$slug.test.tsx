@@ -618,6 +618,8 @@ describe("Template detail composition and interactions", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await act(async () => finish(templateContents));
+    expect(screen.getByRole("button", { name: "Desktop", pressed: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "CLI" }));
     expect(
       screen
         .getByRole("button", { name: "Copy template install command" })
@@ -645,6 +647,8 @@ describe("Template detail composition and interactions", () => {
     const sidebar = screen.getByRole("complementary");
     const card = screen.getByRole("article", { name: "Install" });
     expect(sidebar.contains(card)).toBe(true);
+    expect(within(card).getByRole("button", { name: "Desktop", pressed: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "CLI" }));
     expect(screen.queryByRole("button", { name: /^(Add|Install)$/i })).toBeNull();
     expect(
       within(card).getByRole("button", { name: "Copy template install command" }),
@@ -1000,6 +1004,7 @@ describe("Template detail composition and interactions", () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     renderTemplate({ name: "release-brief" });
+    fireEvent.click(screen.getByRole("button", { name: "CLI" }));
     fireEvent.click(screen.getByRole("button", { name: "Copy template install command" }));
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith("openclaw templates add @maker/release-brief"),
@@ -1021,6 +1026,7 @@ describe("Template detail composition and interactions", () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     renderTemplate();
+    fireEvent.click(screen.getByRole("button", { name: "CLI" }));
     const button = screen.getByRole("button", { name: "Copy template install command" });
     fireEvent.click(button);
     await waitFor(() => expect(button.getAttribute("data-copy-state")).toBe("copied"));
@@ -1105,6 +1111,7 @@ describe("Template detail composition and interactions", () => {
       value: { writeText: vi.fn().mockRejectedValue(new Error("Denied")) },
     });
     renderTemplate();
+    fireEvent.click(screen.getByRole("button", { name: "CLI" }));
     const button = screen.getByRole("button", { name: "Copy template install command" });
     fireEvent.click(button);
     await waitFor(() => expect(button.getAttribute("data-copy-state")).toBe("failed"));
@@ -1235,7 +1242,7 @@ describe("Template detail composition and interactions", () => {
     expect(screen.queryByRole("button", { name: "Browse release files" })).toBeNull();
     expect(screen.queryByRole("dialog", { name: "Release files" })).toBeNull();
     expect(screen.getByRole("button", { name: "@maker/release-search" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Copy template install command" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Install in OpenClaw" })).toBeTruthy();
     expect(mocks.fetchPackageFile).not.toHaveBeenCalled();
   });
 });

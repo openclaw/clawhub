@@ -295,6 +295,8 @@ test("plugin catalog rail keeps browse links and audit reachable at phone and de
   await expect(detail.getByRole("button", { name: /^(Add|Install)$/ })).toHaveCount(0);
   await expect(rail.getByLabel("Categories").getByRole("link").first()).toBeVisible();
   await expect(rail.getByLabel("Topics").getByRole("link").first()).toBeVisible();
+  await expect(install.getByRole("button", { name: "Desktop", pressed: true })).toBeVisible();
+  await install.getByRole("button", { name: "CLI" }).click();
   for (const width of [320, 600, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(install).toBeVisible();
@@ -306,7 +308,11 @@ test("plugin catalog rail keeps browse links and audit reachable at phone and de
     expect(main).not.toBeNull();
     expect(facts).not.toBeNull();
     if (width <= 600) expect(facts!.y).toBeGreaterThanOrEqual(main!.y + main!.height - 1);
-    else expect(facts!.x).toBeGreaterThanOrEqual(main!.x + main!.width);
+    else {
+      expect(facts!.x).toBeGreaterThanOrEqual(main!.x + main!.width);
+      expect(facts!.width).toBe(248);
+      expect(main!.width).toBeGreaterThan(facts!.width);
+    }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width + 1,
     );

@@ -98,8 +98,9 @@ export function InstallCommandCard({
   secondaryInstall,
 }: InstallCommandCardProps) {
   type InstallTab = "desktop" | "cli" | "skills" | "prompt";
-  // CLI opens first: released desktop apps do not all handle the app link yet.
-  const [selectedInstallTab, setActiveInstallTab] = useState<InstallTab>("cli");
+  // Without an explicit choice, follow the listing’s current install eligibility.
+  const [selection, setActiveInstallTab] = useState<InstallTab | null>(null);
+  const selectedInstallTab = selection ?? (desktopInstall ? "desktop" : "cli");
   // Eligibility can change after loading; never keep a tab the card no longer offers.
   const activeInstallTab =
     (selectedInstallTab === "desktop" && !desktopInstall) ||
@@ -113,7 +114,7 @@ export function InstallCommandCard({
       : activeInstallTab === "skills" && secondaryInstall
         ? secondaryInstall.command
         : cliCommand;
-  const installTabOrder: InstallTab[] = ["cli", "desktop", "skills", "prompt"];
+  const installTabOrder: InstallTab[] = ["desktop", "cli", "skills", "prompt"];
   const selectInstallTab = (tab: InstallTab) => {
     if (tab === activeInstallTab) {
       return;
@@ -149,14 +150,6 @@ export function InstallCommandCard({
     <article className="skill-install-command-card" aria-label="Install">
       <div className="skill-install-command-header">
         <div className="skill-install-tab-toggle" role="group" aria-label="Install option">
-          <button
-            type="button"
-            className={`skill-install-tab${activeInstallTab === "cli" ? " is-active" : ""}`}
-            aria-pressed={activeInstallTab === "cli"}
-            onClick={() => selectInstallTab("cli")}
-          >
-            CLI
-          </button>
           {desktopInstall ? (
             <button
               type="button"
@@ -167,6 +160,14 @@ export function InstallCommandCard({
               Desktop
             </button>
           ) : null}
+          <button
+            type="button"
+            className={`skill-install-tab${activeInstallTab === "cli" ? " is-active" : ""}`}
+            aria-pressed={activeInstallTab === "cli"}
+            onClick={() => selectInstallTab("cli")}
+          >
+            CLI
+          </button>
           {!desktopInstall && secondaryInstall ? (
             <button
               type="button"

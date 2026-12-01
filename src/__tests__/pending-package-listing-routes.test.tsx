@@ -362,6 +362,9 @@ describe.each(["plugin", "template"] as const)("canonical pending %s listing", (
       } else expect(notice).toBeNull();
       const rail = within(screen.getByRole("complementary"));
       const install = within(rail.getByRole("article", { name: "Install" }));
+      expect(install.getByRole("button", { name: "Desktop", pressed: true })).toBeTruthy();
+      expect(install.getByRole("link", { name: "Install in OpenClaw" })).toBeTruthy();
+      fireEvent.click(install.getByRole("button", { name: "CLI" }));
       expect(install.getByRole("button", { name: `Copy ${kind} install command` })).toBeTruthy();
       expect(screen.queryByRole("dialog")).toBeNull();
       for (const call of [...mocks.version.mock.calls, ...mocks.file.mock.calls]) {
