@@ -84,6 +84,13 @@ access token only during the OAuth callback to fetch the signed-in user's active
 organization memberships. ClawHub stores the resulting immutable GitHub
 organization ids and current logins, but never stores the provider access token.
 
+Refreshing memberships from settings is a GitHub reauthentication. Once code
+redemption has replaced the browser session, a late token refresh from the
+previous session must not overwrite or clear that replacement in storage. The
+returning tab and a fresh tab must resolve the same user and the requested
+publisher from that user's current memberships. Refresh does not itself link
+an organization; the user selects a verified membership and saves it.
+
 Changing an organization publisher's GitHub link requires both ClawHub
 owner/admin access and a fresh server-side GitHub membership snapshot for the
 selected immutable organization id. The stored login may determine the public

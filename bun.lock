@@ -182,6 +182,7 @@
     },
   },
   "patchedDependencies": {
+    "@convex-dev/auth@0.0.98": "patches/@convex-dev%2Fauth@0.0.98.patch",
     "@convex-dev/workpool@0.4.12": "patches/@convex-dev%2Fworkpool@0.4.12.patch",
   },
   "overrides": {
