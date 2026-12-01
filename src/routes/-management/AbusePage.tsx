@@ -536,6 +536,11 @@ export function AbusePage({
             searchActive={search.trim().length > 0}
             onSelectSignal={setSelectedSignalItem}
           />
+        ) : loaded && items.length === 0 ? (
+          <div className="pa-nomination-empty">
+            <strong>Queue clear</strong>
+            No publishers in this view from the latest scoring run.
+          </div>
         ) : (
           <div className="pa-table-wrap">
             <table className="pa-table">
@@ -554,13 +559,6 @@ export function AbusePage({
                     columnWidths={[72, 148, 64, 124, 92]}
                     label="Loading publisher abuse nominations"
                   />
-                ) : items.length === 0 ? (
-                  <tr className="pa-empty-row">
-                    <td colSpan={5}>
-                      <strong>Queue clear</strong>
-                      No publishers in this view from the latest scoring run.
-                    </td>
-                  </tr>
                 ) : (
                   items.map((item) => {
                     const score = item.latestScore;

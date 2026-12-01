@@ -1,5 +1,5 @@
 /* @vitest-environment jsdom */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -997,6 +997,16 @@ describe("Management", () => {
       screen.getByRole("status", { name: "Loading publisher abuse nominations" }),
     ).toBeTruthy();
     expect(screen.queryByText("Loading publisher abuse nominations…")).toBeNull();
+  });
+
+  it("shows the empty Potential ban queue without a horizontally scrolling table", () => {
+    render(<Management />);
+
+    const panel = within(screen.getByRole("tabpanel", { name: /Potential ban/ }));
+    expect(panel.getByText("Queue clear")).toBeTruthy();
+    expect(panel.getByText("No publishers in this view from the latest scoring run.")).toBeTruthy();
+    expect(panel.getByText("Showing 0 of 0 nominations")).toBeTruthy();
+    expect(panel.queryByRole("table")).toBeNull();
   });
 
   it("uses Signal-first loading placeholders on the Signals tab", () => {
