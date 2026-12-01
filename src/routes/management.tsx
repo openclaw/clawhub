@@ -16,6 +16,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { api } from "../../convex/_generated/api";
 import type { Doc, Id } from "../../convex/_generated/dataModel";
+import { SignInPrompt } from "../components/SignInPrompt";
 import { ManagementSkeleton } from "../components/skeletons/ProtectedPageSkeletons";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
@@ -209,7 +210,7 @@ export const Route = createFileRoute("/management")({
 });
 
 export function Management() {
-  const { isLoading: isAuthLoading, me } = useAuthStatus();
+  const { isAuthenticated, isLoading: isAuthLoading, me } = useAuthStatus();
   const search = Route.useSearch();
   const navigate = useNavigate();
   const staff = isModerator(me);
@@ -441,10 +442,21 @@ export function Management() {
   }
 
   if (!staff) {
-    return (
-      <main className="section">
-        <Card>Management only.</Card>
-      </main>
+    return isAuthenticated ? (
+      <SignInPrompt
+        title="Management is for ClawHub staff"
+        description="Your account doesn't have access to this page."
+        action={
+          <Button asChild variant="outline" className="w-full sm:w-auto">
+            <Link to="/">Back to ClawHub</Link>
+          </Button>
+        }
+      />
+    ) : (
+      <SignInPrompt
+        title="Sign in to access management"
+        description="Use your GitHub account with ClawHub staff access."
+      />
     );
   }
 

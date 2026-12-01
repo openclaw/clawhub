@@ -11,6 +11,8 @@ const useMutationMock = vi.fn();
 const useActionMock = vi.fn();
 const convexClientMock = { query: vi.fn() };
 const navigateMock = vi.fn();
+const useAuthStatusMock = vi.fn();
+const signInMock = vi.fn();
 let searchState: Record<string, unknown> = {};
 let authUser: { _id: string; handle: string; role: "admin" | "moderator" | "user" } = {
   _id: "users:admin",
@@ -263,11 +265,11 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 vi.mock("../lib/useAuthStatus", () => ({
-  useAuthStatus: () => ({
-    me: authUser,
-    isAuthenticated: true,
-    isLoading: false,
-  }),
+  useAuthStatus: () => useAuthStatusMock(),
+}));
+
+vi.mock("@convex-dev/auth/react", () => ({
+  useAuthActions: () => ({ signIn: signInMock }),
 }));
 
 describe("Management", () => {
@@ -277,6 +279,12 @@ describe("Management", () => {
     useMutationMock.mockReset();
     useActionMock.mockReset();
     navigateMock.mockReset();
+    useAuthStatusMock.mockReset().mockImplementation(() => ({
+      me: authUser,
+      isAuthenticated: true,
+      isLoading: false,
+    }));
+    signInMock.mockReset().mockResolvedValue({ signingIn: true });
     searchState = {};
     authUser = {
       _id: "users:admin",
@@ -302,6 +310,37 @@ describe("Management", () => {
       if (name === "users:list") return { items: [], total: 0 };
       return undefined;
     });
+  });
+
+  it("offers GitHub sign-in with a return to the current management URL to signed-out visitors", () => {
+    useAuthStatusMock.mockReturnValue({ me: null, isAuthenticated: false, isLoading: false });
+    const previousUrl = window.location.href;
+    window.history.replaceState(null, "", "/management?view=users");
+
+    try {
+      render(<Management />);
+
+      expect(screen.getByRole("heading", { name: "Sign in to access management" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
+      expect(signInMock).toHaveBeenCalledWith("github", { redirectTo: "/management?view=users" });
+      expect(screen.queryByRole("navigation", { name: "Management sections" })).toBeNull();
+    } finally {
+      window.history.replaceState(null, "", previousUrl);
+    }
+  });
+
+  it("offers signed-in non-staff users a way back without loading staff data", () => {
+    authUser = { _id: "users:reader", handle: "reader", role: "user" };
+    searchState = { view: "users", skill: "owned-skill", plugin: "owned-plugin" };
+
+    render(<Management />);
+
+    expect(screen.getByRole("heading", { name: "Management is for ClawHub staff" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Back to ClawHub" }).getAttribute("href")).toBe("/");
+    expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Management sections" })).toBeNull();
+    expect(useQueryMock.mock.calls.every(([, args]) => args === "skip")).toBe(true);
+    expect(usePaginatedQueryMock.mock.calls.every(([, args]) => args === "skip")).toBe(true);
   });
 
   it("renders the publisher abuse review dashboard for staff", () => {
