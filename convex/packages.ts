@@ -186,11 +186,11 @@ import {
   isPackageBlockedFromPublic,
   normalizePackageScanStatus,
   resolvePackageReleaseScanStatus,
+  resolvePublicPackageScanStatus,
   getPackageDownloadSecurityBlock,
 } from "./lib/packageSecurity";
 import { insertPackageInstallStatEvent } from "./lib/packageStatEvents";
 import {
-  resolvePublicPackageScanStatus,
   toPublicPackage,
   toPublicPackageRelease,
   toPublicPluginRelease,

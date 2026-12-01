@@ -14,7 +14,7 @@ import {
   hasNoPublishedPackageVersions,
   isPublishedPackageRelease,
 } from "./packageReleaseVisibility";
-import { isPackageBlockedFromPublic, resolvePackageReleaseScanStatus } from "./packageSecurity";
+import { isPackageBlockedFromPublic, resolvePublicPackageScanStatus } from "./packageSecurity";
 import { getOwnerPublisher, normalizePublisherHandle } from "./publishers";
 import { selectTemplateDetailRelease } from "./templateDetailView";
 import {
@@ -58,17 +58,6 @@ type PublicPackageDoc = {
   createdAt: number;
   updatedAt: number;
 };
-
-export function resolvePublicPackageScanStatus(
-  pkg: Pick<Doc<"packages">, "scanStatus">,
-  latestRelease?: Doc<"packageReleases"> | null,
-) {
-  if (latestRelease && !latestRelease.softDeletedAt) {
-    const releaseScanStatus = resolvePackageReleaseScanStatus(latestRelease);
-    return releaseScanStatus === "not-run" ? pkg.scanStatus : releaseScanStatus;
-  }
-  return pkg.scanStatus;
-}
 
 function normalizePublicPackageSourcePath(sourcePath: unknown) {
   if (typeof sourcePath !== "string") return undefined;
