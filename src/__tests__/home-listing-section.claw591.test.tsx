@@ -83,7 +83,7 @@ describe("HomeListingSection", () => {
   });
 
   it("shows canonical Trending download totals without changing order", () => {
-    const first = makeTrending("first", "First Skill", 3, 9000, 71);
+    const first = { ...makeTrending("first", "First Skill", 3, 9000, 71), official: true };
     const second = makeTrending("second", "Second Skill", 17, 8000, 29);
     render(<HomeListingSection initialListing={initialTrending([first, second])} />);
 
@@ -114,6 +114,7 @@ describe("HomeListingSection", () => {
         (node) => node.textContent,
       ),
     ).toEqual(["First Skill", "Second Skill"]);
+    expect(screen.getByLabelText("Official").closest("a")?.textContent).toContain("First Skill");
     expect(screen.getByText("71")).toBeTruthy();
     expect(screen.getByText("29")).toBeTruthy();
     expect(screen.queryByText("17")).toBeNull();

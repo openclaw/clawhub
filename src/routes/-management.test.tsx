@@ -1673,12 +1673,15 @@ describe("Management", () => {
               channel: "community",
               updatedAt: 1,
             },
+            owner: { handle: "composio", kind: "org", official: true },
             highlighted: featured ? { at: 1 } : null,
           }
         : undefined,
     );
     render(<Management />);
     expect(screen.getByText(featured ? /^Featured \d/ : "Not featured")).toBeTruthy();
+    expect(screen.getByText("Official", { exact: true })).toBeTruthy();
+    expect(screen.getByText("community", { exact: true })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: featured ? "Unfeature" : "Feature" }));
     expect(setBatch).toHaveBeenCalledWith({
       packageId: "packages:example",

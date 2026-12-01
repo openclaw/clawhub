@@ -83,6 +83,8 @@ export type PublicPublisherCatalogItem = {
   downloads?: number;
   stars: number;
   isOfficial: boolean;
+  ownerOfficial?: boolean;
+  channel?: "official" | "community" | "private";
   updatedAt: number;
   sourceBacked?: boolean;
   sourceRepo?: string | null;

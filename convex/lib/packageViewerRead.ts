@@ -7,7 +7,11 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { toPublicPublisherWithOfficial } from "./officialPublishers";
 import { packageArtifactSummary } from "./packageArtifacts";
-import { getPackageByNormalizedName, viewerCanAccessPackageOwner } from "./packageCatalogRead";
+import {
+  getPackageByNormalizedName,
+  inheritsOrganizationBadge,
+  viewerCanAccessPackageOwner,
+} from "./packageCatalogRead";
 import { normalizePackageName } from "./packageRegistry";
 import { resolvePackageReleaseFamily } from "./packageReleaseFamily";
 import {
@@ -347,14 +351,23 @@ export async function readPackageSnapshotForViewer(
   const latestRelease = pkg.latestReleaseId ? await ctx.db.get(pkg.latestReleaseId) : null;
   const publicPackage = toPublicPackage(pkg, latestRelease);
   if (!publicPackage) return null;
-  const owner = await toPublicPublisherWithOfficial(
-    ctx,
-    await getOwnerPublisher(ctx, {
-      ownerPublisherId: pkg.ownerPublisherId,
-      ownerUserId: pkg.ownerUserId,
-    }),
-  );
-  return { pkg, publicPackage, latestRelease, owner };
+  const publisher = await getOwnerPublisher(ctx, pkg);
+  const owner = await toPublicPublisherWithOfficial(ctx, publisher);
+  // Keep the explicit endorsement intact for security and install consumers of
+  // this snapshot. Only display projections combine it with organization status.
+  return {
+    pkg,
+    publicPackage: {
+      ...publicPackage,
+      inheritsOfficial:
+        (publisher?.deletedAt === undefined &&
+          publisher?.deactivatedAt === undefined &&
+          inheritsOrganizationBadge(pkg, owner, owner?.official === true)) ||
+        undefined,
+    },
+    latestRelease,
+    owner,
+  };
 }
 
 export async function readPackageReleaseSnapshotForViewer(

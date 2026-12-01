@@ -149,6 +149,68 @@ async function insertReadyNativePool(
 }
 
 describe("canonical Trending snapshot storage", () => {
+  it("revalidates an Official organization badge without changing its Trending position", async () => {
+    const t = convexTest(schema, modules);
+    const source = await insertEligibleNativeSource(t, "document-search");
+    const now = Date.now();
+    const ownerId = await t.run(async (ctx) => {
+      const id = await ctx.db.insert("publishers", {
+        kind: "org",
+        handle: "studio",
+        displayName: "Studio",
+        createdAt: now,
+        updatedAt: now,
+      });
+      await ctx.db.patch(source.digestId, {
+        ownerPublisherId: id,
+        ownerKind: "org",
+        ownerHandle: "studio",
+        ownerDisplayName: "Studio",
+      });
+      return id;
+    });
+    const snapshotId = "skills-official-proof";
+    await t.mutation(internal.canonicalTrending.startSnapshotInternal, {
+      snapshotId,
+      generatedAt: now,
+      expiresAt: now + 100_000,
+      windowStartDay: 40,
+      windowEndDay: 40,
+    });
+    await t.mutation(internal.canonicalTrending.writeItemsInternal, {
+      snapshotId,
+      items: [
+        {
+          position: 0,
+          lane: "clawhub-trending",
+          sourceRef: { kind: "clawhub", skillId: source.skillId },
+          card: nativeCard("clawhub:document-search", 10),
+        },
+      ],
+    });
+    await t.mutation(internal.canonicalTrending.finalizeSnapshotInternal, {
+      snapshotId,
+      completedAt: now,
+      totalItems: 1,
+      sourceCounts: { clawhubTrending: 1, clawhubRising: 0, skillsShTrending: 0 },
+      operations: { documentsRead: 0, documentsWritten: 3, functionCalls: 3 },
+    });
+    const page = () =>
+      t.query(internal.canonicalTrending.getPageInternal, { cursor: null, limit: 1 });
+    const rowId = await t.run((ctx) =>
+      ctx.db.insert("officialPublishers", { publisherId: ownerId, createdAt: now, updatedAt: now }),
+    );
+    await expect(page()).resolves.toMatchObject({
+      page: {
+        items: [{ rank: 1, official: true, publisher: { handle: "studio", official: true } }],
+      },
+    });
+    await t.run((ctx) => ctx.db.delete(rowId));
+    await expect(page()).resolves.toMatchObject({
+      page: { items: [{ rank: 1, official: false, publisher: { official: false } }] },
+    });
+  });
+
   it.each(["skills-trending-v4", "skills-trending-v5", CANONICAL_TRENDING_RANKING_VERSION])(
     "filters cached and edited non-English listings before filling pages (%s)",
     async (rankingVersion) => {

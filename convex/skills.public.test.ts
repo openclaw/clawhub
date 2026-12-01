@@ -250,6 +250,9 @@ function makeCtx(args: {
     if (table === "publisherMembers") {
       return indexedUnique(() => args.membership ?? null);
     }
+    if (table === "officialPublishers") {
+      return indexedUnique(() => null);
+    }
     if (table === "skillSlugAliases") {
       return indexedTake(() => []);
     }

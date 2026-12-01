@@ -3,6 +3,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Id } from "../../convex/_generated/dataModel";
 import { makeSkillDetailPageViewProps } from "../__tests__/helpers/skillDetailPageView";
 import { SkillDetailPageView } from "./SkillDetailPageView";
 import { TooltipProvider } from "./ui/tooltip";
@@ -28,6 +29,59 @@ describe("SkillDetailPageView", () => {
       dispatchEvent: vi.fn(),
     }));
   });
+
+  it("shows an explicit endorsement even without a publisher byline", () => {
+    const props = makeMinimalProps();
+    render(
+      <TooltipProvider>
+        <SkillDetailPageView
+          {...props}
+          owner={null}
+          ownerHandle={null}
+          skill={{
+            ...props.skill,
+            badges: { official: { at: 1, byUserId: "users:staff" as Id<"users"> } },
+          }}
+        />
+      </TooltipProvider>,
+    );
+    expect(screen.getByLabelText("Official")).toBeTruthy();
+  });
+
+  it.each([
+    { kind: "org", official: true, endorsed: false, count: 1 },
+    { kind: "org", official: true, endorsed: true, count: 1 },
+    { kind: "org", official: false, endorsed: false, count: 0 },
+    { kind: "user", official: true, endorsed: false, count: 0 },
+    { kind: "user", official: false, endorsed: true, count: 1 },
+  ] as const)(
+    "shows the skill's Official mark for endorsement or organization ownership: %j",
+    ({ kind, official, endorsed, count }) => {
+      const props = makeMinimalProps();
+      render(
+        <TooltipProvider>
+          <SkillDetailPageView
+            {...props}
+            owner={{
+              _id: "publishers:owner" as Id<"publishers">,
+              _creationTime: 1,
+              kind,
+              handle: "publisher",
+              displayName: "Publisher",
+              official,
+            }}
+            skill={{
+              ...props.skill,
+              badges: endorsed
+                ? { official: { at: 1, byUserId: "users:staff" as Id<"users"> } }
+                : {},
+            }}
+          />
+        </TooltipProvider>,
+      );
+      expect(screen.queryAllByLabelText("Official")).toHaveLength(count);
+    },
+  );
 
   it.each([false, true])(
     "shows exactly one inline install card in the sidebar on desktop and mobile (%s)",

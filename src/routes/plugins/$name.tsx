@@ -63,6 +63,7 @@ import {
   DialogTitle,
 } from "../../components/ui/dialog";
 import { getActivityTrendEndDay } from "../../lib/activityTrend";
+import { hasOfficialBadge } from "../../lib/badges";
 import { formatRetryDelay } from "../../lib/formatRetryDelay";
 import { buildPluginMeta, buildSocialMetaHead } from "../../lib/og";
 import { getOpenClawPackageCandidateNames } from "../../lib/openClawExtensionSlugs";
@@ -897,6 +898,7 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
   const pkg = detail.package;
   const title = presentationTitle(pkg.displayName, pkg.name);
   const publisherHandle = (heroCreatorPublisher?.handle ?? pkg.ownerHandle)?.replace(/^@+/, "");
+  const showOfficialBadge = hasOfficialBadge(pkg.isOfficial, heroCreatorPublisher?.official);
   const latestRelease = version?.version ?? null;
   const isDownloadBlocked =
     pkg.scanStatus === "malicious" || latestRelease?.verification?.scanStatus === "malicious";
@@ -1207,12 +1209,12 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
         }
         title={title}
         publisher={
-          heroCreatorPublisher || publisherHandle ? (
+          heroCreatorPublisher || publisherHandle || showOfficialBadge ? (
             <>
               {heroCreatorPublisher?.displayName ? (
                 <strong>{heroCreatorPublisher.displayName}</strong>
               ) : null}
-              {heroCreatorPublisher?.official ? <OfficialBadge iconOnly size={16} /> : null}
+              {showOfficialBadge ? <OfficialBadge iconOnly size={16} /> : null}
               {publisherHandle ? (
                 <a
                   href={buildPublisherProfileHref(publisherHandle)}

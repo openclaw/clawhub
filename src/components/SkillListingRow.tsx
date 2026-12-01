@@ -1,9 +1,11 @@
 import { Link } from "@tanstack/react-router";
 import { Download } from "lucide-react";
+import { hasOfficialBadge, isSkillOfficial } from "../lib/badges";
 import type { HomeSkillListingEntry } from "../lib/homeListingData";
 import { formatCompactStat } from "../lib/numberFormat";
 import { presentationTitle } from "../lib/presentationTitle";
 import { PUBLIC_CATALOG_NAME_PREVIEW_LENGTH, truncateText } from "../lib/truncateText";
+import { OfficialBadge } from "./OfficialBadge";
 import { Badge } from "./ui/badge";
 import { Skeleton } from "./ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
@@ -43,6 +45,12 @@ export function SkillListingRow({
     : isSkillsSh
       ? (item?.sourceIdentity?.owner ?? item?.sourceIdentity?.host)
       : item?.publisher?.handle;
+  const official = native
+    ? hasOfficialBadge(
+        isSkillOfficial(native.skill),
+        native.owner && "official" in native.owner ? native.owner.official : undefined,
+      )
+    : !isSkillsSh && hasOfficialBadge(item?.official, item?.publisher?.official);
   const name = native
     ? presentationTitle(native.skill.displayName, native.skill.slug)
     : item!.displayName;
@@ -71,6 +79,7 @@ export function SkillListingRow({
             {truncateText(name, PUBLIC_CATALOG_NAME_PREVIEW_LENGTH)}
           </span>
           {owner ? <span className="home-v2-listing-row-by">@{owner}</span> : null}
+          {official ? <OfficialBadge /> : null}
         </div>
       </div>
       {showDownloads || isSkillsSh ? (

@@ -130,6 +130,7 @@ function makeSearchDigest(overrides: Record<string, unknown> = {}) {
 function makeOfficialFirstCategoryCtx(curatedDigests: Array<ReturnType<typeof makeSearchDigest>>) {
   const digestsBySkillId = new Map(curatedDigests.map((digest) => [digest.skillId, digest]));
   const query = vi.fn((table: string) => {
+    if (table === "officialPublishers") return { withIndex: () => ({ take: async () => [] }) };
     if (table === "skillSearchDigest") {
       return {
         withIndex: vi.fn(
@@ -274,6 +275,7 @@ describe("public skill list deterministic cursors", () => {
     const result = await listPublicPageV4Handler(
       {
         db: {
+          get: vi.fn().mockResolvedValue({ kind: "org" }),
           query: vi.fn((table: string) => {
             if (table !== "officialPublishers") {
               throw new Error(`Unexpected table: ${table}`);
@@ -486,7 +488,7 @@ describe("public skill list deterministic cursors", () => {
       "skillSearchDigest:official",
     ]);
 
-    await listPublicPageV4Handler({} as never, {
+    await listPublicPageV4Handler(makeOfficialFirstCategoryCtx([]) as never, {
       cursor: legacyOfficialCursor,
       officialOnly: true,
       sort: "newest",
@@ -541,7 +543,7 @@ describe("public skill list deterministic cursors", () => {
   });
 
   it("starts ascending Official creation scans at the requested cutoff", async () => {
-    await listPublicPageV4Handler({} as never, {
+    await listPublicPageV4Handler(makeOfficialFirstCategoryCtx([]) as never, {
       officialOnly: true,
       createdAfter: 100,
       sort: "newest",

@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
+import { hasOfficialBadge } from "../../lib/badges";
 import { familyLabel } from "../../lib/packageLabels";
 import { buildPluginDetailHref } from "../../lib/pluginRoutes";
 import { ManagedMcpTools } from "./ManagedMcpTools";
@@ -95,7 +96,12 @@ export function PluginsPage({
                   </div>
                   <div className="management-tags">
                     <Badge>{plugin.channel}</Badge>
-                    {plugin.isOfficial ? <Badge variant="official">Official</Badge> : null}
+                    {hasOfficialBadge(
+                      plugin.isOfficial,
+                      owner?.kind === "org" && owner.official,
+                    ) ? (
+                      <Badge variant="official">Official</Badge>
+                    ) : null}
                     {plugin.runtimeId ? <Badge>{plugin.runtimeId}</Badge> : null}
                   </div>
                   <div className="management-sublist">
