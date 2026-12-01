@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Skill details: show canonical counters on owners' non-public skill pages while preserving legacy values and absent optional install counts.
+
 - User statistics: use canonical skill stars and downloads when recomputing user totals, retaining legacy fallback for older skills.
 
 - Proof tooling: close launched browsers when preview or UI proof initialization and context cleanup fail.
