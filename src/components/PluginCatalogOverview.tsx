@@ -1,5 +1,6 @@
 import type { PluginManifestSummary } from "clawhub-schema";
 import { Fragment, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { CatalogPreviewContent } from "./CatalogPreviewContent";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { PluginSkillPreview } from "./PluginSkillPreview";
 import { Dialog, DialogTrigger } from "./ui/dialog";
@@ -227,27 +228,31 @@ function McpRow({ server }: { server: McpServer }) {
     ["Requested permissions", server.scope],
   ].filter(([, value]) => value);
   return (
-    <details className="catalog-disclosure">
-      <summary className="catalog-row">
-        <RowContent path={iconPaths.plug} name={server.name} chevron />
-      </summary>
-      <div className="catalog-server-details">
-        {fields.length ? (
-          <dl>
-            {fields.map(([label, value]) => (
-              <Fragment key={label}>
-                <dt>{label}</dt>
-                <dd>{value}</dd>
-              </Fragment>
-            ))}
-          </dl>
-        ) : null}
-        {server.setup ? <p>{server.setup}</p> : null}
-        {!fields.length && !server.setup ? (
-          <p>Connection details are not included in this plugin’s catalog metadata.</p>
-        ) : null}
-      </div>
-    </details>
+    <Dialog>
+      <DialogTrigger asChild>
+        <button type="button" className="catalog-row">
+          <RowContent path={iconPaths.plug} name={server.name} chevron />
+        </button>
+      </DialogTrigger>
+      <CatalogPreviewContent title={server.name} description="MCP server">
+        <div className="catalog-server-details">
+          {fields.length ? (
+            <dl>
+              {fields.map(([label, value]) => (
+                <Fragment key={label}>
+                  <dt>{label}</dt>
+                  <dd>{value}</dd>
+                </Fragment>
+              ))}
+            </dl>
+          ) : null}
+          {server.setup ? <p>{server.setup}</p> : null}
+          {!fields.length && !server.setup ? (
+            <p>Connection details are not included in this plugin’s catalog metadata.</p>
+          ) : null}
+        </div>
+      </CatalogPreviewContent>
+    </Dialog>
   );
 }
 

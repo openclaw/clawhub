@@ -985,7 +985,11 @@ describe("plugin detail route", () => {
                 url: "https://mcp.example.test",
                 auth: "oauth",
                 transport: "streamable-http",
+                scope: "documents:read",
+                setup: "Select your team before connecting.",
               },
+              { name: "privateMcp", endpointRedacted: true, url: "https://private.example.test" },
+              { name: "minimalMcp" },
             ],
             bundledSkills: [
               {
@@ -1020,16 +1024,32 @@ describe("plugin detail route", () => {
     expect(screen.queryByRole("tablist")).toBeNull();
     expect(screen.getByRole("heading", { name: /skills/i })).toBeTruthy();
     expect(screen.getByRole("heading", { name: /MCP servers?/i })).toBeTruthy();
-    const summary = screen
-      .getByText("exampleMcp", { selector: "summary, summary *" })
-      .closest("summary")!;
-    const disclosure = summary.closest("details")!;
-    expect(disclosure.open).toBe(false);
-    fireEvent.click(summary);
-    expect(disclosure.open).toBe(true);
-    expect(within(disclosure).getByText("https://mcp.example.test")).toBeTruthy();
-    expect(within(disclosure).getByText("OAuth")).toBeTruthy();
-    expect(within(disclosure).getByText("streamable-http")).toBeTruthy();
+    const servers = screen.getByRole("region", { name: "MCP servers" });
+    expect(screen.queryByText("https://mcp.example.test")).toBeNull();
+    fireEvent.click(within(servers).getByRole("button", { name: "exampleMcp" }));
+    const server = screen.getByRole("dialog", { name: "exampleMcp" });
+    for (const value of [
+      "https://mcp.example.test",
+      "OAuth",
+      "streamable-http",
+      "documents:read",
+      "Select your team before connecting.",
+    ]) {
+      expect(within(server).getByText(value)).toBeTruthy();
+    }
+    closeDialog();
+    fireEvent.click(within(servers).getByRole("button", { name: "privateMcp" }));
+    const redacted = screen.getByRole("dialog", { name: "privateMcp" });
+    expect(within(redacted).getByText(/withheld because/i)).toBeTruthy();
+    expect(redacted.textContent).not.toContain("private.example.test");
+    closeDialog();
+    fireEvent.click(within(servers).getByRole("button", { name: "minimalMcp" }));
+    expect(
+      within(screen.getByRole("dialog", { name: "minimalMcp" })).getByText(
+        /Connection details are not included/,
+      ),
+    ).toBeTruthy();
+    closeDialog();
 
     const dialog = openVersions();
     expect(

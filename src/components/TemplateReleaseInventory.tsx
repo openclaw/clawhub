@@ -16,6 +16,7 @@ import { buildPluginDetailHref } from "../lib/pluginRoutes";
 import { publicApiUrl } from "../lib/publicApiUrl";
 import type { TemplateWorkspaceContents } from "../lib/templateDetail";
 import type { TemplateDisplayInventory } from "../lib/templateDisplayInventory";
+import { CatalogPreviewContent } from "./CatalogPreviewContent";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { stripFrontmatter } from "./skillDetailUtils";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "./ui/dialog";
@@ -59,10 +60,9 @@ export function TemplatePersonality({ markdown }: { markdown: string }) {
               SOUL.md
             </button>
           </DialogTrigger>
-          <DialogContent className="template-catalog-file-dialog" aria-describedby={undefined}>
-            <DialogTitle>SOUL.md</DialogTitle>
+          <CatalogPreviewContent title="SOUL.md">
             <MarkdownPreview className="template-catalog-document">{markdown}</MarkdownPreview>
-          </DialogContent>
+          </CatalogPreviewContent>
         </Dialog>
       </div>
       <div className="template-catalog-well">
@@ -255,17 +255,13 @@ function CapabilitySection({
                   <div className="template-automation-dialog-body">{row.details}</div>
                 </DialogContent>
               ) : (
-                <DialogContent
-                  className="template-catalog-file-dialog"
-                  aria-describedby={undefined}
-                >
-                  <DialogTitle>{row.name}</DialogTitle>
+                <CatalogPreviewContent title={row.name}>
                   {row.preview ? (
                     <SkillDocument source={row.preview} />
                   ) : (
                     <div className="template-catalog-plugin-info">{row.details}</div>
                   )}
-                </DialogContent>
+                </CatalogPreviewContent>
               )}
             </Dialog>
           ) : (
