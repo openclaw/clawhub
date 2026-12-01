@@ -17,16 +17,23 @@ it("prefers the current official skill for web shortcuts without changing scoped
     (await t.query(api.publicPluginDiscovery.resolveOfficialShortlinkPage, { slug, cursor: null }))
       .target;
   await expect(lookup()).resolves.toBeNull();
-  const official = await t.run((ctx) =>
-    ctx.db.insert("officialPublishers", {
-      publisherId: bob.publisherId,
+  const officialOrgId = await t.run(async (ctx) => {
+    const orgId = await ctx.db.insert("publishers", {
+      kind: "org",
+      handle: "bob-labs",
+      displayName: "Bob Labs",
       createdAt: 1,
       updatedAt: 1,
-    }),
-  );
+    });
+    await ctx.db.insert("officialPublishers", { publisherId: orgId, createdAt: 1, updatedAt: 1 });
+    return orgId;
+  });
+  // The org's endorsement only applies while it owns this skill.
+  await expect(lookup()).resolves.toBeNull();
+  await t.run((ctx) => ctx.db.patch(bob.skillId, { ownerPublisherId: officialOrgId }));
   await expect(lookup()).resolves.toEqual({
     kind: "skill",
-    ownerHandle: "bob",
+    ownerHandle: "bob-labs",
     slug: "shared-skill",
   });
   await expect(t.query(api.skills.getBySlug, { slug: "shared-skill" })).resolves.toMatchObject({
@@ -57,7 +64,7 @@ it("prefers the current official skill for web shortcuts without changing scoped
   // Equally official exact slugs follow stable index order (Alice was first).
   await expect(lookup()).resolves.toEqual(aliceTarget);
   await expect(lookup("old_name.v1")).resolves.toEqual(aliceTarget);
-  await t.run((ctx) => ctx.db.delete(official));
+  await t.run((ctx) => ctx.db.patch(bob.skillId, { ownerPublisherId: bob.publisherId }));
   await expect(lookup()).resolves.toEqual(aliceTarget);
   await t.run(async (ctx) => {
     await ctx.db.delete(badge);
