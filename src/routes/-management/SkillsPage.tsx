@@ -86,26 +86,26 @@ export function SkillsPage({
       <p className="section-subtitle m-0 mt-1">
         Look up a skill by slug to manage it and view its audit history.
       </p>
-      <div className="management-controls">
-        <div className="management-control management-search">
+      <form
+        className="management-controls"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (skillSearch.trim()) onManageSkill();
+        }}
+      >
+        <label className="management-control management-search">
           <span className="mono">Skill</span>
           <input
             type="search"
             placeholder="skill-slug"
             value={skillSearch}
             onChange={(event) => onChangeSkillSearch(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                onManageSkill();
-              }
-            }}
           />
-        </div>
-        <Button type="button" onClick={onManageSkill} disabled={!skillSearch.trim()}>
+        </label>
+        <Button type="submit" disabled={!skillSearch.trim()}>
           Manage
         </Button>
-      </div>
+      </form>
       {selectedSlug ? (
         <div className="section-subtitle mt-2">
           Managing "{selectedSlug}" ·{" "}

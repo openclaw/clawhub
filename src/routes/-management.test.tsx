@@ -1656,6 +1656,50 @@ describe("Management", () => {
     expect(setAutobanEnabled).not.toHaveBeenCalled();
   });
 
+  it("labels the skill lookup and submits a trimmed slug from Manage", () => {
+    searchState = { view: "skills" };
+
+    render(<Management />);
+
+    const lookup = screen.getByRole("searchbox", { name: "Skill" });
+    fireEvent.change(lookup, { target: { value: "  owned-skill  " } });
+    fireEvent.click(screen.getByRole("button", { name: /^Manage$/ }));
+
+    expect(navigateMock).toHaveBeenCalledExactlyOnceWith({
+      to: "/management",
+      search: { view: "skills", skill: "owned-skill", plugin: undefined },
+    });
+  });
+
+  it("does not navigate when submitting a blank skill lookup", () => {
+    searchState = { view: "skills" };
+
+    render(<Management />);
+
+    const lookup = screen.getByRole("searchbox", { name: "Skill" });
+    const manage = screen.getByRole("button", { name: /^Manage$/ });
+    fireEvent.change(lookup, { target: { value: "   " } });
+    expect(manage).toHaveProperty("disabled", true);
+    expect(manage).toHaveProperty("type", "submit");
+    const form = lookup.closest("form");
+    if (!form) throw new Error("Expected the skill lookup to belong to a form");
+    expect(fireEvent.submit(form)).toBe(false);
+
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it("leaves Enter during IME composition to the browser", () => {
+    searchState = { view: "skills" };
+
+    render(<Management />);
+
+    const lookup = screen.getByPlaceholderText("skill-slug");
+    fireEvent.change(lookup, { target: { value: "owned-skill" } });
+    expect(fireEvent.keyDown(lookup, { key: "Enter", isComposing: true })).toBe(true);
+
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
   it("keeps owner search available in the skill tools view", async () => {
     searchState = { view: "skills", skill: "owned-skill" };
     const currentOwner = makeManagementUser("users:owner", "owner");
