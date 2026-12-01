@@ -5926,6 +5926,27 @@ a.skills-sh-security-audit-row:focus-visible {
   text-overflow: ellipsis;
 }
 
+/* Let the clipped token paint its own ellipsis, in the prefix or target color. */
+.skill-install-command-card
+  .skill-install-command-shell-cli
+  .skill-install-command
+  code:has(> .skill-install-command-verb) {
+  display: flex;
+}
+
+.skill-install-command-shell-cli .skill-install-command-verb,
+.skill-install-command-shell-cli .skill-install-command-target {
+  min-width: 0;
+  overflow: hidden;
+  white-space: pre;
+  text-overflow: ellipsis;
+}
+
+.skill-install-command-shell-cli .skill-install-command-verb {
+  flex: none;
+  max-width: 100%;
+}
+
 .skill-install-command-tooltip {
   max-width: min(36rem, calc(100vw - 32px));
   white-space: pre-wrap;
@@ -5939,16 +5960,18 @@ a.skills-sh-security-audit-row:focus-visible {
 
 /* Desktop and CLI share one row height so switching tabs never moves the page. */
 .skill-install-command-card {
-  --skill-install-panel-height: 44px;
+  --skill-install-panel-height: 36px;
+  --skill-install-panel-padding-block: 4px;
 }
 
 .skill-install-desktop-panel .openclaw-install-button[data-slot="button"] {
   min-height: var(--skill-install-panel-height);
+  padding-block: var(--skill-install-panel-padding-block);
 }
 
 .skill-install-command-card .skill-install-command-wrap .skill-install-command-shell-cli {
   min-height: var(--skill-install-panel-height);
-  padding-block: 8px;
+  padding-block: var(--skill-install-panel-padding-block);
 }
 
 /* Reuse the existing flat terminal tabs for CLI | Desktop and legacy sources. */
@@ -6541,7 +6564,7 @@ a.skills-sh-security-audit-row:focus-visible {
 /* One action row, the shared height of the Desktop button and the CLI command. */
 .detail-skeleton-install-action {
   width: 100%;
-  height: var(--skill-install-panel-height, 44px);
+  height: var(--skill-install-panel-height);
 }
 
 /* The card renders once: in the rail on wide screens, in the content column below 900px. */

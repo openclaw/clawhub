@@ -201,11 +201,11 @@ for all three listing types on macOS and Linux. Keep CLI available for other cli
 Keep the desktop metadata rail at 248px with paired facts inside it,
 the flat Desktop | CLI toggle and the command shell with its `$` marker and
 inline copy icon; do not add a separate Copy bar or secondary download CTA.
-CLI commands stay on one line and truncate with an ellipsis;
+The CLI ellipsis matches the text it truncates: the muted command prefix or the brighter package name. Commands stay on one line;
 hover or keyboard focus shows the full command in a viewport-bounded tooltip.
 Copy always uses the complete command. Switching tabs does not launch the app
 or install anything. The Desktop button and the one-line CLI command share one
-row height (44px) at every width, so switching tabs never changes the card's
+row height (36px, with 4px vertical padding) at every width, so switching tabs never changes the card's
 height or moves the content below it; the loading placeholder uses the same row.
 
 Unavailable app handoffs retain the existing CLI/source fallback; external
