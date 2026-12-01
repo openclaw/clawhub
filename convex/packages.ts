@@ -580,7 +580,10 @@ type PackagePublishAuthContext =
       publishToken: Doc<"packagePublishTokens">;
     };
 type PackageTrustedPublisherDoc = Doc<"packageTrustedPublishers">;
+type VerifiedPortalZip = { storageId: Id<"_storage">; sha256: string; size: number };
 type PackagePublishOptions = {
+  verifiedPortalZip?: VerifiedPortalZip;
+  portalArchiveSha256?: string;
   requireSecurityChecks?: boolean;
   onFilesAdopted?: () => void;
 };
@@ -8247,10 +8250,16 @@ async function publishPackageImpl(
     ownerPublisherId,
     artifactFingerprint: attemptArtifactFingerprint,
     publishedArtifactSha256,
+    // Plugin scan attempts are keyed by file inventory, but an exact-byte
+    // portal retry must not receive a receipt for different modes/signatures.
+    expectedReleaseArchiveSha256: options.portalArchiveSha256,
   });
   if (settled) return settled;
-  const legacyZipBytes = buildDeterministicPackageZip(legacyZipEntries);
-  const legacyZipSha256 = await sha256Hex(legacyZipBytes);
+  // A validated root ZIP already is the download artifact. Don't re-pack it:
+  // signatures over the container and executable permission bits would change.
+  const sourceZip = options.verifiedPortalZip;
+  const legacyZipBytes = sourceZip ? null : buildDeterministicPackageZip(legacyZipEntries);
+  const legacyZipSha256 = sourceZip?.sha256 ?? (await sha256Hex(legacyZipBytes!));
 
   if (family === "code-plugin" && (!effectiveSource?.repo || !effectiveSource?.commit)) {
     throw new ConvexError("Code plugins require source repo and commit metadata");
@@ -8554,9 +8563,10 @@ async function publishPackageImpl(
     integritySha256,
     sha256hash: legacyZipSha256,
     artifactKind: payload.artifact?.kind ?? ("legacy-zip" as const),
-    clawpackStorageId: payload.artifact?.storageId as Id<"_storage"> | undefined,
+    clawpackStorageId:
+      (payload.artifact?.storageId as Id<"_storage"> | undefined) ?? sourceZip?.storageId,
     clawpackSha256: payload.artifact?.sha256 ?? legacyZipSha256,
-    clawpackSize: payload.artifact?.size ?? legacyZipBytes.byteLength,
+    clawpackSize: payload.artifact?.size ?? sourceZip?.size ?? legacyZipBytes!.byteLength,
     clawpackFormat: payload.artifact?.format,
     npmIntegrity: payload.artifact?.npmIntegrity,
     npmShasum: payload.artifact?.npmShasum,
@@ -8587,7 +8597,11 @@ async function publishPackageImpl(
     : null;
   // This action owns only ZIPs it generates; caller uploads and adopted release archives survive.
   const storeLegacyZipIfNeeded = async () => {
-    if (payload.artifact?.kind === "npm-pack" || packageInsertArgs.clawpackStorageId) {
+    if (
+      !legacyZipBytes ||
+      payload.artifact?.kind === "npm-pack" ||
+      packageInsertArgs.clawpackStorageId
+    ) {
       return undefined;
     }
     const legacyZipStorageId = await ctx.storage.store(
@@ -8772,6 +8786,7 @@ async function settleExistingStagedPackagePublication(
     ownerPublisherId?: Id<"publishers">;
     artifactFingerprint: string;
     publishedArtifactSha256?: string;
+    expectedReleaseArchiveSha256?: string;
   },
 ) {
   const { auth, existingPackage, name, version } = args;
@@ -8806,6 +8821,8 @@ async function settleExistingStagedPackagePublication(
       existingAttempt.packageId === existingPackage._id &&
       existingRelease !== null &&
       existingAttempt.releaseId === existingRelease._id &&
+      (!args.expectedReleaseArchiveSha256 ||
+        existingRelease.clawpackSha256 === args.expectedReleaseArchiveSha256) &&
       !existingRelease.softDeletedAt &&
       existingRelease.ownerDeletedAt === undefined &&
       existingRelease.manualModeration?.state !== "quarantined" &&
@@ -8934,11 +8951,33 @@ export const publishPackageForUserInternal = internalAction({
   },
 });
 
+// Only a server-derived inventory from a claimed portal archive enters this seam.
+export function publishPortalPackage(
+  ctx: ActionCtx,
+  actorUserId: Id<"users">,
+  prepared: {
+    payloadJson: string;
+    requestStorageIds: Id<"_storage">[];
+    verifiedPortalZip?: VerifiedPortalZip;
+  },
+) {
+  const payload = JSON.parse(prepared.payloadJson) as ServerPackagePublishRequest;
+  return withRequestPackageStorage(ctx, prepared.requestStorageIds, (onFilesAdopted) =>
+    publishPackageImpl(ctx, { kind: "user", actorUserId }, payload, {
+      verifiedPortalZip: prepared.verifiedPortalZip,
+      portalArchiveSha256: prepared.verifiedPortalZip?.sha256 ?? payload.artifact?.sha256,
+      requireSecurityChecks: true,
+      onFilesAdopted,
+    }),
+  );
+}
+
+// Old browser tabs must refresh rather than sending unbound storage IDs.
 export const publishRelease: ReturnType<typeof action> = action({
   args: {
     payload: v.any(),
   },
-  handler: async (ctx, args) => {
+  handler: async (_ctx, args) => {
     if (
       args.payload &&
       typeof args.payload === "object" &&
@@ -8947,8 +8986,9 @@ export const publishRelease: ReturnType<typeof action> = action({
     ) {
       throw new ConvexError("Template packages must use the exact-artifact HTTP publish flow");
     }
-    const { userId } = await requireUserFromAction(ctx);
-    return await publishPackageImpl(ctx, { kind: "user", actorUserId: userId }, args.payload);
+    throw new ConvexError(
+      "Refresh the publish page and upload a plugin archive to publish a release.",
+    );
   },
 });
 
