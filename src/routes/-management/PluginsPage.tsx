@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
+import { hasOfficialBadge } from "../../lib/badges";
 import { familyLabel } from "../../lib/packageLabels";
 import { buildPluginDetailHref } from "../../lib/pluginRoutes";
 import { ManagedMcpTools } from "./ManagedMcpTools";
@@ -79,7 +80,7 @@ export function PluginsPage({
             const plugin = selectedPlugin.package;
             const owner = selectedPlugin.owner;
             const latestRelease = selectedPlugin.latestRelease;
-            const isHighlighted = Boolean(selectedPlugin.highlighted);
+            const isFeatured = Boolean(selectedPlugin.highlighted);
             const pluginHref = buildPluginDetailHref(plugin.name, { ownerHandle: owner?.handle });
 
             return (
@@ -91,11 +92,16 @@ export function PluginsPage({
                     {familyLabel(plugin.family)} · v{latestRelease?.version ?? "—"} · updated{" "}
                     {formatTimestamp(plugin.updatedAt)}
                     {plugin.softDeletedAt ? " · hidden" : ""}
-                    {isHighlighted ? " · highlighted" : ""}
+                    {isFeatured ? " · featured" : ""}
                   </div>
                   <div className="management-tags">
                     <Badge>{plugin.channel}</Badge>
-                    {plugin.isOfficial ? <Badge variant="official">Official</Badge> : null}
+                    {hasOfficialBadge(
+                      plugin.isOfficial,
+                      owner?.kind === "org" && owner.official,
+                    ) ? (
+                      <Badge variant="official">Official</Badge>
+                    ) : null}
                     {plugin.runtimeId ? <Badge>{plugin.runtimeId}</Badge> : null}
                   </div>
                   <div className="management-sublist">
@@ -110,9 +116,9 @@ export function PluginsPage({
                     <div className="management-report-item">
                       <span className="management-report-meta">Featured state</span>
                       <span>
-                        {isHighlighted
-                          ? `Highlighted ${formatTimestamp(selectedPlugin.highlighted?.at ?? 0)}`
-                          : "Not highlighted"}
+                        {isFeatured
+                          ? `Featured ${formatTimestamp(selectedPlugin.highlighted?.at ?? 0)}`
+                          : "Not featured"}
                       </span>
                     </div>
                   </div>
@@ -125,10 +131,10 @@ export function PluginsPage({
                     className="management-action-btn"
                     type="button"
                     onClick={() =>
-                      onSetPackageBatch(plugin._id, isHighlighted ? undefined : "highlighted")
+                      onSetPackageBatch(plugin._id, isFeatured ? undefined : "highlighted")
                     }
                   >
-                    {isHighlighted ? "Unhighlight" : "Highlight"}
+                    {isFeatured ? "Unfeature" : "Feature"}
                   </Button>
                 </div>
               </div>

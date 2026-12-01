@@ -33,6 +33,7 @@ describe("getPublicCapabilitiesHandler", () => {
       catalogDiscovery: {
         apiVersion: 1,
         canonicalTrendingEnabled: true,
+        officialOrganizationDirectory: true,
       },
       skillsSh: {
         mode: "off",
@@ -73,6 +74,7 @@ describe("getPublicCapabilitiesHandler", () => {
       catalogDiscovery: {
         apiVersion: 1,
         canonicalTrendingEnabled: true,
+        officialOrganizationDirectory: true,
       },
       skillsSh: {
         mode: "test",

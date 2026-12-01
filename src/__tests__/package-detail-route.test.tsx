@@ -1360,26 +1360,29 @@ describe("plugin detail route", () => {
     expect(within(breadcrumb).queryByRole("link", { name: /^openclaw$/i })).toBeNull();
   });
 
-  it("labels official packages as Official", async () => {
-    loaderDataMock = {
-      ...loaderDataMock,
-      detail: {
-        package: {
-          ...loaderDataMock.detail.package!,
-          channel: "official",
-          isOfficial: true,
+  it.each([null, { handle: "openclaw", displayName: "OpenClaw", image: null }])(
+    "keeps explicit package endorsements visible with owner %j",
+    async (owner) => {
+      loaderDataMock = {
+        ...loaderDataMock,
+        detail: {
+          package: {
+            ...loaderDataMock.detail.package!,
+            channel: "official",
+            isOfficial: true,
+          },
+          owner,
         },
-        owner: { handle: "openclaw", displayName: "OpenClaw", image: null },
-      },
-    };
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
+      };
+      const route = await loadRoute();
+      const Component = route.__config.component as ComponentType;
 
-    const { container } = render(<Component />);
-    const publisher = container.querySelector<HTMLElement>(".catalog-detail__publisher");
-    expect(publisher).toBeTruthy();
-    expect(within(publisher!).getByLabelText("Official")).toBeTruthy();
-  });
+      const { container } = render(<Component />);
+      const publisher = container.querySelector<HTMLElement>(".catalog-detail__publisher");
+      expect(publisher).toBeTruthy();
+      expect(within(publisher!).getByLabelText("Official")).toBeTruthy();
+    },
+  );
 
   it("renders plugin activity skeletons while graphs load", async () => {
     loaderDataMock = {

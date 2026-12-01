@@ -837,6 +837,30 @@ describe("Header", () => {
     },
   );
 
+  it("keeps explicit package endorsements in typeahead without an Official owner", () => {
+    const skill = defaultUnifiedSearchResult.skillResults[0];
+    const plugin = defaultUnifiedSearchResult.pluginResults[0];
+    useUnifiedSearchMock.mockReturnValue({
+      ...defaultUnifiedSearchResult,
+      skillResults: [
+        {
+          ...skill,
+          skill: { ...skill.skill, badges: { official: { at: 1, byUserId: "users:staff" } } },
+        },
+      ],
+      pluginResults: [
+        { ...plugin, plugin: { ...plugin.plugin, ownerHandle: null, isOfficial: true } },
+      ],
+    });
+    render(<Header />);
+    const input = screen.getByPlaceholderText("Search skills, plugins, and creators");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "weather" } });
+    for (const name of ["Skills", "Plugins"]) {
+      expect(within(screen.getByRole("group", { name })).getByLabelText("Official")).toBeTruthy();
+    }
+  });
+
   it("omits scoped package prefixes from plugin typeahead metadata", () => {
     useUnifiedSearchMock.mockReturnValue({
       ...defaultUnifiedSearchResult,

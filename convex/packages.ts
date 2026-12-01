@@ -97,10 +97,12 @@ import {
   canReadInitialPluginFamilyPage,
 } from "./lib/initialPluginFamilyRead";
 import { toDayKey } from "./lib/leaderboards";
-import { isOfficialPublisher } from "./lib/officialPublishers";
+import { isOfficialPublisher, toPublicPublisherWithOfficial } from "./lib/officialPublishers";
 import { verifyOpenClawPublishAuthorization } from "./lib/openClawPublishAuthorization";
 import { getPackageReleaseArtifactSha256, packageArtifactSummary } from "./lib/packageArtifacts";
 import {
+  createPackageListReadCache,
+  matchesCatalogOfficial,
   packageMatchesListFilters,
   toPublicPackageListItemFromPackage,
   MAX_PUBLIC_LIST_PAGE_SIZE,
@@ -1195,14 +1197,17 @@ function packageSearchMatch(
   );
 }
 
-function packageTrustSignals(pkg: {
-  isOfficial: boolean;
-  featuredAt?: number;
-  verificationTier?: PackageDigestLike["verificationTier"] | null;
-  stats?: { downloads: number; installs: number; stars: number } | null;
-}): SearchTrustSignals {
+function packageTrustSignals(
+  pkg: {
+    isOfficial: boolean;
+    featuredAt?: number;
+    verificationTier?: PackageDigestLike["verificationTier"] | null;
+    stats?: { downloads: number; installs: number; stars: number } | null;
+  },
+  rankingOfficial = pkg.isOfficial,
+): SearchTrustSignals {
   return {
-    isOfficial: pkg.isOfficial,
+    isOfficial: rankingOfficial,
     featured: typeof pkg.featuredAt === "number",
     verificationTier: pkg.verificationTier,
     downloads: pkg.stats?.downloads,
@@ -1212,6 +1217,7 @@ function packageTrustSignals(pkg: {
 
 function comparePackageSearchMatches<
   T extends PackageSearchMatch & {
+    rankingOfficial?: boolean;
     package: {
       isOfficial: boolean;
       featuredAt?: number;
@@ -1223,10 +1229,11 @@ function comparePackageSearchMatches<
 >(a: T, b: T) {
   return (
     compareRankedSearchKeys(
-      rankedSearchKey(a, packageTrustSignals(a.package)),
-      rankedSearchKey(b, packageTrustSignals(b.package)),
+      rankedSearchKey(a, packageTrustSignals(a.package, a.rankingOfficial)),
+      rankedSearchKey(b, packageTrustSignals(b.package, b.rankingOfficial)),
     ) ||
-    Number(b.package.isOfficial) - Number(a.package.isOfficial) ||
+    Number(b.rankingOfficial ?? b.package.isOfficial) -
+      Number(a.rankingOfficial ?? a.package.isOfficial) ||
     verificationRank(b.package.verificationTier) - verificationRank(a.package.verificationTier) ||
     (b.package.stats?.stars ?? 0) - (a.package.stats?.stars ?? 0) ||
     (b.package.stats?.installs ?? 0) - (a.package.stats?.installs ?? 0) ||
@@ -1674,21 +1681,19 @@ async function mayHaveVisiblePackageCategoryDigest(
   },
 ) {
   const membershipCache = new Map<string, Promise<boolean>>();
-  const templatePublisherCache = new Map<Id<"publishers">, Promise<Doc<"publishers"> | null>>();
+  const readCache = createPackageListReadCache();
   const digests = await (
     args.topic
       ? buildPackageTopicDigestQuery(ctx, {
           topic: args.topic,
           family: args.family,
           channel: args.channel,
-          isOfficial: args.isOfficial,
           sort: args.sort,
         })
       : buildPackagePluginCategoryDigestQuery(ctx, {
           category: args.category,
           family: args.family,
           channel: args.channel,
-          isOfficial: args.isOfficial,
           sort: args.sort,
         })
   )
@@ -1696,12 +1701,9 @@ async function mayHaveVisiblePackageCategoryDigest(
     .take(MAX_PUBLIC_LIST_PAGE_SIZE);
 
   for (const digest of digests as PackageDigestLike[]) {
-    if (args.family && digest.family !== args.family) continue;
-    if (args.channel && digest.channel !== args.channel) continue;
-    if (typeof args.isOfficial === "boolean" && digest.isOfficial !== args.isOfficial) continue;
-    if (!digestMatchesFilters(digest, args)) continue;
+    if (!(await digestMatchesSearchFilters(ctx, digest, args, readCache))) continue;
     if (!(await canViewerReadPackage(ctx, digest, args.viewerUserId, membershipCache))) continue;
-    if (!(await isTemplateCatalogPublisherAvailable(ctx, digest, templatePublisherCache))) continue;
+    if (!(await isTemplateCatalogPublisherAvailable(ctx, digest, readCache.publishers))) continue;
     return true;
   }
   // A saturated bounded probe cannot prove that later rows are also invisible.
@@ -1727,7 +1729,7 @@ async function takeVisiblePackageCategoryDigestPage(
     return { page: [], isDone: true, continueCursor: "" };
   }
   const membershipCache = new Map<string, Promise<boolean>>();
-  const templatePublisherCache = new Map<Id<"publishers">, Promise<Doc<"publishers"> | null>>();
+  const readCache = createPackageListReadCache();
   const scanPageSize = MAX_PUBLIC_LIST_PAGE_SIZE;
   const digests = await (
     args.topic
@@ -1735,14 +1737,12 @@ async function takeVisiblePackageCategoryDigestPage(
           topic: args.topic,
           family: args.family,
           channel: args.channel,
-          isOfficial: args.isOfficial,
           sort: args.sort,
         })
       : buildPackagePluginCategoryDigestQuery(ctx, {
           category: args.category,
           family: args.family,
           channel: args.channel,
-          isOfficial: args.isOfficial,
           sort: args.sort,
         })
   )
@@ -1754,13 +1754,10 @@ async function takeVisiblePackageCategoryDigestPage(
   for (let index = 0; index < digests.length; index += 1) {
     consumed = index + 1;
     const digest = digests[index] as PackageDigestLike;
-    if (args.family && digest.family !== args.family) continue;
-    if (args.channel && digest.channel !== args.channel) continue;
-    if (typeof args.isOfficial === "boolean" && digest.isOfficial !== args.isOfficial) continue;
-    if (!digestMatchesFilters(digest, args)) continue;
+    if (!(await digestMatchesSearchFilters(ctx, digest, args, readCache))) continue;
     if (!(await canViewerReadPackage(ctx, digest, args.viewerUserId, membershipCache))) continue;
-    if (!(await isTemplateCatalogPublisherAvailable(ctx, digest, templatePublisherCache))) continue;
-    page.push(await toPublicPackageListItem(ctx, digest));
+    if (!(await isTemplateCatalogPublisherAvailable(ctx, digest, readCache.publishers))) continue;
+    page.push(await toPublicPackageListItem(ctx, digest, undefined, readCache));
     if (page.length >= targetCount) break;
   }
 
@@ -1775,6 +1772,7 @@ async function takeVisiblePackageCategoryDigestPage(
           pageSize: scanPageSize,
           done: false,
           mode: "digest",
+          effectiveOfficial: true,
           sort: args.sort,
         })
       : "",
@@ -1793,10 +1791,10 @@ async function fetchHighlightedPackageEntries(
     viewerUserId?: Id<"users">;
   },
   selection: "explicit-featured" | "automatic",
+  readCache = createPackageListReadCache(),
 ) {
   const viewerUserId = args.viewerUserId;
   const membershipCache = new Map<string, Promise<boolean>>();
-  const templatePublisherCache = new Map<Id<"publishers">, Promise<Doc<"publishers"> | null>>();
   const badges = ctx.db
     .query("packageBadges")
     .withIndex("by_kind_at", (q) => q.eq("kind", "highlighted"))
@@ -1816,8 +1814,8 @@ async function fetchHighlightedPackageEntries(
     )
       continue;
     if (!(await canViewerReadPackage(ctx, digest, viewerUserId, membershipCache))) continue;
-    if (!digestMatchesSearchFilters(digest, args)) continue;
-    if (!(await isTemplateCatalogPublisherAvailable(ctx, digest, templatePublisherCache))) continue;
+    if (!(await digestMatchesSearchFilters(ctx, digest, args, readCache))) continue;
+    if (!(await isTemplateCatalogPublisherAvailable(ctx, digest, readCache.publishers))) continue;
     entries.push({ digest, featuredAt: badge.at });
     if (entries.length >= MAX_PUBLIC_LIST_PAGE_SIZE) break;
   }
@@ -1840,10 +1838,12 @@ async function fetchHighlightedPackagePage(
   },
 ) {
   // Badge recency owns public order, including manual additions after a published lineup.
-  const entries = await fetchHighlightedPackageEntries(ctx, args, "explicit-featured");
+  const readCache = createPackageListReadCache();
+  const entries = await fetchHighlightedPackageEntries(ctx, args, "explicit-featured", readCache);
   const items = await Promise.all(
     entries.map(
-      async ({ digest, featuredAt }) => await toPublicPackageListItem(ctx, digest, featuredAt),
+      async ({ digest, featuredAt }) =>
+        await toPublicPackageListItem(ctx, digest, featuredAt, readCache),
     ),
   );
   // Explicit official-first requests group entries without changing recency within each group.
@@ -1947,19 +1947,19 @@ export const getByName = query({
   args: { name: v.string() },
   handler: async (ctx, args) => {
     const viewerUserId = await getOptionalViewerUserId(ctx);
-    const pkg = await getReadablePackageByName(ctx, args.name, viewerUserId);
-    if (!pkg) return null;
-    const latestRelease = pkg.latestReleaseId ? await ctx.db.get(pkg.latestReleaseId) : null;
-    const publicPackage = toPublicPackage(pkg, latestRelease);
-    if (!publicPackage) return null;
-    const owner = toPublicPublisher(
-      await getOwnerPublisher(ctx, {
-        ownerPublisherId: pkg.ownerPublisherId,
-        ownerUserId: pkg.ownerUserId,
-      }),
-    );
+    const snapshot = await readPackageSnapshotForViewer(ctx, { name: args.name, viewerUserId });
+    if (!snapshot) return null;
+    const {
+      pkg,
+      latestRelease,
+      owner,
+      publicPackage: { inheritsOfficial, ...publicPackage },
+    } = snapshot;
     return {
-      package: publicPackage,
+      package: {
+        ...publicPackage,
+        isOfficial: publicPackage.isOfficial || inheritsOfficial === true,
+      },
       latestRelease: isPublishedPackageRelease(latestRelease)
         ? toPublicPackageRelease(latestRelease, pkg.family)
         : null,
@@ -2442,12 +2442,7 @@ export const getByNameForStaff = query({
       .withIndex("by_package_kind", (q) => q.eq("packageId", pkg._id).eq("kind", "highlighted"))
       .unique();
     const latestRelease = pkg.latestReleaseId ? await ctx.db.get(pkg.latestReleaseId) : null;
-    const owner = toPublicPublisher(
-      await getOwnerPublisher(ctx, {
-        ownerPublisherId: pkg.ownerPublisherId,
-        ownerUserId: pkg.ownerUserId,
-      }),
-    );
+    const owner = await toPublicPublisherWithOfficial(ctx, await getOwnerPublisher(ctx, pkg));
 
     return {
       package: (() => {
@@ -3876,6 +3871,7 @@ async function listStablePackageDiscoveryPage(
     };
   };
   const familyPages = await Promise.all(families.map(async (family) => await loadFamily(family)));
+  const readCache = createPackageListReadCache();
   const membershipCache = new Map<string, Promise<boolean>>();
   const page: PublicPackageListItem[] = [];
   const consumedByFamily = new Map<StablePackageFamily, number>();
@@ -3893,9 +3889,9 @@ async function listStablePackageDiscoveryPage(
     const digest = candidate.row;
     consumedByFamily.set(candidate.family, (consumedByFamily.get(candidate.family) ?? 0) + 1);
     cursor.sources[candidate.family].key = candidate.key;
-    if (!digestMatchesSearchFilters(digest, args)) continue;
+    if (!(await digestMatchesSearchFilters(ctx, digest, args, readCache))) continue;
     if (!(await canViewerReadPackage(ctx, digest, args.viewerUserId, membershipCache))) continue;
-    page.push(await toPublicPackageListItem(ctx, digest));
+    page.push(await toPublicPackageListItem(ctx, digest, undefined, readCache));
   }
   for (const source of familyPages) {
     const consumed = consumedByFamily.get(source.family) ?? 0;
@@ -3947,6 +3943,7 @@ async function listPackagePageImpl(
   const membershipCache = new Map<string, Promise<boolean>>();
   const canViewPackage = async (digest: PackageDigestLike) =>
     await canViewerReadPackage(ctx, digest, viewerUserId, membershipCache);
+  const readCache = createPackageListReadCache();
   const targetCount = args.paginationOpts.numItems;
   if (canReadInitialPluginFamilyPage(args)) {
     const initialPage = await readInitialPluginFamilyPage(ctx, args);
@@ -3986,10 +3983,11 @@ async function listPackagePageImpl(
       if (!pkg || pkg.softDeletedAt) continue;
       if (getPluginDiscoveryExclusion(pkg.categories) || !isEnglishPluginListing(pkg)) continue;
       if (!(await canViewerReadPackage(ctx, pkg, viewerUserId, membershipCache))) continue;
-      if (!packageMatchesListFilters(pkg, { ...args, category, topic })) continue;
-      if (!(await isTemplateCatalogPublisherAvailable(ctx, pkg))) continue;
+      if (!(await packageMatchesListFilters(ctx, pkg, { ...args, category, topic }, readCache)))
+        continue;
+      if (!(await isTemplateCatalogPublisherAvailable(ctx, pkg, readCache.publishers))) continue;
       page.push({
-        ...(await toPublicPackageListItemFromPackage(ctx, pkg)),
+        ...(await toPublicPackageListItemFromPackage(ctx, pkg, readCache)),
         ...(currentLeaderboard &&
         leaderboard.rangeStartAt !== undefined &&
         leaderboard.rangeEndAt !== undefined
@@ -4063,7 +4061,6 @@ async function listPackagePageImpl(
   }
 
   const collected: PublicPackageListItem[] = [];
-  const templatePublisherCache = new Map<Id<"publishers">, Promise<Doc<"publishers"> | null>>();
   const family = args.family;
   const channel = args.channel;
   const isOfficial = args.isOfficial;
@@ -4071,13 +4068,21 @@ async function listPackagePageImpl(
   if (decodedCursor.done && decodedCursor.offset === 0) {
     return { page: collected, isDone: true, continueCursor: "" };
   }
+  // Native cursors are bound to the selected index. Finish old filtered
+  // cursors on their stored-endorsement index; fresh pages scan by the other
+  // facets so both newly granted and revoked organization badges are visible.
+  const effectiveOfficial =
+    (typeof isOfficial === "boolean" &&
+      (!args.paginationOpts.cursor || decodedCursor.effectiveOfficial)) ||
+    undefined;
+  const indexedOfficial = effectiveOfficial ? undefined : isOfficial;
   const pageCursor = decodedCursor.cursor;
   const offset = decodedCursor.offset;
   const sortedPackageIndex =
     family &&
     args.sort === "downloads" &&
-    typeof isOfficial === "boolean" &&
-    (!args.paginationOpts.cursor || decodedCursor.packageIndex === "family-official-downloads")
+    typeof indexedOfficial === "boolean" &&
+    decodedCursor.packageIndex === "family-official-downloads"
       ? ("family-official-downloads" as const)
       : undefined;
   const effectivePageSize = Math.min(
@@ -4127,11 +4132,14 @@ async function listPackagePageImpl(
               q.eq("softDeletedAt", undefined).eq("family", family).eq("isOfficial", isOfficial),
             );
         }
-        if (args.sort === "installs" && typeof isOfficial === "boolean") {
+        if (args.sort === "installs" && typeof indexedOfficial === "boolean") {
           return ctx.db
             .query("packages")
             .withIndex("by_active_family_official_installs", (q) =>
-              q.eq("softDeletedAt", undefined).eq("family", family).eq("isOfficial", isOfficial),
+              q
+                .eq("softDeletedAt", undefined)
+                .eq("family", family)
+                .eq("isOfficial", indexedOfficial),
             );
         }
         const indexName =
@@ -4166,9 +4174,10 @@ async function listPackagePageImpl(
       for (let index = pageOffset; index < page.page.length; index += 1) {
         const pkg = page.page[index];
         if (!(await canViewerReadPackage(ctx, pkg, viewerUserId, membershipCache))) continue;
-        if (!packageMatchesListFilters(pkg, { ...args, category, topic })) continue;
-        if (!(await isTemplateCatalogPublisherAvailable(ctx, pkg))) continue;
-        collected.push(await toPublicPackageListItemFromPackage(ctx, pkg));
+        if (!(await packageMatchesListFilters(ctx, pkg, { ...args, category, topic }, readCache)))
+          continue;
+        if (!(await isTemplateCatalogPublisherAvailable(ctx, pkg, readCache.publishers))) continue;
+        collected.push(await toPublicPackageListItemFromPackage(ctx, pkg, readCache));
         if (collected.length >= targetCount) {
           const nextOffset = index + 1;
           const hasMoreInPage = nextOffset < page.page.length;
@@ -4179,6 +4188,7 @@ async function listPackagePageImpl(
             done: page.isDone,
             mode: "packages" as const,
             packageIndex: sortedPackageIndex,
+            effectiveOfficial,
           };
           return {
             page: collected,
@@ -4204,6 +4214,7 @@ async function listPackagePageImpl(
         done,
         mode: "packages",
         packageIndex: sortedPackageIndex,
+        effectiveOfficial,
       }),
     };
   }
@@ -4214,7 +4225,7 @@ async function listPackagePageImpl(
           topic,
           family,
           channel,
-          isOfficial,
+          isOfficial: indexedOfficial,
           sort: effectiveDigestSort,
         })
       : category && family !== "claw" && isPluginCategorySlug(category)
@@ -4222,13 +4233,13 @@ async function listPackagePageImpl(
             category,
             family,
             channel,
-            isOfficial,
+            isOfficial: indexedOfficial,
             sort: effectiveDigestSort,
           })
         : buildPackageDigestQuery(ctx, {
             family,
             channel,
-            isOfficial,
+            isOfficial: indexedOfficial,
           });
   let cursor = pageCursor;
   let pageOffset = offset;
@@ -4243,7 +4254,9 @@ async function listPackagePageImpl(
         ? Math.max(pageSize, pageOffset + targetCount)
         : family === "claw"
           ? MAX_PUBLIC_LIST_PAGE_SIZE
-          : Math.max(effectivePageSize, targetCount),
+          : effectiveOfficial
+            ? Math.max(effectivePageSize, targetCount * 5, 50)
+            : Math.max(effectivePageSize, targetCount),
     );
     if (scanPageSize > 0) {
       const currentCursor = cursor;
@@ -4257,10 +4270,9 @@ async function listPackagePageImpl(
 
       const selected: PackageDigestLike[] = [];
       const projectSelected = async () => {
-        const cache = { publishers: templatePublisherCache, officialPublishers: new Map() };
         collected.push(
           ...(await Promise.all(
-            selected.map((digest) => toPublicPackageListItem(ctx, digest, undefined, cache)),
+            selected.map((digest) => toPublicPackageListItem(ctx, digest, undefined, readCache)),
           )),
         );
       };
@@ -4271,10 +4283,10 @@ async function listPackagePageImpl(
         if (!(await canViewPackage(digest))) continue;
         if (family && digest.family !== family) continue;
         if (channel && digest.channel !== channel) continue;
-        if (typeof isOfficial === "boolean" && digest.isOfficial !== isOfficial) {
+        if (!(await matchesCatalogOfficial(ctx, digest, isOfficial, readCache))) {
           continue;
         }
-        if (!(await isTemplateCatalogPublisherAvailable(ctx, digest, templatePublisherCache)))
+        if (!(await isTemplateCatalogPublisherAvailable(ctx, digest, readCache.publishers)))
           continue;
         selected.push(digest);
         if (selected.length >= targetCount) {
@@ -4287,6 +4299,7 @@ async function listPackagePageImpl(
             pageSize: scanPageSize,
             done: page.isDone,
             mode: "digest" as const,
+            effectiveOfficial,
             sort: effectiveDigestSort,
           };
           return {
@@ -4314,6 +4327,7 @@ async function listPackagePageImpl(
       pageSize,
       done,
       mode: "digest",
+      effectiveOfficial,
       sort: effectiveDigestSort,
     }),
   };
@@ -4395,22 +4409,23 @@ async function listOfficialFirstPackageCategoryPage(
           : "",
       };
     }
-    const communityPage =
-      args.highlightedOnly || args.family === undefined
-        ? await listPackagePageImpl(ctx, {
-            ...args,
-            officialFirst: false,
-            isOfficial: false,
-            paginationOpts: {
-              cursor: null,
-              numItems: targetCount - collected.length,
-            },
-          })
-        : await takeVisiblePackageCategoryDigestPage(ctx, {
-            ...args,
-            isOfficial: false,
+    // The Official phase may already have used the transaction's native
+    // pagination call. Begin the community phase with a bounded take instead.
+    const communityPage = args.highlightedOnly
+      ? await listPackagePageImpl(ctx, {
+          ...args,
+          officialFirst: false,
+          isOfficial: false,
+          paginationOpts: {
+            cursor: null,
             numItems: targetCount - collected.length,
-          });
+          },
+        })
+      : await takeVisiblePackageCategoryDigestPage(ctx, {
+          ...args,
+          isOfficial: false,
+          numItems: targetCount - collected.length,
+        });
     collected.push(...communityPage.page);
     return {
       page: collected,
@@ -4576,7 +4591,7 @@ async function searchPackagesImpl(
   const targetCount = Math.max(1, Math.min(args.limit ?? 20, 100));
   const viewerUserId = args.viewerUserId;
   const membershipCache = new Map<string, Promise<boolean>>();
-  const templatePublisherCache = new Map<Id<"publishers">, Promise<Doc<"publishers"> | null>>();
+  const readCache = createPackageListReadCache();
   let skippedUnavailableTemplate = false;
   const canViewPackage = async (digest: PackageDigestLike) =>
     await canViewerReadPackage(ctx, digest, viewerUserId, membershipCache);
@@ -4586,7 +4601,7 @@ async function searchPackagesImpl(
     const id = String(digest.packageId);
     let item = batchReads?.publicItems.get(id);
     if (!item) {
-      item = toPublicPackageListItem(ctx, digest, featuredAt);
+      item = toPublicPackageListItem(ctx, digest, featuredAt, readCache);
       batchReads?.publicItems.set(id, item);
     }
     return item;
@@ -4596,6 +4611,7 @@ async function searchPackagesImpl(
       ctx,
       { ...args, category, topic },
       "explicit-featured",
+      readCache,
     );
     const entries = highlightedEntries
       .filter(({ digest }) => digestMatchesFilters(digest, { ...args, category, topic }))
@@ -4620,11 +4636,14 @@ async function searchPackagesImpl(
       )
       .sort(comparePackageSearchMatches)
       .slice(0, targetCount);
-    const results: Array<PackageSearchMatch & { package: PublicPackageListItem }> = [];
+    const results: Array<
+      PackageSearchMatch & { rankingOfficial: boolean; package: PublicPackageListItem }
+    > = [];
     for (const entry of entries) {
       results.push({
         score: entry.score,
         rankTier: entry.rankTier,
+        rankingOfficial: entry.package.isOfficial,
         package: await publicItem(entry.package, entry.featuredAt),
       });
     }
@@ -4632,10 +4651,7 @@ async function searchPackagesImpl(
   }
 
   const searchFamilies = [args.family];
-  const buildSearchDigestQuery = (
-    family: PackageFamily | undefined,
-    isOfficial = args.isOfficial,
-  ) =>
+  const buildSearchDigestQuery = (family: PackageFamily | undefined, isOfficial?: boolean) =>
     topic
       ? buildPackageTopicDigestQuery(ctx, {
           topic,
@@ -4655,13 +4671,16 @@ async function searchPackagesImpl(
             channel: args.channel,
             isOfficial,
           });
-  const matches: Array<PackageSearchMatch & { package: PublicPackageListItem }> = [];
+  const matches: Array<
+    PackageSearchMatch & { rankingOfficial: boolean; package: PublicPackageListItem }
+  > = [];
   const seen = new Set<string>();
   const shouldRecallOfficial =
-    args.isOfficial === undefined && args.channel !== "community" && args.channel !== "private";
+    args.isOfficial === true ||
+    (args.isOfficial === undefined && args.channel !== "community" && args.channel !== "private");
   const highlighted =
     batchReads?.highlighted ??
-    fetchHighlightedPackageEntries(ctx, { ...args, category, topic }, "automatic");
+    fetchHighlightedPackageEntries(ctx, { ...args, category, topic }, "automatic", readCache);
   const official =
     batchReads?.official ??
     (shouldRecallOfficial
@@ -4696,55 +4715,48 @@ async function searchPackagesImpl(
     ...officialDigestGroups.flat().filter((digest) => digest.isOfficial),
     ...directDigests,
   ];
-  for (const digest of candidateDigests) {
-    if (!(await canViewPackage(digest))) continue;
-    if (!digestMatchesSearchFilters(digest, { ...args, topic })) continue;
-    if (!(await isTemplateCatalogPublisherAvailable(ctx, digest, templatePublisherCache))) {
-      skippedUnavailableTemplate = true;
-      continue;
+  const collectDigestMatches = async (digests: PackageDigestLike[]) => {
+    for (const digest of digests) {
+      if (seen.has(digest.packageId)) continue;
+      const match = packageSearchMatch(digest, queryText);
+      // When filtering by live organization status, reject unrelated text
+      // before doing any publisher lookups across the bounded fallback window.
+      if (!match && args.isOfficial !== undefined) continue;
+      if (!(await canViewPackage(digest))) continue;
+      if (!(await digestMatchesSearchFilters(ctx, digest, { ...args, topic }, readCache))) continue;
+      if (!(await isTemplateCatalogPublisherAvailable(ctx, digest, readCache.publishers))) {
+        skippedUnavailableTemplate = true;
+        continue;
+      }
+      if (!match) continue;
+      seen.add(digest.packageId);
+      matches.push({
+        ...match,
+        rankingOfficial: digest.isOfficial,
+        package: await publicItem(digest, featuredAtByPackage.get(String(digest.packageId))),
+      });
     }
-    const match = packageSearchMatch(digest, queryText);
-    if (!match || seen.has(digest.packageId)) continue;
-    seen.add(digest.packageId);
-    matches.push({
-      ...match,
-      package: await publicItem(digest, featuredAtByPackage.get(String(digest.packageId))),
-    });
-  }
+  };
+  await collectDigestMatches(candidateDigests);
 
   // Demoted exact hits never satisfy the collection quota: the fallback scan
   // must still gather the adopted lexical alternatives they are ranked against
   // (top-1 queries would otherwise return a name squat unchallenged).
   const authoritativeMatchCount = () =>
-    matches.filter((entry) => !isDemotedExactMatch(entry, packageTrustSignals(entry.package)))
-      .length;
+    matches.filter(
+      (entry) =>
+        !isDemotedExactMatch(entry, packageTrustSignals(entry.package, entry.rankingOfficial)),
+    ).length;
 
   if (authoritativeMatchCount() < targetCount) {
     const requiresWideScan =
+      typeof args.isOfficial === "boolean" ||
       args.family === "claw" ||
       (topic !== undefined && category !== undefined) ||
       args.createdAfter !== undefined;
     const scanLimit = requiresWideScan
       ? Math.floor(MAX_PUBLIC_LIST_FILTER_SCAN_DOCUMENTS / searchFamilies.length)
       : Math.min(MAX_SEARCH_PAGE_SIZE, Math.max(targetCount * 5, 50));
-    const collectDigestMatches = async (digests: PackageDigestLike[]) => {
-      for (const digest of digests) {
-        if (!(await canViewPackage(digest))) continue;
-        if (!digestMatchesSearchFilters(digest, { ...args, topic })) continue;
-        if (!(await isTemplateCatalogPublisherAvailable(ctx, digest, templatePublisherCache))) {
-          skippedUnavailableTemplate = true;
-          continue;
-        }
-        const match = packageSearchMatch(digest, queryText);
-        if (!match || seen.has(digest.packageId)) continue;
-        seen.add(digest.packageId);
-        matches.push({
-          ...match,
-          package: await publicItem(digest, featuredAtByPackage.get(String(digest.packageId))),
-        });
-      }
-    };
-
     // Search is a ranked, non-paginated result. A bounded take keeps the full
     // candidate window in one Convex query, including hidden legacy Templates.
     const fallback =

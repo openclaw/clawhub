@@ -139,7 +139,7 @@ export function SkillsPage({
             );
             const moderationStatus =
               skill.moderationStatus ?? (skill.softDeletedAt ? "hidden" : "active");
-            const isHighlighted = isSkillHighlighted(skill);
+            const isFeatured = isSkillHighlighted(skill);
             const isOfficial = isSkillOfficial(skill);
             const isDeprecated = isSkillDeprecated(skill);
             const badges = getSkillBadges(skill);
@@ -310,9 +310,9 @@ export function SkillsPage({
                   <Button
                     className="management-action-btn"
                     type="button"
-                    onClick={() => onSetBatch(skill._id, isHighlighted ? undefined : "highlighted")}
+                    onClick={() => onSetBatch(skill._id, isFeatured ? undefined : "highlighted")}
                   >
-                    {isHighlighted ? "Unhighlight" : "Highlight"}
+                    {isFeatured ? "Unfeature" : "Feature"}
                   </Button>
                   {admin ? (
                     <Button

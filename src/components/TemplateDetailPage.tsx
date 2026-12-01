@@ -4,6 +4,7 @@ import {
   resolveDeclaredTemplateCategory,
 } from "clawhub-schema/catalogMetadata";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { hasOfficialBadge } from "../lib/badges";
 import { formatCompactStat } from "../lib/numberFormat";
 import { buildPublisherProfileHref } from "../lib/ownerRoute";
 import {
@@ -205,7 +206,9 @@ export function TemplateDetailPage({
             >
               {owner === "openclaw" ? <strong>OpenClaw </strong> : null}@{owner}
             </a>
-            {detail.owner?.official && <OfficialBadge iconOnly size={14} />}
+            {hasOfficialBadge(pkg.isOfficial, detail.owner?.official) && (
+              <OfficialBadge iconOnly size={14} />
+            )}
           </>
         }
         summary={description}

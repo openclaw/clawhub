@@ -5,7 +5,7 @@ import { Bookmark, BookOpenText, Flag, Settings, ShieldCheck, Upload } from "luc
 import { useState, type ReactNode } from "react";
 import type { Doc, Id } from "../../convex/_generated/dataModel";
 import type { SkillPublicationProgress } from "../../convex/lib/skillPublicationProgress";
-import { getSkillBadges, isSkillOfficial } from "../lib/badges";
+import { getSkillBadges, hasOfficialBadge, isSkillOfficial } from "../lib/badges";
 import { BrowseCategoryIcon } from "../lib/browseCategoryIcons";
 import {
   buildSkillCategoryBrowseHref,
@@ -232,7 +232,10 @@ export function SkillDetailPageView({
   const showReportAction = showReportActionOverride ?? (!canManage || isStaff);
   const badges = getSkillBadges(skill);
   const titleBadges = badges.filter((badge) => badge !== "Official");
-  const officialSkill = isSkillOfficial(skill);
+  const officialSkill = hasOfficialBadge(
+    isSkillOfficial(skill),
+    owner?.kind === "org" && owner.official,
+  );
   const showHeroMeta = Boolean((forkOf && forkOfHref) || canonicalHref);
   const showTitleBadges = titleBadges.length > 0;
   const headerDescription = skill.summary?.trim() || getLatestVersionDescription(latestVersion);
@@ -579,7 +582,7 @@ export function SkillDetailPageView({
           <>
             {creatorContent ? (
               <div className="skill-hero-creator">{creatorContent}</div>
-            ) : linkedIdentity ? (
+            ) : linkedIdentity || officialSkill ? (
               <span className="skill-catalog-byline" data-analytics-public-detail="">
                 {officialSkill ? <OfficialBadge iconOnly size={14} /> : null}
                 {profileHref ? (

@@ -8,6 +8,11 @@ type SkillLike = { badges?: SkillBadgeMap | null };
 
 type BadgeLabel = "Deprecated" | "Official";
 
+// Presentation only: a publisher check never changes the package channel or trust policy.
+export function hasOfficialBadge(artifactOfficial?: boolean, publisherOfficial?: boolean) {
+  return artifactOfficial === true || publisherOfficial === true;
+}
+
 export function isSkillHighlighted(skill: SkillLike) {
   return Boolean(skill.badges?.highlighted);
 }

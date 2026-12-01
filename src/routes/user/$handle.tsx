@@ -777,7 +777,6 @@ export function PublisherProfilePage({
   const hiddenOrgCount = Math.max(0, affiliations.length - VISIBLE_ORG_CHIPS);
   const showOrganizations = publisher.kind === "user" && affiliations.length > 0;
   const showMembers = publisher.kind === "org" && memberEntries.length > 0;
-  const showCatalogOfficialBadge = publisher.kind !== "org" || publisher.official !== true;
   const publisherStatCards = buildPublisherStatCards(publisher);
   const profileBio = publisher.bio?.trim() || DEFAULT_PUBLISHER_BIO;
 
@@ -956,7 +955,6 @@ export function PublisherProfilePage({
                   groups={catalogGroups}
                   selectedGroup={selectedCatalogGroup}
                   onSelectedGroupChange={setSelectedCatalogGroup}
-                  showOfficialBadge={showCatalogOfficialBadge}
                   totalCount={catalogSearch.trim() ? undefined : catalogCount}
                   footer={
                     showCatalogLoadMore ? (
@@ -972,10 +970,7 @@ export function PublisherProfilePage({
                 />
               ) : filteredItems.length > 0 ? (
                 <>
-                  <PublisherCatalogItems
-                    items={filteredItems}
-                    showOfficialBadge={showCatalogOfficialBadge}
-                  />
+                  <PublisherCatalogItems items={filteredItems} />
                   {showCatalogLoadMore ? (
                     <div className="publisher-profile-load-more">
                       <Button type="button" onClick={() => activeLoadMore(12)}>
@@ -1251,7 +1246,10 @@ function catalogItemToSkillListItem(item: PublicPublisherCatalogItem): SkillList
     latestVersionId: item.latestVersionId,
     inferredFromVersionId: item.inferredFromVersionId,
     topics: item.topics,
-    badges: item.isOfficial ? { official: { byUserId: "users:system" as Id<"users">, at: 0 } } : {},
+    badges:
+      item.isOfficial || item.ownerOfficial
+        ? { official: { byUserId: "users:system" as Id<"users">, at: 0 } }
+        : {},
     stats: {
       downloads: readPublicDownloadCount(item),
       stars: item.stars,
@@ -1267,8 +1265,9 @@ function catalogItemToPackageListItem(item: PublicPublisherCatalogItem): Package
     ownerHandle: route.ownerHandle,
     displayName: item.displayName,
     family: "code-plugin",
-    channel: item.isOfficial ? "official" : "community",
+    channel: item.channel ?? "community",
     isOfficial: item.isOfficial,
+    ownerOfficial: item.ownerOfficial,
     summary: item.summary,
     icon: item.icon,
     createdAt: item.updatedAt,

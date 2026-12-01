@@ -13115,64 +13115,69 @@ describe("httpApiV1 handlers", () => {
     );
   });
 
-  it("packages detail falls back to public skills", async () => {
-    const selectedSkill0 = makePackageSkillFixture({
-      topics: ["Automation", "Email"],
-    });
-    const selectedVersion0 = {
-      _id: "skillVersions:demo-1",
-      skillId: "skills:demo",
-      version: "1.0.0",
-      createdAt: 3,
-      changelog: "init",
-      files: [],
-    };
-    const checkedSelections = [
-      { status: "available", skill: selectedSkill0, version: selectedVersion0 },
-    ];
-    const runQuery = vi.fn(async (_query: unknown, args: Record<string, unknown>) => {
-      if (getFunctionName(_query as never) === "skills:getPublicVersionSelectionsInternal") {
-        return (args.selections as Array<{ skillId: string; versionId: string }>).map((pair) => {
-          const index = [{ skillId: "skills:demo", versionId: "skillVersions:demo-1" }].findIndex(
-            (expected) =>
-              expected.skillId === pair.skillId && expected.versionId === pair.versionId,
-          );
-          expect(index).toBeGreaterThanOrEqual(0);
-          return checkedSelections[index];
-        });
-      }
-
-      if ("name" in args) return null;
-      if ("slug" in args) {
-        return {
-          skill: selectedSkill0,
-          latestVersion: selectedVersion0,
-          owner: { handle: "steipete", displayName: "Peter" },
-        };
-      }
-
-      return null;
-    });
-
-    const response = await __handlers.packagesGetRouterV1Handler(
-      makeCtx({ runQuery }),
-      new Request("https://example.com/api/v1/packages/demo"),
-    );
-
-    if (response.status !== 200) throw new Error(await response.text());
-    await expect(response.json()).resolves.toMatchObject({
-      package: {
-        name: "demo",
-        family: "skill",
-        latestVersion: "1.0.0",
-        channel: "community",
+  it.each([false, true])(
+    "packages detail falls back to public skills with Official org=%s",
+    async (official) => {
+      const selectedSkill0 = makePackageSkillFixture({
         topics: ["Automation", "Email"],
-      },
-      owner: {
-        handle: "steipete",
-      },
-    });
-  });
+      });
+      const selectedVersion0 = {
+        _id: "skillVersions:demo-1",
+        skillId: "skills:demo",
+        version: "1.0.0",
+        createdAt: 3,
+        changelog: "init",
+        files: [],
+      };
+      const checkedSelections = [
+        { status: "available", skill: selectedSkill0, version: selectedVersion0 },
+      ];
+      const runQuery = vi.fn(async (_query: unknown, args: Record<string, unknown>) => {
+        if (getFunctionName(_query as never) === "skills:getPublicVersionSelectionsInternal") {
+          return (args.selections as Array<{ skillId: string; versionId: string }>).map((pair) => {
+            const index = [{ skillId: "skills:demo", versionId: "skillVersions:demo-1" }].findIndex(
+              (expected) =>
+                expected.skillId === pair.skillId && expected.versionId === pair.versionId,
+            );
+            expect(index).toBeGreaterThanOrEqual(0);
+            return checkedSelections[index];
+          });
+        }
+
+        if ("name" in args) return null;
+        if ("slug" in args) {
+          return {
+            skill: selectedSkill0,
+            latestVersion: selectedVersion0,
+            owner: { kind: "org", handle: "maker", displayName: "Maker", official },
+          };
+        }
+
+        return null;
+      });
+
+      const response = await __handlers.packagesGetRouterV1Handler(
+        makeCtx({ runQuery }),
+        new Request("https://example.com/api/v1/packages/demo"),
+      );
+
+      if (response.status !== 200) throw new Error(await response.text());
+      await expect(response.json()).resolves.toMatchObject({
+        package: {
+          name: "demo",
+          family: "skill",
+          latestVersion: "1.0.0",
+          channel: "community",
+          isOfficial: official,
+          topics: ["Automation", "Email"],
+        },
+        owner: {
+          handle: "maker",
+          ...(official ? { official: true } : {}),
+        },
+      });
+    },
+  );
 
   it("packages detail returns not found for invalid package lookup names", async () => {
     const runQuery = vi.fn(async () => {

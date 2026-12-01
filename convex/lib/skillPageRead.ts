@@ -3,6 +3,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { getOptionalActiveAuthUserId } from "./access";
 import { getSkillBadgeMap } from "./badges";
+import { toPublicPublisherWithOfficial } from "./officialPublishers";
 import { toPublicPublisher, toPublicSkill } from "./public";
 import { canAccessPublisherOwnerScope, getOwnerPublisher } from "./publishers";
 import { selectGeneratedSkillCardFile, selectSkillCardFile } from "./skillCards";
@@ -240,6 +241,17 @@ export function isDirectSkillOwner(
   return !skill.ownerPublisherId && skill.ownerUserId === userId;
 }
 
+export function toPublicSkillDetailOwner(
+  ctx: Pick<QueryCtx, "db">,
+  publisher: Doc<"publishers"> | null,
+  ownerPublisherId?: Id<"publishers">,
+) {
+  // Legacy personal fallbacks and related skill links cannot confer an organization badge.
+  return publisher?.kind === "org" && publisher._id === ownerPublisherId
+    ? toPublicPublisherWithOfficial(ctx, publisher)
+    : toPublicPublisher(publisher);
+}
+
 export async function readSkillPageBySlug(
   ctx: QueryCtx,
   args: { slug: string; ownerHandle?: string },
@@ -288,8 +300,7 @@ export async function readSkillPageBySlug(
   const latestVersion = toPublicSkillVersion(publicLatestVersionDoc);
   const generatedSkillCard = await getGeneratedSkillCardPublicFile(ctx, publicLatestVersionDoc);
   if (latestVersion) latestVersion.generatedSkillCard = generatedSkillCard;
-  const owner = toPublicPublisher(ownerPublisher);
-  if (!owner) return null;
+  if (!ownerPublisher) return null;
   const badges = await getSkillBadgeMap(ctx, skill._id);
 
   const forkOf = await loadPublicSkillReference(ctx, skill.forkOf?.skillId);
@@ -314,6 +325,9 @@ export async function readSkillPageBySlug(
 
   // Owners can see their non-malicious moderated skills.
   if (!publicSkill && !isOwner) return null;
+
+  const owner = await toPublicSkillDetailOwner(ctx, ownerPublisher, skill.ownerPublisherId);
+  if (!owner) return null;
 
   // For owners viewing their moderated skill, construct the response manually
   const skillData = publicSkill ?? {

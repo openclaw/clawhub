@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { isPluginCategorySlug } from "clawhub-schema/catalogMetadata";
 import { Download } from "lucide-react";
 import { emitAnalytics, publicAnalyticsContentId } from "../lib/analyticsEvents";
+import { hasOfficialBadge } from "../lib/badges";
 import { BrowseCategoryIcon } from "../lib/browseCategoryIcons";
 import { getPluginCategoryBySlug } from "../lib/categories";
 import { formatCompactStat } from "../lib/numberFormat";
@@ -54,7 +55,7 @@ export function PluginListItem({
   showOfficialBadge = true,
 }: PluginListItemProps) {
   const kindCopy = ITEM_KIND_COPY[itemKind];
-  const isOfficial = item.isOfficial || item.ownerOfficial === true;
+  const isOfficial = hasOfficialBadge(item.isOfficial, item.ownerOfficial);
   const downloads = formatCompactStat(item.stats?.downloads ?? 0);
   const taxonomy = itemKind === "plugin" ? getPluginTaxonomyDisplay(item) : null;
   const categories = itemKind === "plugin" ? getPluginCategories(item) : [];

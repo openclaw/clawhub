@@ -405,7 +405,7 @@ describe("user profile route", () => {
     expect(screen.queryByRole("searchbox", { name: /catalog search/i })).toBeNull();
   });
 
-  it("hides official marks from skill rows on organization pages", async () => {
+  it("keeps Official marks on package rows in the Official organization catalog", async () => {
     paginatedQueryMock.mockReturnValue({
       loadMore: vi.fn(),
       results: [
@@ -427,8 +427,8 @@ describe("user profile route", () => {
 
     expect(screen.getByText("GPU Helper")).toBeTruthy();
     expect(
-      within(screen.getByLabelText("Publisher catalog")).queryByLabelText("Official"),
-    ).toBeNull();
+      within(screen.getByLabelText("Publisher catalog")).getByLabelText("Official"),
+    ).toBeTruthy();
   });
 
   it("keeps official marks on skill and plugin rows for unverified organizations", async () => {

@@ -11,7 +11,12 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, QueryCtx } from "./_generated/server";
 import { action, internalAction, internalQuery } from "./functions";
-import { isSkillHighlighted, isSkillOfficial } from "./lib/badges";
+import {
+  getOfficialSkillOwner,
+  isEffectivelyOfficialSkill,
+  isSkillHighlighted,
+  isSkillOfficial,
+} from "./lib/badges";
 import {
   buildExternalCanonicalResult,
   buildNativeCanonicalResult,
@@ -27,7 +32,7 @@ import { recordCatalogSearchFacts } from "./lib/catalogSearchObservations";
 import { generateEmbedding, generateEmbeddings } from "./lib/embeddings";
 import { getExternalFeaturedSkills } from "./lib/featuredPolicy";
 import { toDayKey } from "./lib/leaderboards";
-import { hasOfficialPublisherRow, toPublicPublisherWithOfficial } from "./lib/officialPublishers";
+import { toPublicPublisherWithOfficial } from "./lib/officialPublishers";
 import type { HydratableSkill, PublicPublisher } from "./lib/public";
 import { toPublicSkill } from "./lib/public";
 import {
@@ -62,25 +67,23 @@ type OwnerInfo = { ownerHandle: string | null; owner: PublicPublisher | null };
 
 function makeOwnerInfoGetter(ctx: Pick<QueryCtx, "db">) {
   const ownerCache = new Map<string, Promise<OwnerInfo>>();
-  const officialCache = new Map<Id<"publishers">, Promise<boolean>>();
   return async (
-    ownerUserId: Id<"users">,
-    ownerPublisherId?: Id<"publishers"> | null,
-    preResolved?: OwnerInfo | null,
+    { ownerUserId, ownerPublisherId }: Pick<HydratableSkill, "ownerUserId" | "ownerPublisherId">,
+    digest?: Doc<"skillSearchDigest"> | null,
   ) => {
+    const preResolved = digest && digestToOwnerInfo(digest);
     if (preResolved?.owner) {
-      if (preResolved.owner.official) return preResolved;
-      const publisherId = preResolved.owner._id;
-      // Digests retain their own public owner fields; only the authoritative
-      // official-publisher fact is shared within this query's read snapshot.
-      let official = officialCache.get(publisherId);
-      if (!official) {
-        official = hasOfficialPublisherRow(ctx, publisherId);
-        officialCache.set(publisherId, official);
-      }
-      return (await official)
-        ? { ...preResolved, owner: { ...preResolved.owner, official: true } }
-        : preResolved;
+      const publisher = await getOfficialSkillOwner(ctx, ownerPublisherId);
+      if (!publisher) return preResolved;
+      return {
+        ...preResolved,
+        owner: {
+          ...preResolved.owner,
+          kind: publisher.kind,
+          linkedUserId: publisher.linkedUserId,
+          official: true,
+        },
+      };
     }
     const cacheKey = String(ownerPublisherId ?? ownerUserId);
     const cached = ownerCache.get(cacheKey);
@@ -125,7 +128,8 @@ type PublicSearchResult = SkillSearchEntry & {
 
 function isCuratedSkillSearchEntry(entry: SkillSearchEntry): boolean {
   return isCuratedSearchResult({
-    isOfficial: Boolean(entry.owner?.official || entry.skill.badges?.official),
+    // Existing publisher/endorsement ranking is separate from Official-only eligibility.
+    isOfficial: entry.owner?.official === true || isSkillOfficial(entry.skill),
     featured: isSkillHighlighted(entry.skill),
   });
 }
@@ -289,13 +293,20 @@ function matchesCatalogFilters(
   );
 }
 
+function matchesCreatedAfter(
+  skill: Pick<HydratableSkill, "createdAt">,
+  cutoff: number | undefined,
+) {
+  return cutoff === undefined || skill.createdAt >= cutoff;
+}
+
 function matchesNativeSearchEligibility(
-  skill: Pick<HydratableSkill, "badges" | "createdAt">,
+  { skill, owner }: Pick<SkillSearchEntry, "skill" | "owner">,
   args: Pick<SkillSearchArgs, "officialOnly" | "createdAfter">,
 ) {
   return (
-    (!args.officialOnly || isSkillOfficial(skill)) &&
-    (args.createdAfter === undefined || skill.createdAt >= args.createdAfter)
+    (!args.officialOnly || isEffectivelyOfficialSkill(skill, owner)) &&
+    matchesCreatedAfter(skill, args.createdAfter)
   );
 }
 
@@ -313,12 +324,38 @@ type SkillDigestCandidateQuery = {
 type SkillDigestCandidateQueryFactory = () => SkillDigestCandidateQuery;
 type SkillDigestRead = { rows?: Promise<Doc<"skillSearchDigest">[]> };
 
+// Apply eligibility before the per-index result limit, so unqualified matches
+// cannot crowd out later Official skills within the bounded candidate window.
+function makeDigestCandidateSelector(
+  officialOnly: boolean | undefined,
+  getOwnerInfo: ReturnType<typeof makeOwnerInfoGetter>,
+) {
+  return async (rows: Doc<"skillSearchDigest">[], limit: number) => {
+    if (!officialOnly) return rows.slice(0, limit);
+    const selected: Doc<"skillSearchDigest">[] = [];
+    for (const batch of chunkValues(rows, 64)) {
+      const eligible = await Promise.all(
+        batch.map(async (digest) => {
+          if (isSkillOfficial(digest)) return true;
+          if (!digest.ownerPublisherId) return false;
+          // Grant and revocation both take effect without rewriting the digest.
+          return isEffectivelyOfficialSkill(digest, (await getOwnerInfo(digest, digest)).owner);
+        }),
+      );
+      selected.push(...batch.filter((_, index) => eligible[index]));
+      if (selected.length >= limit) break;
+    }
+    return selected.slice(0, limit);
+  };
+}
+
 async function collectFilteredSkillDigestCandidates(
   createQuery: SkillDigestCandidateQueryFactory,
   opts: {
     limit: number;
     scanLimit: number;
     matches: (digest: Doc<"skillSearchDigest">) => boolean;
+    selectEligible: ReturnType<typeof makeDigestCandidateSelector>;
   },
   sharedRead?: SkillDigestRead,
 ) {
@@ -326,7 +363,7 @@ async function collectFilteredSkillDigestCandidates(
   // take so the several recall indexes can be searched in the same transaction.
   const candidates = sharedRead?.rows ?? createQuery().take(opts.scanLimit);
   if (sharedRead) sharedRead.rows = candidates;
-  return (await candidates).filter(opts.matches).slice(0, opts.limit);
+  return opts.selectEligible((await candidates).filter(opts.matches), opts.limit);
 }
 
 function isSlugLikeQuery(query: string) {
@@ -345,6 +382,7 @@ const skillSearchArgs = {
   query: v.string(),
   limit: v.optional(v.number()),
   mode: v.optional(v.literal("exact")),
+  officialOnly: v.optional(v.boolean()),
   highlightedOnly: v.optional(v.boolean()),
   nonSuspiciousOnly: v.optional(v.boolean()),
   excludePendingScan: v.optional(v.boolean()),
@@ -354,7 +392,6 @@ const skillSearchArgs = {
 
 const nativeSkillSearchArgs = {
   ...skillSearchArgs,
-  officialOnly: v.optional(v.boolean()),
   createdAfter: v.optional(v.number()),
 };
 
@@ -415,7 +452,7 @@ const nativeSkillSearch = {
           (entry) =>
             (!args.highlightedOnly || isSkillHighlighted(entry.skill)) &&
             (!args.excludePendingScan || entry.skill.githubScanStatus !== "pending") &&
-            matchesNativeSearchEligibility(entry.skill, args),
+            matchesNativeSearchEligibility(entry, args),
         )
         .sort(compareSkillTrust)
         .slice(0, exactLimit)
@@ -526,7 +563,7 @@ const nativeSkillSearch = {
               (entry) =>
                 (!args.highlightedOnly || isSkillHighlighted(entry.skill)) &&
                 (!args.excludePendingScan || entry.skill.githubScanStatus !== "pending") &&
-                matchesNativeSearchEligibility(entry.skill, args),
+                matchesNativeSearchEligibility(entry, args),
             );
 
             exactMatches = filtered.filter((entry) =>
@@ -562,12 +599,12 @@ const nativeSkillSearch = {
       (entry) =>
         (!args.highlightedOnly || isSkillHighlighted(entry.skill)) &&
         (!args.excludePendingScan || entry.skill.githubScanStatus !== "pending") &&
-        matchesNativeSearchEligibility(entry.skill, args),
+        matchesNativeSearchEligibility(entry, args),
     );
     const directPrefixMatches = rawDirectPrefixMatches.filter(
       (entry) =>
         (!args.excludePendingScan || entry.skill.githubScanStatus !== "pending") &&
-        matchesNativeSearchEligibility(entry.skill, args),
+        matchesNativeSearchEligibility(entry, args),
     );
 
     const directMatches =
@@ -601,7 +638,7 @@ const nativeSkillSearch = {
       (entry) =>
         matchesCatalogFilters(entry.skill, categorySlug, topic) &&
         (!args.excludePendingScan || entry.skill.githubScanStatus !== "pending") &&
-        matchesNativeSearchEligibility(entry.skill, args),
+        matchesNativeSearchEligibility(entry, args),
     );
 
     const rankedMatches = mergedMatches
@@ -666,8 +703,8 @@ export const searchNativeSkills: ReturnType<typeof action> = action({
         category: args.categorySlug,
         topic: args.topic,
         filtered: true,
-        officialResults: results.map(
-          (entry) => entry.owner?.official === true || isSkillOfficial(entry.skill),
+        officialResults: results.map((entry) =>
+          isEffectivelyOfficialSkill(entry.skill, entry.owner),
         ),
       });
     return results;
@@ -735,18 +772,21 @@ async function readCanonicalSkillCandidates(
           topic: args.topic,
         }) as Promise<SkillSearchEntry[]>)
       : Promise.resolve([]),
-    ctx.runQuery(internal.search.getExternalSkillSearchCandidates, {
-      query,
-      highlightedOnly: args.highlightedOnly,
-      categorySlug: args.categorySlug,
-      topic: args.topic,
-      ...(qualified.external ? { exactExternalId: qualified.external } : {}),
-    }) as Promise<ExternalSkillSearchDigest[]>,
+    args.officialOnly
+      ? Promise.resolve([])
+      : (ctx.runQuery(internal.search.getExternalSkillSearchCandidates, {
+          query,
+          highlightedOnly: args.highlightedOnly,
+          categorySlug: args.categorySlug,
+          topic: args.topic,
+          ...(qualified.external ? { exactExternalId: qualified.external } : {}),
+        }) as Promise<ExternalSkillSearchDigest[]>),
   ]);
 
   const nativeById = new Map<string, PublicSearchResult>();
   for (const entry of [...qualifiedNativeMatches, ...nativeMatches]) {
     if (args.excludePendingScan && entry.skill.githubScanStatus === "pending") continue;
+    if (!matchesNativeSearchEligibility(entry, args)) continue;
     nativeById.set(String(entry.skill._id), {
       ...entry,
       semanticScore: "semanticScore" in entry ? Number(entry.semanticScore) : 0,
@@ -1019,10 +1059,11 @@ export const getExactSkillSlugMatch = internalQuery({
         if (args.nonSuspiciousOnly && isSkillSuspicious(skill)) return null;
         if (args.highlightedOnly && !isSkillHighlighted(skill)) return null;
         if (!matchesCatalogFilters(skill, categorySlug, topic)) return null;
-        if (!matchesNativeSearchEligibility(skill, args)) return null;
+        if (!matchesCreatedAfter(skill, args.createdAfter)) return null;
         if (!(await hasResolvablePublicBrowseVersionFromState(ctx, skill, undefined))) return null;
 
-        const resolved = await getOwnerInfo(skill.ownerUserId, skill.ownerPublisherId);
+        const resolved = await getOwnerInfo(skill);
+        if (args.officialOnly && !isEffectivelyOfficialSkill(skill, resolved.owner)) return null;
         const publicSkill = toPublicSearchSkill(skill);
         if (!publicSkill || !resolved.owner) return null;
 
@@ -1082,7 +1123,7 @@ export const getOwnerQualifiedSkillMatch = internalQuery({
         : null;
     const resolved = directOwner
       ? { ownerHandle: directOwner.handle ?? null, owner: directOwner }
-      : await makeOwnerInfoGetter(ctx)(skill.ownerUserId, skill.ownerPublisherId);
+      : await makeOwnerInfoGetter(ctx)(skill);
     const publicSkill = toPublicSearchSkill(skill);
     if (!resolved.owner || !publicSkill) return [];
     return [
@@ -1309,6 +1350,8 @@ export const directPrefixSkillMatches = internalQuery({
     const exactRecallTopics = [
       ...new Set([topicQuery, topic].filter((value): value is string => !!value)),
     ];
+    const getOwnerInfo = makeOwnerInfoGetter(ctx);
+    const selectEligible = makeDigestCandidateSelector(args.officialOnly, getOwnerInfo);
     const passesAllQueryTokens = (digest: Doc<"skillSearchDigest">) =>
       queryTokens.length === 0 ||
       matchesExactTokens(queryTokens, [
@@ -1323,7 +1366,7 @@ export const directPrefixSkillMatches = internalQuery({
       return (
         !shouldExcludeSkillFromPublicBrowse(skill) &&
         (!args.highlightedOnly || isSkillHighlighted(skill)) &&
-        matchesNativeSearchEligibility(skill, args) &&
+        matchesCreatedAfter(skill, args.createdAfter) &&
         passesAllQueryTokens(digest) &&
         matchesCatalogFilters(skill, categorySlug, topic)
       );
@@ -1341,7 +1384,7 @@ export const directPrefixSkillMatches = internalQuery({
         relevance !== null &&
         !shouldExcludeSkillFromPublicBrowse(skill) &&
         (!args.highlightedOnly || isSkillHighlighted(skill)) &&
-        matchesNativeSearchEligibility(skill, args) &&
+        matchesCreatedAfter(skill, args.createdAfter) &&
         matchesCatalogFilters(skill, categorySlug, topic)
       );
     };
@@ -1367,9 +1410,12 @@ export const directPrefixSkillMatches = internalQuery({
             .unique(),
         ),
       );
-      return digests.filter(
-        (digest): digest is Doc<"skillSearchDigest"> =>
-          digest !== null && matchesCuratedRecallFilters(digest),
+      return selectEligible(
+        digests.filter(
+          (digest): digest is Doc<"skillSearchDigest"> =>
+            digest !== null && matchesCuratedRecallFilters(digest),
+        ),
+        rows.length,
       );
     };
     const needsExpandedRecall = Boolean(
@@ -1421,12 +1467,13 @@ export const directPrefixSkillMatches = internalQuery({
             .unique(),
         ),
       );
-      return digests
-        .filter(
+      return selectEligible(
+        digests.filter(
           (digest): digest is Doc<"skillSearchDigest"> =>
             digest !== null && matchesDirectRecallFilters(digest),
-        )
-        .slice(0, limit);
+        ),
+        limit,
+      );
     };
 
     const upperBound = prefixUpperBound(normalizedQuery);
@@ -1439,6 +1486,7 @@ export const directPrefixSkillMatches = internalQuery({
         limit,
         scanLimit: directScanLimit(limit),
         matches: matchesDirectRecallFilters,
+        selectEligible,
       });
 
     const collectPrefixCandidates = (
@@ -1568,19 +1616,18 @@ export const directPrefixSkillMatches = internalQuery({
       .filter(passesAllQueryTokens);
     if (digests.length === 0) return [];
 
-    const getOwnerInfo = makeOwnerInfoGetter(ctx);
     const entries = await Promise.all(
       digests.map(async (digest): Promise<SkillSearchEntry | null> => {
         const skill = digestToHydratableSkill(digest);
         if (args.nonSuspiciousOnly && isSkillSuspicious(skill)) return null;
         if (args.highlightedOnly && !isSkillHighlighted(skill)) return null;
-        if (!matchesNativeSearchEligibility(skill, args)) return null;
+        if (!matchesCreatedAfter(skill, args.createdAfter)) return null;
         if (!matchesCatalogFilters(skill, categorySlug, topic)) return null;
         if (!(await hasResolvablePublicBrowseVersionFromState(ctx, skill, digest.publicVersion))) {
           return null;
         }
-        const preResolved = digestToOwnerInfo(digest);
-        const resolved = await getOwnerInfo(skill.ownerUserId, skill.ownerPublisherId, preResolved);
+        const resolved = await getOwnerInfo(skill, digest);
+        if (args.officialOnly && !isEffectivelyOfficialSkill(skill, resolved.owner)) return null;
         const publicSkill = toPublicSearchSkill(skill);
         if (!publicSkill || !resolved.owner) return null;
         return {
@@ -1636,11 +1683,11 @@ export const hydrateResults = internalQuery({
         if (!skill || skill.softDeletedAt) return null;
         if (args.nonSuspiciousOnly && isSkillSuspicious(skill)) return null;
         if (!matchesCatalogFilters(skill, categorySlug, topic)) return null;
-        if (!matchesNativeSearchEligibility(skill, args)) return null;
+        if (!matchesCreatedAfter(skill, args.createdAfter)) return null;
         // Use pre-resolved owner from digest to avoid reading the users table.
         // Fall back to live lookup when digest owner is null (deactivated/deleted user).
-        const preResolved = digest ? digestToOwnerInfo(digest) : null;
-        const resolved = await getOwnerInfo(skill.ownerUserId, skill.ownerPublisherId, preResolved);
+        const resolved = await getOwnerInfo(skill, digest);
+        if (args.officialOnly && !isEffectivelyOfficialSkill(skill, resolved.owner)) return null;
         if (!resolved.owner) return null;
         if (
           !(await hasResolvablePublicBrowseVersionFromState(
@@ -1688,12 +1735,9 @@ async function lexicalFallbackSkillsImpl(
   const scanLimit = limit;
   const seenSkillIds = new Set<Id<"skills">>();
   const candidates: HydratableSkill[] = [];
-  // Keep digest rows around so we can resolve owner info without hitting users table.
-  const preResolvedOwners = new Map<
-    Id<"skills">,
-    { ownerHandle: string | null; owner: PublicPublisher | null }
-  >();
-  const publicVersions = new Map<Id<"skills">, Doc<"skillSearchDigest">["publicVersion"]>();
+  const getOwnerInfo = makeOwnerInfoGetter(ctx);
+  const selectEligible = makeDigestCandidateSelector(args.officialOnly, getOwnerInfo);
+  const digestBySkill = new Map<Id<"skills">, Doc<"skillSearchDigest">>();
 
   // Exact slug matches via the skills table. Slugs are unique per publisher,
   // so this read must tolerate multiple rows for the same global slug.
@@ -1711,7 +1755,7 @@ async function lexicalFallbackSkillsImpl(
         !shouldExcludeSkillFromPublicBrowse(exactSlugSkill) &&
         (!args.nonSuspiciousOnly || !isSkillSuspicious(exactSlugSkill)) &&
         (!args.excludePendingScan || exactSlugSkill.githubScanStatus !== "pending") &&
-        matchesNativeSearchEligibility(exactSlugSkill, args) &&
+        matchesCreatedAfter(exactSlugSkill, args.createdAfter) &&
         matchesCatalogFilters(exactSlugSkill, categorySlug, topic)
       ) {
         seenSkillIds.add(exactSlugSkill._id);
@@ -1762,7 +1806,7 @@ async function lexicalFallbackSkillsImpl(
       !shouldExcludeSkillFromPublicBrowse(skill) &&
       (!args.highlightedOnly || isSkillHighlighted(skill)) &&
       (!args.excludePendingScan || skill.githubScanStatus !== "pending") &&
-      matchesNativeSearchEligibility(skill, args) &&
+      matchesCreatedAfter(skill, args.createdAfter) &&
       matchesCatalogFilters(skill, categorySlug, topic) &&
       matchesExactTokens(args.queryTokens, [
         skill.displayName,
@@ -1780,6 +1824,7 @@ async function lexicalFallbackSkillsImpl(
         limit: scanLimit,
         scanLimit: filteredScanLimit,
         matches: matchesFallbackRecallFilters,
+        selectEligible,
       },
       sharedReads?.updated,
     ),
@@ -1789,6 +1834,7 @@ async function lexicalFallbackSkillsImpl(
         limit: scanLimit,
         scanLimit: filteredScanLimit,
         matches: matchesFallbackRecallFilters,
+        selectEligible,
       },
       sharedReads?.created,
     ),
@@ -1800,14 +1846,10 @@ async function lexicalFallbackSkillsImpl(
       const skill = digestToHydratableSkill(digest);
       if (args.nonSuspiciousOnly && isSkillSuspicious(skill)) continue;
       if (args.excludePendingScan && skill.githubScanStatus === "pending") continue;
-      if (!matchesNativeSearchEligibility(skill, args)) continue;
       if (!matchesCatalogFilters(skill, categorySlug, topic)) continue;
       seenSkillIds.add(digest.skillId);
       candidates.push(skill);
-      // Pre-resolve owner from digest to avoid users table reads.
-      const ownerInfo = digestToOwnerInfo(digest);
-      if (ownerInfo) preResolvedOwners.set(digest.skillId, ownerInfo);
-      publicVersions.set(digest.skillId, digest.publicVersion);
+      digestBySkill.set(skill._id, digest);
     }
   };
   addDigestCandidates(recentByUpdated);
@@ -1824,17 +1866,15 @@ async function lexicalFallbackSkillsImpl(
   );
   if (matched.length === 0) return [];
 
-  const getOwnerInfo = makeOwnerInfoGetter(ctx);
-
   const resolveEntry = async (skill: HydratableSkill): Promise<SkillSearchEntry | null> => {
-    const preResolved = preResolvedOwners.get(skill._id);
-    const resolved = await getOwnerInfo(skill.ownerUserId, skill.ownerPublisherId, preResolved);
+    const digest = digestBySkill.get(skill._id);
+    const resolved = await getOwnerInfo(skill, digest);
     if (!resolved.owner) return null;
     if (
       !(await hasResolvablePublicBrowseVersionFromState(
         ctx,
         { ...skill, _id: skill._id },
-        publicVersions.get(skill._id),
+        digest?.publicVersion,
       ))
     )
       return null;
@@ -1865,7 +1905,7 @@ async function lexicalFallbackSkillsImpl(
   const filtered = validEntries.filter(
     (entry) =>
       (!args.highlightedOnly || isSkillHighlighted(entry.skill)) &&
-      matchesNativeSearchEligibility(entry.skill, args),
+      matchesNativeSearchEligibility(entry, args),
   );
   return filtered.slice(0, limit);
 }

@@ -129,6 +129,8 @@ type PublisherCatalogItem = {
   downloads: number;
   stars: number;
   isOfficial: boolean;
+  ownerOfficial?: boolean;
+  channel?: Doc<"packages">["channel"];
   updatedAt: number;
   sourceBacked?: boolean;
   sourceId?: Id<"githubSkillSources"> | null;
@@ -617,6 +619,17 @@ function comparePublisherIndexOrder<T extends { _creationTime: number; updatedAt
         b._creationTime - a._creationTime;
 }
 
+function catalogOfficialFields(
+  explicitlyOfficial: boolean,
+  ownerKind: Doc<"publishers">["kind"] | undefined,
+  ownerOfficial: boolean,
+) {
+  return {
+    isOfficial: explicitlyOfficial || (ownerOfficial && ownerKind === "org"),
+    ...(ownerOfficial ? { ownerOfficial: true } : {}),
+  };
+}
+
 function toPublisherSkillCatalogItem(
   publisher: Doc<"publishers">,
   skill: Doc<"skills">,
@@ -638,7 +651,7 @@ function toPublisherSkillCatalogItem(
     installs: readCanonicalStat(skill, "installsAllTime"),
     downloads: readPublicDownloads(skill),
     stars: readCanonicalStat(skill, "stars"),
-    isOfficial: publisherOfficial || Boolean(skill.badges?.official),
+    ...catalogOfficialFields(Boolean(skill.badges?.official), publisher.kind, publisherOfficial),
     updatedAt: skill.updatedAt,
     sourceBacked: skill.installKind === "github",
     sourceId: skill.githubSourceId ?? null,
@@ -648,7 +661,7 @@ function toPublisherSkillCatalogItem(
 }
 
 function toPublisherPackageCatalogItem(
-  publisher: Pick<Doc<"publishers">, "handle">,
+  publisher: Pick<Doc<"publishers">, "handle" | "kind">,
   pkg: Doc<"packages">,
   publisherOfficial: boolean,
 ): PublisherCatalogItem {
@@ -669,7 +682,8 @@ function toPublisherPackageCatalogItem(
     installs: pkg.stats.installs,
     downloads: pkg.stats.downloads,
     stars: pkg.stats.stars,
-    isOfficial: publisherOfficial || pkg.isOfficial,
+    ...catalogOfficialFields(pkg.isOfficial, publisher.kind, publisherOfficial),
+    channel: pkg.channel,
     updatedAt: pkg.updatedAt,
   };
 }
@@ -718,6 +732,8 @@ function toGitHubSkillCatalogItem(
     downloads: item.downloads,
     stars: item.stars,
     isOfficial: item.isOfficial,
+    ownerOfficial: item.ownerOfficial,
+    channel: item.channel,
     updatedAt: item.updatedAt,
     sourceBacked: item.sourceBacked ?? false,
     sourceId,
@@ -2689,7 +2705,11 @@ export const listStarredPage = query({
             installs: readCanonicalStat(skill, "installsAllTime"),
             downloads: readPublicDownloads(skill),
             stars: readCanonicalStat(skill, "stars"),
-            isOfficial: official || Boolean(skill.badges?.official),
+            ...catalogOfficialFields(
+              Boolean(skill.badges?.official),
+              ownerPublisher?.kind,
+              official,
+            ),
             updatedAt: skill.updatedAt,
           };
         }),
@@ -2967,6 +2987,33 @@ export const listPublic = query({
       },
       limit,
     };
+  },
+});
+
+export const listOfficialOrganizations = query({
+  args: {},
+  handler: async (ctx) => {
+    // The staff-curated membership table is bounded on write. Read the whole set
+    // rather than truncating it or scanning all publishers for membership.
+    const members = await ctx.db.query("officialPublishers").collect();
+    const publisherIds = [...new Set(members.map((member) => member.publisherId))];
+    const publishers = await Promise.all(publisherIds.map((id) => ctx.db.get(id)));
+    const summaries = await getVisiblePublisherListSummaries(
+      ctx,
+      publishers.filter((publisher): publisher is Doc<"publishers"> => publisher?.kind === "org"),
+      { includeEmptyPublishers: true },
+    );
+    return summaries
+      .sort((a, b) => comparePublisherListItems(a.item, b.item))
+      .map(({ item: { _id, kind, handle, displayName, bio, image, stats } }) => ({
+        _id,
+        kind,
+        handle,
+        displayName,
+        bio,
+        image,
+        stats: { skills: stats.skills, packages: stats.packages, downloads: stats.downloads },
+      }));
   },
 });
 
