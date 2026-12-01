@@ -32,6 +32,7 @@ import { getPage, type IndexKey } from "convex-helpers/server/pagination";
 import { paginationOptsValidator, type PaginationOptions } from "convex/server";
 import { ConvexError, v } from "convex/values";
 import semver from "semver";
+import { buildPluginDetailHref, parseScopedPackageName } from "../src/lib/pluginRoutes";
 import { buildTemplateDetailHref } from "../src/lib/templateRoutes";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -2902,6 +2903,14 @@ export const resolveVersionCategoriesBatchInternal = internalQuery({
   },
 });
 
+// Scoped names already identify the web route. For unscoped packages the
+// publisher (not necessarily the user who uploaded the package) supplies it.
+async function getUnscopedPackageLinkOwnerHandle(ctx: DbReaderCtx, pkg: Doc<"packages">) {
+  return parseScopedPackageName(pkg.name)
+    ? null
+    : ((await getOwnerPublisher(ctx, pkg))?.handle ?? null);
+}
+
 export const getVersionSecurityByNameForViewerInternal = internalQuery({
   args: {
     name: v.string(),
@@ -2925,17 +2934,8 @@ export const getVersionSecurityByNameForViewerInternal = internalQuery({
       isPackageBlockedFromPublic(publicPackage.scanStatus) &&
       !(await viewerCanAccessPackageOwner(ctx, pkg, args.viewerUserId));
     const family = toPublicPackageFamily(resolvePackageReleaseFamily(pkg.family, release));
-    // Only an unscoped Template needs its owner to address the publisher-scoped
-    // audit page; every other read keeps this install-path query owner-free.
     const ownerHandle =
-      family === "template" && !publicPackage.name.startsWith("@")
-        ? ((
-            await getOwnerPublisher(ctx, {
-              ownerPublisherId: pkg.ownerPublisherId,
-              ownerUserId: pkg.ownerUserId,
-            })
-          )?.handle ?? null)
-        : null;
+      family === "skill" ? null : await getUnscopedPackageLinkOwnerHandle(ctx, pkg);
     return {
       package: {
         ...publicPackage,
@@ -3581,6 +3581,16 @@ function normalizePackageValidationFinding(warning: Doc<"packageInspectorWarning
   return { severity, code: warning.code, message: warning.message };
 }
 
+async function buildPluginValidationReportHref(ctx: DbReaderCtx, digest: PluginExportDigest) {
+  let ownerHandle = digest.ownerHandle;
+  // Older digests may lack the publisher; only the web link needs this fallback.
+  if (!ownerHandle && !parseScopedPackageName(digest.name)) {
+    const pkg = await ctx.db.get(digest.packageId);
+    if (pkg) ownerHandle = (await getOwnerPublisher(ctx, pkg))?.handle;
+  }
+  return buildPluginDetailHref(digest.name, { ownerHandle });
+}
+
 export const listPluginValidationReportPageInternal = internalQuery({
   args: {
     cursor: v.optional(v.string()),
@@ -3645,7 +3655,7 @@ export const listPluginValidationReportPageInternal = internalQuery({
           createdAt: release.createdAt,
         },
         references: {
-          packagePage: `/plugins/${encodeURIComponent(digest.name)}`,
+          packagePage: await buildPluginValidationReportHref(ctx, digest),
           release: `${digest.name}@${release.version}`,
         },
         scan: {
@@ -10174,6 +10184,10 @@ export const getPackageInspectorEmailContextInternal = internalQuery({
       ownerPublisherId: pkg.ownerPublisherId,
       ownerEmail: owner.email,
       ownerHandle: owner.handle,
+      validationUrl: buildPackageInspectorValidationUrl(
+        pkg.name,
+        await getUnscopedPackageLinkOwnerHandle(ctx, pkg),
+      ),
       packageName: pkg.name,
       version: release.version,
       findings: hardErrors.map(toPublicPackageInspectorFinding),
@@ -10196,6 +10210,7 @@ export const sendPackageInspectorFindingsEmailInternal = internalAction({
       ownerPublisherId?: Id<"publishers">;
       ownerEmail: string;
       ownerHandle?: string;
+      validationUrl: string;
       packageName: string;
       version: string;
       findings: Array<{
@@ -10217,7 +10232,7 @@ export const sendPackageInspectorFindingsEmailInternal = internalAction({
       handle: context.ownerHandle,
       packageName: context.packageName,
       version: context.version,
-      validationUrl: buildPackageInspectorValidationUrl(context.packageName),
+      validationUrl: context.validationUrl,
     });
     const sent = await sendResendEmail({
       to: context.ownerEmail,

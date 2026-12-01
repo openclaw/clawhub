@@ -1,5 +1,6 @@
 import { getPluginDiscoveryExclusion } from "clawhub-schema/pluginCategories";
 import { v } from "convex/values";
+import { buildPluginDetailHref } from "../src/lib/pluginRoutes";
 import type { QueryCtx } from "./_generated/server";
 import { internalQuery } from "./functions";
 import { getSkillBadgeMap, isSkillHighlighted, isSkillOfficial } from "./lib/badges";
@@ -87,7 +88,7 @@ async function readPlugin(
     displayName: pkg.displayName.slice(0, 120),
     summary: pkg.summary?.slice(0, 500) ?? null,
     version: pkg.latestVersion ?? null,
-    url: `/plugins/${encodeURIComponent(pkg.name)}`,
+    url: buildPluginDetailHref(pkg.name, { ownerHandle: detail.owner?.handle }),
     isOfficial: pkg.isOfficial === true,
     isFeatured: Boolean(badge),
     eligibleForFeatured: eligibilityReasons.length === 0,
@@ -210,7 +211,9 @@ export const readCurrentFeaturedInternal = internalQuery({
           summary: null,
           version: null,
           url: pkg
-            ? `/plugins/${encodeURIComponent(pkg.name)}`
+            ? buildPluginDetailHref(pkg.name, {
+                ownerHandle: (await getOwnerPublisher(ctx, pkg))?.handle,
+              })
             : `/management?view=${artifactKind === "plugin" ? "plugins" : "skills"}`,
           eligibleForFeatured: false,
           eligibilityReasons: ["no-public-version"],

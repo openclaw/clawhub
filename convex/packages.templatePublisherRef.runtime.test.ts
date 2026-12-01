@@ -110,7 +110,7 @@ describe("publisher-qualified Template references", () => {
       `${origin}/maker/templates/scoped-brief/security-audit?version=1.0.0`,
     );
     expect(await auditUrl("solo-plugin")).toBe(
-      `${origin}/plugins/solo-plugin/security-audit?version=1.0.0`,
+      `${origin}/maker/plugins/solo-plugin/security-audit?version=1.0.0`,
     );
   });
 

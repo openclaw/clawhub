@@ -3904,7 +3904,12 @@ export async function packagesGetRouterV1Handler(ctx: ActionCtx, request: Reques
       try {
         security = parseArk(
           ApiV1PackageSecurityResponseSchema,
-          toPackageReleaseSecurityResponse({ request, pkg: snapshot.package, release }),
+          toPackageReleaseSecurityResponse({
+            request,
+            pkg: snapshot.package,
+            release,
+            ownerHandle: snapshot.owner?.handle,
+          }),
           "Package security response",
         );
       } catch {
