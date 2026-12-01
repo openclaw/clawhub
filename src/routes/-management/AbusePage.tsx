@@ -514,18 +514,23 @@ export function AbusePage({
         ),
       )}
       <Card className="pa-queue" id={panelId(tab)} role="tabpanel" aria-labelledby={tabId(tab)}>
-        <label className="pa-search">
-          <Search size={16} />
-          <input
-            type="search"
-            placeholder={
-              tab === "signals"
-                ? "Search signal, skill, publisher, or user"
-                : "Search handle, user, ID, or reason"
-            }
-            value={search}
-            onChange={(event) => onChangeSearch(event.target.value)}
-          />
+        <label className="flex min-w-0 flex-col gap-1.5">
+          <span className="text-sm font-medium">
+            {tab === "signals" ? "Filter signals" : "Filter nominations"}
+          </span>
+          <span className="pa-search">
+            <Search aria-hidden="true" size={16} />
+            <input
+              type="search"
+              placeholder={
+                tab === "signals"
+                  ? "Search signal, skill, publisher, or user"
+                  : "Search handle, user, ID, or reason"
+              }
+              value={search}
+              onChange={(event) => onChangeSearch(event.target.value)}
+            />
+          </span>
         </label>
         {tab === "signals" ? (
           <PublisherAbuseSignalsTable
