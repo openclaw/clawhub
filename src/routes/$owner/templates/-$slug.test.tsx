@@ -992,8 +992,50 @@ describe("Template detail composition and interactions", () => {
         name: "food-diary",
       }),
     ).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Personality" })).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Plugins" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Automations" })).toBeNull();
+  });
+
+  it("omits the whole release contents region when every category is empty", () => {
+    renderTemplate({
+      manifestSummary: undefined,
+      contents: '---\n{"schemaVersion":1,"agent":{"id":"minimal-session"}}\n---\n',
+    });
+    expect(screen.getByRole("heading", { level: 1, name: "Release Brief" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Included in this release" })).toBeNull();
+  });
+
+  it("keeps document loading and retry visible without an empty contents panel", async () => {
+    const inventory = {
+      ...publicInventory(),
+      contents: {
+        instructions: [{ name: "SOUL.md", source: "CLAW.md#body" }],
+        skills: [],
+        integrations: [],
+        automations: [],
+      },
+    };
+    mocks.fetchPackageFile
+      .mockRejectedValueOnce(new Error("Temporarily unavailable"))
+      .mockResolvedValueOnce(
+        '---\n{"schemaVersion":1,"agent":{"id":"minimal-session"}}\n---\nA personality.',
+      );
+    render(
+      <TemplateDetailPage
+        detail={packageDetail()}
+        inventory={inventory}
+        contents={null}
+        fallbackOwner="maker"
+      />,
+    );
+    expect(screen.getByText("Loading Template instructions…")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Included in this release" })).toBeNull();
+    const error = await screen.findByRole("alert");
+    expect(error.textContent).toContain("Could not load Template instructions.");
+    fireEvent.click(within(error).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("region", { name: "Personality" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("prefixes an unscoped package with its publisher, like a skill install", async () => {

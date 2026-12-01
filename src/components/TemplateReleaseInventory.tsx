@@ -400,29 +400,23 @@ export function TemplateReleaseInventory({
         </>
       ),
     });
+  const skills = [...packages("skill"), ...workspaceRows("skills")];
+  const plugins = [
+    ...packages("plugin"),
+    ...workspaceRows("plugins"),
+    ...mcp.map((name) => ({
+      key: "mcp:" + name,
+      name,
+      description: "MCP",
+      details: "This Template declares this MCP server as an integration.",
+    })),
+  ];
+  if (!personality && !skills.length && !plugins.length && !automations.length) return null;
   return (
     <section className="template-catalog-panel" aria-label="Included in this release">
       {personality}
-      <CapabilitySection
-        label="Skills"
-        icon={Sparkles}
-        rows={[...packages("skill"), ...workspaceRows("skills")]}
-      />
-      <CapabilitySection
-        label="Plugins"
-        dialog="metadata"
-        icon={Plug}
-        rows={[
-          ...packages("plugin"),
-          ...workspaceRows("plugins"),
-          ...mcp.map((name) => ({
-            key: "mcp:" + name,
-            name,
-            description: "MCP",
-            details: "This Template declares this MCP server as an integration.",
-          })),
-        ]}
-      />
+      <CapabilitySection label="Skills" icon={Sparkles} rows={skills} />
+      <CapabilitySection label="Plugins" dialog="metadata" icon={Plug} rows={plugins} />
       <CapabilitySection label="Automations" dialog="automation" icon={Clock} rows={automations} />
     </section>
   );
