@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Skill exports: use current canonical counters in archive metadata and manifests while retaining legacy values and absent optional install counts.
+
 - Skill details: show canonical counters on owners' non-public skill pages while preserving legacy values and absent optional install counts.
 
 - User statistics: use canonical skill stars and downloads when recomputing user totals, retaining legacy fallback for older skills.
