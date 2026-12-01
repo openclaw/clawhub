@@ -195,10 +195,11 @@ Public Skill, Plugin and Template details show one inline install card at the to
 
 The audit verdict and its meter are one hoverable, keyboard-focusable link to the listing’s actual public report. Public listing pages do not expose a generic release-file browser. On a Skill page, show the publisher’s SKILL.md followed by Related skills in the footer; do not substitute a generated Skill Card or put recommendations in a dialog. Version history and authorized release management are separate from browsing files.
 
-For eligible hosted listings, the card opens on **CLI** and the **Desktop**
-tab holds the text-only **Install in OpenClaw** link. CLI comes first because
-the website cannot detect whether the installed app supports the handoff. Keep
-the flat CLI | Desktop toggle and the command shell with its `$` marker and
+For eligible hosted listings, the card opens on **Desktop** with the text-only
+**Install in OpenClaw** link. OpenClaw Desktop v2026.11.12 supports review links
+for all three listing types on macOS and Linux. Keep CLI available for other clients.
+Keep the desktop metadata rail at 248px with paired facts inside it,
+the flat Desktop | CLI toggle and the command shell with its `$` marker and
 inline copy icon; do not add a separate Copy bar or secondary download CTA.
 CLI commands stay on one line and truncate with an ellipsis;
 hover or keyboard focus shows the full command in a viewport-bounded tooltip.

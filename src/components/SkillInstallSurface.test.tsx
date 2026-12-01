@@ -78,7 +78,7 @@ describe("skill install commands", () => {
   });
 
   it.each(["plugins", "skills", "templates"] as const)(
-    "opens a supported %s identity on CLI and offers the app link on the Desktop tab",
+    "opens supported %s identities on Desktop with a full-copy CLI fallback",
     async (family) => {
       const command = `openclaw ${family} install @owner/example`;
       render(
@@ -96,7 +96,10 @@ describe("skill install commands", () => {
       const tabs = within(screen.getByRole("group", { name: "Install option" })).getAllByRole(
         "button",
       );
-      expect(tabs.map((tab) => tab.textContent)).toEqual(["CLI", "Desktop"]);
+      expect(tabs.map((tab) => tab.textContent)).toEqual(["Desktop", "CLI"]);
+      expect(screen.getByRole("button", { name: "Desktop", pressed: true })).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Install in OpenClaw" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "CLI" }));
       expect(screen.getByRole("button", { name: "CLI" }).getAttribute("aria-pressed")).toBe("true");
       expect(screen.queryByRole("link", { name: "Install in OpenClaw" })).toBeNull();
       expect(document.querySelector(".skill-install-command-shell-cli pre")?.textContent).toBe(

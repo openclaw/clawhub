@@ -1184,6 +1184,8 @@ describe("SkillDetailPage", () => {
     const sidebarMetadata = sidebar.getByRole("group", { name: "Skill metadata" });
     const installCard = sidebar.getByRole("article", { name: "Install" });
     const install = within(installCard);
+    expect(install.getByRole("button", { name: "Desktop", pressed: true })).toBeTruthy();
+    fireEvent.click(install.getByRole("button", { name: "CLI" }));
     expect(install.getByRole("button", { name: "CLI" }).getAttribute("aria-pressed")).toBe("true");
     expect(installCard.querySelector("pre code")?.textContent).toBe(
       "openclaw skills install @steipete/weather",

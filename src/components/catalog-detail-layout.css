@@ -124,9 +124,9 @@
 }
 .catalog-detail__content {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) 248px;
   align-items: start;
-  gap: 32px 40px;
+  gap: 64px;
 }
 .catalog-detail__main,
 .catalog-detail__sidebar {

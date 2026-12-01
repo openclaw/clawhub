@@ -260,7 +260,7 @@ describe("plugin detail route", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows CLI first and a Desktop action inline for published plugins", async () => {
+  it("shows Desktop first and a CLI fallback inline for published plugins", async () => {
     loaderDataMock.detail.package = {
       ...loaderDataMock.detail.package!,
       name: "@owner/scoped-plugin",
@@ -278,10 +278,8 @@ describe("plugin detail route", () => {
       within(options)
         .getAllByRole("button")
         .map((button) => button.textContent),
-    ).toEqual(["CLI", "Desktop"]);
-    expect(within(card).getByRole("button", { name: "CLI", pressed: true })).toBeTruthy();
-    expect(within(card).queryByRole("link", { name: "Install in OpenClaw" })).toBeNull();
-    fireEvent.click(within(card).getByRole("button", { name: "Desktop" }));
+    ).toEqual(["Desktop", "CLI"]);
+    expect(within(card).getByRole("button", { name: "Desktop", pressed: true })).toBeTruthy();
     expect(
       within(card).getByRole("link", { name: "Install in OpenClaw" }).getAttribute("href"),
     ).toBe("openclaw://plugins/install?name=%40owner%2Fscoped-plugin");
@@ -452,6 +450,7 @@ describe("plugin detail route", () => {
     render(<Component />);
 
     const card = getInstallCard();
+    fireEvent.click(within(card).getByRole("button", { name: "CLI" }));
     const command = "openclaw skills install @demo-owner/demo-skill";
     expect(card.querySelector("pre")?.textContent).toBe(command);
     fireEvent.click(within(card).getByRole("button", { name: "Copy skill install command" }));
@@ -2000,6 +1999,7 @@ describe("plugin detail route", () => {
     expect(within(dialog).getByText("sha512-demo")).toBeTruthy();
     closeDialog();
     const card = getInstallCard();
+    fireEvent.click(within(card).getByRole("button", { name: "CLI" }));
     expect(card.querySelector("pre")?.textContent).toBe(
       "openclaw plugins install clawhub:demo-plugin@latest",
     );
