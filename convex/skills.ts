@@ -189,6 +189,7 @@ import {
   readCanonicalStat,
   readPublicDownloads,
   readSkillMetricSources,
+  readSkillStats,
 } from "./lib/skillStats";
 import { normalizeSkillTags } from "./lib/skillTags";
 import { fetchText } from "./lib/storageText";
@@ -11717,7 +11718,10 @@ export const listByDateRange = internalQuery({
     }
 
     return {
-      page: result.page.filter(isExportableSkillDigest),
+      page: result.page.filter(isExportableSkillDigest).map((digest) => ({
+        ...digest,
+        stats: readSkillStats(digest),
+      })),
       nextCursor,
       hasMore: result.hasMore,
     };
