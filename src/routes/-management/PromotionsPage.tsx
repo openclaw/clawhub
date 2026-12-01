@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -184,10 +184,19 @@ export function PromotionsPage({
   onSetStatus: (slug: string, status: PromotionStatus) => void;
 }) {
   const [form, setForm] = useState<PromotionFormState>(EMPTY_FORM);
-  const [editingSlug, setEditingSlug] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ slug: string } | null>(null);
+  const editingSlug = editing?.slug ?? null;
+  const editorHeadingRef = useRef<HTMLHeadingElement>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const now = Date.now();
+
+  useEffect(() => {
+    const heading = editorHeadingRef.current;
+    if (!editing || !heading) return;
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView({ block: "center" });
+  }, [editing]);
 
   const setField = (field: keyof PromotionFormState) => (value: string) => {
     setForm((previous) => ({ ...previous, [field]: value }));
@@ -195,7 +204,7 @@ export function PromotionsPage({
 
   const resetForm = () => {
     setForm(EMPTY_FORM);
-    setEditingSlug(null);
+    setEditing(null);
     setFormError(null);
   };
 
@@ -255,7 +264,8 @@ export function PromotionsPage({
                   type="button"
                   onClick={() => {
                     setForm(promotionToForm(promotion));
-                    setEditingSlug(promotion.slug);
+                    // Each click should return to the editor, even for the same draft.
+                    setEditing({ slug: promotion.slug });
                     setFormError(null);
                   }}
                 >
@@ -297,7 +307,7 @@ export function PromotionsPage({
         </div>
       ) : null}
 
-      <h3 className="section-title text-[1.05rem] m-0 mt-6">
+      <h3 ref={editorHeadingRef} tabIndex={-1} className="section-title text-[1.05rem] m-0 mt-6">
         {editingSlug ? `Edit "${editingSlug}"` : "Create promotion"}
       </h3>
       <div className="promotion-form-grid">

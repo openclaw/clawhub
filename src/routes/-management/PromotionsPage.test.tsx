@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PromotionsPage } from "./PromotionsPage";
 
 function makePromotion(overrides: Record<string, unknown> = {}) {
@@ -21,6 +21,57 @@ function makePromotion(overrides: Record<string, unknown> = {}) {
 }
 
 describe("PromotionsPage", () => {
+  const originalScrollIntoView = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    "scrollIntoView",
+  );
+  const scrollIntoView = vi.fn();
+
+  beforeEach(() => {
+    scrollIntoView.mockClear();
+    Object.defineProperty(Element.prototype, "scrollIntoView", {
+      configurable: true,
+      value: scrollIntoView,
+    });
+  });
+
+  afterEach(() => {
+    if (originalScrollIntoView) {
+      Object.defineProperty(Element.prototype, "scrollIntoView", originalScrollIntoView);
+    } else {
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
+  });
+
+  it("moves focus to the populated editor every time Edit is chosen", () => {
+    const onSetStatus = vi.fn();
+    render(
+      <PromotionsPage
+        promotions={[makePromotion()]}
+        onCreate={vi.fn()}
+        onUpdate={vi.fn()}
+        onSetStatus={onSetStatus}
+      />,
+    );
+
+    const edit = screen.getByRole("button", { name: "Edit" });
+    const heading = screen.getByRole("heading", { name: "Create promotion" });
+    const slug = screen.getByRole("textbox", { name: "Slug *" }) as HTMLInputElement;
+    const focusedSlugs: string[] = [];
+    heading.addEventListener("focus", () => focusedSlugs.push(slug.value));
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      edit.focus();
+      fireEvent.click(edit);
+      expect(document.activeElement).toBe(heading);
+      expect(heading.textContent).toBe('Edit "example-models-launch"');
+    }
+
+    expect(focusedSlugs).toEqual(["example-models-launch", "example-models-launch"]);
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    expect(onSetStatus).not.toHaveBeenCalled();
+  });
+
   it("preserves timestamp precision when editing a promotion", () => {
     render(
       <PromotionsPage
