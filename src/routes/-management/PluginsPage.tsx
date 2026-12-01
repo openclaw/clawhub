@@ -26,6 +26,13 @@ export function PluginsPage({
   onSetPackageBatch: (packageId: PluginPackageId, batch: "highlighted" | undefined) => void;
   isAdmin?: boolean;
 }) {
+  let lookupStatus = "";
+  if (selectedPluginName) {
+    if (selectedPlugin === undefined) lookupStatus = "Loading plugin…";
+    else if (!selectedPlugin?.package)
+      lookupStatus = `No plugin found for "${selectedPluginName}".`;
+  }
+
   return (
     <div className="management-view">
       <h2 className="section-title text-[1.2rem] m-0">Plugin tools</h2>
@@ -34,7 +41,7 @@ export function PluginsPage({
       </p>
       {isAdmin ? <ManagedMcpTools packageName={selectedPluginName} /> : null}
       <div className="management-controls">
-        <div className="management-control management-search">
+        <label className="management-control management-search">
           <span className="mono">Package</span>
           <input
             type="search"
@@ -48,7 +55,7 @@ export function PluginsPage({
               }
             }}
           />
-        </div>
+        </label>
         <Button type="button" onClick={onManagePlugin} disabled={!pluginSearch.trim()}>
           Manage
         </Button>
@@ -69,13 +76,13 @@ export function PluginsPage({
         </div>
       ) : null}
       <div className="management-list">
+        {/* Keep the status mounted so assistive technology can announce text changes. */}
+        <div role="status" className={lookupStatus ? "management-empty" : "sr-only"}>
+          {lookupStatus}
+        </div>
         {!selectedPluginName ? (
           <div className="management-empty">Enter a plugin package name to open tooling here.</div>
-        ) : selectedPlugin === undefined ? (
-          <div className="management-empty">Loading plugin…</div>
-        ) : !selectedPlugin?.package ? (
-          <div className="management-empty">No plugin found for "{selectedPluginName}".</div>
-        ) : (
+        ) : selectedPlugin?.package ? (
           (() => {
             const plugin = selectedPlugin.package;
             const owner = selectedPlugin.owner;
@@ -140,7 +147,7 @@ export function PluginsPage({
               </div>
             );
           })()
-        )}
+        ) : null}
       </div>
     </div>
   );
