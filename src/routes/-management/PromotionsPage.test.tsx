@@ -92,6 +92,72 @@ describe("PromotionsPage", () => {
     expect(endsInput.step).toBe("0.001");
   });
 
+  it("brings the draft validation alert into view on every invalid submission", async () => {
+    const onCreate = vi.fn().mockResolvedValue(true);
+    render(
+      <PromotionsPage
+        promotions={[]}
+        onCreate={onCreate}
+        onUpdate={vi.fn()}
+        onSetStatus={vi.fn()}
+      />,
+    );
+
+    const create = screen.getByRole("button", { name: "Create draft" });
+    const title = screen.getByLabelText("Title *");
+    const starts = screen.getByLabelText("Starts *");
+    const ends = screen.getByLabelText("Ends *");
+    const models = screen.getByLabelText("Models *");
+    fireEvent.change(title, { target: { value: "Example promotion" } });
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      create.focus();
+      fireEvent.click(create);
+      const alert = screen.getByRole("alert");
+      expect(alert.textContent).toBe("Start and end times are required.");
+      expect(document.activeElement).toBe(alert);
+      expect(alert.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    expect(onCreate).not.toHaveBeenCalled();
+
+    fireEvent.change(starts, { target: { value: "2026-07-04T12:00" } });
+    fireEvent.change(ends, { target: { value: "2026-07-05T12:00" } });
+    fireEvent.change(models, { target: { value: "example-provider/example/model-alpha" } });
+    fireEvent.click(create);
+    expect(screen.queryByRole("alert")).toBeNull();
+    await waitFor(() => expect(title).toHaveProperty("value", ""));
+    expect(onCreate).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ title: "Example promotion" }),
+    );
+  });
+
+  it("shows model validation in the edit form and clears it when editing is cancelled", () => {
+    const onUpdate = vi.fn();
+    render(
+      <PromotionsPage
+        promotions={[makePromotion()]}
+        onCreate={vi.fn()}
+        onUpdate={onUpdate}
+        onSetStatus={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Models *"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toBe(
+      "At least one model line is required (modelRef | alias | default).",
+    );
+    expect(document.activeElement).toBe(alert);
+    expect(onUpdate).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel edit" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Create promotion" })).toBeTruthy();
+  });
+
   it("round-trips escaped model delimiters without corrupting aliases", async () => {
     const onUpdate = vi.fn().mockResolvedValue(true);
     render(

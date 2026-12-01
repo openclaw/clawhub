@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -187,7 +188,8 @@ export function PromotionsPage({
   const [editing, setEditing] = useState<{ slug: string } | null>(null);
   const editingSlug = editing?.slug ?? null;
   const editorHeadingRef = useRef<HTMLHeadingElement>(null);
-  const [formError, setFormError] = useState<string | null>(null);
+  const formErrorRef = useRef<HTMLDivElement>(null);
+  const [formError, setFormError] = useState<{ error: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const now = Date.now();
 
@@ -197,6 +199,13 @@ export function PromotionsPage({
     heading.focus({ preventScroll: true });
     heading.scrollIntoView({ block: "center" });
   }, [editing]);
+
+  useEffect(() => {
+    const alert = formErrorRef.current;
+    if (!formError || !alert) return;
+    alert.focus({ preventScroll: true });
+    alert.scrollIntoView({ block: "center" });
+  }, [formError]);
 
   const setField = (field: keyof PromotionFormState) => (value: string) => {
     setForm((previous) => ({ ...previous, [field]: value }));
@@ -211,7 +220,8 @@ export function PromotionsPage({
   const submit = () => {
     const parsed = parseForm(form);
     if ("error" in parsed) {
-      setFormError(parsed.error);
+      // Keep each failed attempt distinct so repeating the same error returns focus to it.
+      setFormError(parsed);
       return;
     }
     setFormError(null);
@@ -310,6 +320,16 @@ export function PromotionsPage({
       <h3 ref={editorHeadingRef} tabIndex={-1} className="section-title text-[1.05rem] m-0 mt-6">
         {editingSlug ? `Edit "${editingSlug}"` : "Create promotion"}
       </h3>
+      {formError ? (
+        <Alert
+          ref={formErrorRef}
+          variant="destructive"
+          tabIndex={-1}
+          className="mt-3 focus:outline-2 focus:outline-offset-2 focus:outline-[color:var(--oc-focus-ring)]"
+        >
+          <AlertDescription>{formError.error}</AlertDescription>
+        </Alert>
+      ) : null}
       <div className="promotion-form-grid">
         <PromotionField id="promotion-slug" label="Slug *">
           <Input
@@ -435,9 +455,6 @@ export function PromotionsPage({
           />
         </PromotionField>
       </div>
-      {formError ? (
-        <p className="section-subtitle m-0 mt-3 text-status-error-fg">{formError}</p>
-      ) : null}
       <div className="mt-4 flex items-center gap-2">
         <Button type="button" onClick={submit} disabled={submitting}>
           {editingSlug ? "Save changes" : "Create draft"}
