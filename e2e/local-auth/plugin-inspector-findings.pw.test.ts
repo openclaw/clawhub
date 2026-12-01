@@ -144,7 +144,12 @@ function localPackageApiUrl(error: string) {
   return error.match(LOCAL_PACKAGE_API_URL_PATTERN)?.[0] ?? null;
 }
 
-async function expectHealthyInspectorPage(page: Page, errors: string[]) {
+async function expectHealthyInspectorPage(page: Page, errors: string[], unscopedName?: string) {
+  // Publisher routes try the exact @owner/name first. Only that specific 404 is
+  // expected after the caller verifies the unscoped fixture rendered successfully.
+  const scopedMiss = unscopedName
+    ? `console:Failed to load resource: the server responded with a status of 404 (Not Found) @ ${process.env.VITE_CONVEX_SITE_URL}/api/v1/packages/${encodeURIComponent(`@local-admin/${unscopedName}`)}`
+    : undefined;
   const expectedTransientTimeouts = [
     "CONVEX Q(packages:canDeleteVersions)",
     "CONVEX Q(packages:getActivityTrendForName)",
@@ -218,6 +223,7 @@ async function expectHealthyInspectorPage(page: Page, errors: string[]) {
               "console:Failed to load resource: the server responded with a status of 404 (Not Found)",
             ))
         ) &&
+        error !== scopedMiss &&
         !shouldIgnoreLocalPackageApiFetchFailure(error),
     ),
   );
@@ -425,11 +431,13 @@ test("plugin publish stays private until mocked TruffleHog and ClawScan pass", a
     })
     .toBe(true);
 
-  await page.goto(buildPluginDetailHref(name), { waitUntil: "domcontentloaded" });
+  await page.goto(buildPluginDetailHref(name, { ownerHandle: "local-admin" }), {
+    waitUntil: "domcontentloaded",
+  });
   await waitForHydration(page);
   await recoverFromTransientErrorScreen(page);
   await expect(publishedDetailTitle(page)).toHaveText(displayName, { timeout: 30_000 });
-  await expectHealthyInspectorPage(page, errors);
+  await expectHealthyInspectorPage(page, errors, name);
 });
 
 test("malicious ClawScan verdict keeps a staged plugin private", async ({
@@ -640,5 +648,5 @@ test("plugin publish rejects missing entrypoints and publishes warning findings"
     contentType: "application/json",
   });
 
-  await expectHealthyInspectorPage(page, errors);
+  await expectHealthyInspectorPage(page, errors, warningName);
 });

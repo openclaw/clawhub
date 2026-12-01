@@ -42,7 +42,7 @@ test("staff reviews Featured slots, pending reservations and the empty catalog w
         env: process.env,
       })
     ).stdout,
-  ) as { actorUserId: string; pluginIds: string[]; skillIds: string[] };
+  ) as { actorUserId: string; ownerHandle: string; pluginIds: string[]; skillIds: string[] };
   expect(seed.pluginIds).toHaveLength(20);
   expect(seed.skillIds).toHaveLength(20);
   const before = await current();
@@ -65,7 +65,7 @@ test("staff reviews Featured slots, pending reservations and the empty catalog w
     await selected.evaluateAll((links) => links.map((link) => link.getAttribute("href"))),
   ).toEqual(
     [0, 1, 2, 3, 4, 6, 5, 7, 8, 9, 10, 11, 12].map(
-      (index) => `/plugins/${seed.pluginIds[index].slice("plugin:".length)}`,
+      (index) => `/${seed.ownerHandle}/plugins/${seed.pluginIds[index].slice("plugin:".length)}`,
     ),
   );
   await expect(
