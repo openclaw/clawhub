@@ -3,6 +3,7 @@ import { Binoculars, CloudOff, Download, Loader2, Moon, Plus, X } from "lucide-r
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../convex/_generated/api";
 import { convexHttp } from "../convex/client";
+import { hasOfficialBadge } from "../lib/badges";
 import { CATALOG_TABS } from "../lib/catalogTabs";
 import { PLUGIN_CATEGORIES, SKILL_CATEGORIES } from "../lib/categories";
 import {
@@ -184,7 +185,7 @@ function HomeListingPluginRow({
           {plugin.ownerHandle ? (
             <span className="home-v2-listing-row-by">@{plugin.ownerHandle}</span>
           ) : null}
-          {plugin.isOfficial ? <OfficialBadge /> : null}
+          {hasOfficialBadge(plugin.isOfficial, plugin.ownerOfficial) ? <OfficialBadge /> : null}
         </div>
         <p className="home-v2-listing-row-summary">
           {truncateText(plugin.summary || "Gateway plugin for OpenClaw workflows.", 80)}

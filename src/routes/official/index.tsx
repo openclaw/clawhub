@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import type { FunctionReturnType } from "convex/server";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import {
@@ -11,55 +12,54 @@ import {
   useBrowseSearchDisclosure,
 } from "../../components/BrowseControls";
 import { PublisherListItem } from "../../components/PublisherListItem";
-import { Button } from "../../components/ui/button";
 import { convexHttp } from "../../convex/client";
-import type { PublicPublisherListItem } from "../../lib/publicUser";
 import { getClawHubSiteUrl, SITE_NAME } from "../../lib/site";
-import { useLoadMoreObserver } from "../../lib/useLoadMoreObserver";
 
 type OfficialSearchState = {
   q?: string;
 };
 
-type OfficialLoaderResult = {
-  page: PublicPublisherListItem[];
-  counts: {
-    all: number;
-    organizations: number;
-    individuals: number;
-  };
-  globalCounts?: {
-    all: number;
-    organizations: number;
-    individuals: number;
-  };
-  continueCursor: string;
-  isDone: boolean;
-};
+async function loadOfficialOrganizations() {
+  const capabilities = await convexHttp.query(api.rolloutCapabilities.getPublicCapabilities, {});
+  if (capabilities.catalogDiscovery?.officialOrganizationDirectory === true) {
+    return convexHttp.query(api.publishers.listOfficialOrganizations, {});
+  }
 
-const PUBLISHER_PAGE_SIZE = 25;
-
-async function loadOfficialOrganizationsPage({
-  cursor,
-  query,
-}: {
-  cursor: string | null;
-  query?: string;
-}): Promise<OfficialLoaderResult> {
-  return (await convexHttp.query(api.publishers.listPublicPage, {
-    kind: "org",
-    official: true,
-    query,
-    paginationOpts: { cursor, numItems: PUBLISHER_PAGE_SIZE },
-  })) as OfficialLoaderResult;
+  // During a frontend-first deploy only the paged API is available. Keep its
+  // Official-org filter, finish its cursor before rendering and omit previews.
+  const rows: FunctionReturnType<typeof api.publishers.listOfficialOrganizations> = [];
+  let cursor: string | null = null;
+  const seen = new Set<string>();
+  for (;;) {
+    const result: FunctionReturnType<typeof api.publishers.listPublicPage> = await convexHttp.query(
+      api.publishers.listPublicPage,
+      {
+        kind: "org",
+        official: true,
+        paginationOpts: { cursor, numItems: 50 },
+      },
+    );
+    for (const { _id, kind, handle, displayName, image, bio, stats } of result.page) {
+      rows.push({
+        _id,
+        kind,
+        handle,
+        displayName,
+        image,
+        bio,
+        stats: { skills: stats.skills, packages: stats.packages, downloads: stats.downloads },
+      });
+    }
+    if (result.isDone) return rows;
+    cursor = result.continueCursor;
+    if (!cursor || seen.has(cursor)) throw new Error("Official directory cursor did not advance");
+    seen.add(cursor);
+  }
 }
 
 export const Route = createFileRoute("/official/")({
   validateSearch: (search): OfficialSearchState => ({
     q: typeof search.q === "string" && search.q.trim() ? search.q.trim() : undefined,
-  }),
-  loaderDeps: ({ search }) => ({
-    q: search.q,
   }),
   head: () => {
     const siteUrl = getClawHubSiteUrl();
@@ -85,39 +85,28 @@ export const Route = createFileRoute("/official/")({
       ],
     };
   },
-  loader: async ({ deps }): Promise<OfficialLoaderResult> =>
-    await loadOfficialOrganizationsPage({
-      cursor: null,
-      query: deps.q,
-    }),
+  loader: loadOfficialOrganizations,
   component: OfficialIndex,
 });
 
 function OfficialIndex() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const result = Route.useLoaderData() as OfficialLoaderResult;
+  const organizations = Route.useLoaderData();
   const [query, setQuery] = useState(search.q ?? "");
-  const [{ publishers, nextCursor, isLoadingMore }, setPagination] = useState({
-    publishers: result.page,
-    nextCursor: result.isDone ? null : result.continueCursor,
-    isLoadingMore: false,
-  });
-  const loadMoreRequestRef = useRef<symbol | null>(null);
+  const needle = search.q?.toLowerCase();
+  const publishers = needle
+    ? organizations.filter(({ displayName, handle, bio }) =>
+        `${displayName} ${handle} ${bio ?? ""}`.toLowerCase().includes(needle),
+      )
+    : organizations;
   const searchInputRef = useRef<HTMLInputElement>(null);
   const searchNavigateTimer = useRef<number>(0);
-  const canLoadMore = Boolean(nextCursor);
 
   useEffect(() => {
     window.clearTimeout(searchNavigateTimer.current);
     setQuery(search.q ?? "");
-    loadMoreRequestRef.current = null;
-    setPagination({
-      publishers: result.page,
-      nextCursor: result.isDone ? null : result.continueCursor,
-      isLoadingMore: false,
-    });
-  }, [result, search.q]);
+  }, [search.q]);
 
   useEffect(() => {
     return () => window.clearTimeout(searchNavigateTimer.current);
@@ -170,32 +159,6 @@ function OfficialIndex() {
     onClear: handleClearQuery,
     inputRef: searchInputRef,
   });
-
-  const loadMore = useCallback(async () => {
-    if (!nextCursor || loadMoreRequestRef.current) return;
-    const request = Symbol();
-    loadMoreRequestRef.current = request;
-    setPagination((previous) => ({ ...previous, isLoadingMore: true }));
-    try {
-      const page = await loadOfficialOrganizationsPage({
-        cursor: nextCursor,
-        query: search.q,
-      });
-      if (loadMoreRequestRef.current !== request) return;
-      setPagination((previous) => ({
-        ...previous,
-        publishers: [...previous.publishers, ...page.page],
-        nextCursor: page.isDone ? null : page.continueCursor,
-      }));
-    } finally {
-      if (loadMoreRequestRef.current === request) {
-        loadMoreRequestRef.current = null;
-        setPagination((previous) => ({ ...previous, isLoadingMore: false }));
-      }
-    }
-  }, [nextCursor, search.q]);
-
-  const loadMoreRef = useLoadMoreObserver(canLoadMore, loadMore);
 
   return (
     <main className="browse-page browse-page-borderless-header official-browse-page">
@@ -252,13 +215,6 @@ function OfficialIndex() {
               </div>
             </div>
           )}
-          {canLoadMore || isLoadingMore ? (
-            <div ref={loadMoreRef} className="card mt-4 flex justify-center">
-              <Button type="button" onClick={loadMore} disabled={isLoadingMore}>
-                {isLoadingMore ? "Loading..." : "Load more"}
-              </Button>
-            </div>
-          ) : null}
         </div>
       </div>
     </main>

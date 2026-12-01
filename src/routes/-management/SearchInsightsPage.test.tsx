@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SearchInsightReport } from "../../../convex/lib/searchInsights";
 import { SearchInsightsPage } from "./SearchInsightsPage";
@@ -76,6 +76,15 @@ const report: SearchInsightReport = {
 };
 
 describe("SearchInsightsPage", () => {
+  it("puts the search demand table in a named keyboard scroll region", async () => {
+    getReport.mockResolvedValue(report);
+    render(<SearchInsightsPage />);
+
+    const region = await screen.findByRole("region", { name: "Search demand results" });
+    expect(region.tabIndex).toBe(0);
+    expect(within(region).getByRole("table")).toBeTruthy();
+  });
+
   it("shows adoption candidates with no search demand and clears them when a catalog load fails", async () => {
     getReport.mockResolvedValue({ ...report, totalSearches7d: 0 });
     getRecommendations
@@ -160,6 +169,7 @@ describe("SearchInsightsPage", () => {
     expect(screen.getByText(/Slot 9 · Metered ClawHub downloads/)).toBeTruthy();
     expect(screen.getByText(/do not establish demand for an individual artifact/)).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Search demand results" })).toBeNull();
     fireEvent.change(screen.getByRole("combobox", { name: "Catalog" }), {
       target: { value: "skill" },
     });

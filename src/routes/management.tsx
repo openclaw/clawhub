@@ -2,6 +2,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useAction, useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import {
   AlertTriangle,
+  ChevronDown,
   ChevronRight,
   ClipboardList,
   Download,
@@ -12,10 +13,11 @@ import {
   UserRound,
   Wrench,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { api } from "../../convex/_generated/api";
 import type { Doc, Id } from "../../convex/_generated/dataModel";
+import { SignInPrompt } from "../components/SignInPrompt";
 import { ManagementSkeleton } from "../components/skeletons/ProtectedPageSkeletons";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
@@ -68,7 +70,7 @@ import { PromotionsPage } from "./-management/PromotionsPage";
 import { RecentPushesPage } from "./-management/RecentPushesPage";
 import { ReportsPage } from "./-management/ReportsPage";
 import { SearchInsightsPage } from "./-management/SearchInsightsPage";
-import { SkillsPage } from "./-management/SkillsPage";
+import { SkillsPage, useSkillActionDrafts } from "./-management/SkillsPage";
 import { UsersPage } from "./-management/UsersPage";
 
 const MANAGEMENT_VIEWS = new Set<string>(Object.keys(MANAGEMENT_VIEW_LABELS));
@@ -209,7 +211,7 @@ export const Route = createFileRoute("/management")({
 });
 
 export function Management() {
-  const { isLoading: isAuthLoading, me } = useAuthStatus();
+  const { isAuthenticated, isLoading: isAuthLoading, me } = useAuthStatus();
   const search = Route.useSearch();
   const navigate = useNavigate();
   const staff = isModerator(me);
@@ -287,8 +289,6 @@ export function Management() {
     api.publisherAbuseTemporalScan.cancelPublisherAbuseSignalScan,
   );
 
-  const [selectedDuplicate, setSelectedDuplicate] = useState("");
-  const [selectedOwner, setSelectedOwner] = useState<Id<"users"> | "">("");
   const [reportSearch, setReportSearch] = useState("");
   const [reportSearchDebounced, setReportSearchDebounced] = useState("");
   const [userSearch, setUserSearch] = useState("");
@@ -350,6 +350,8 @@ export function Management() {
 
   const selectedOwnerUserId = selectedSkill?.skill?.ownerUserId ?? null;
   const selectedCanonicalSlug = selectedSkill?.canonical?.skill?.slug ?? "";
+  const { selectedDuplicate, setSelectedDuplicate, selectedOwner, setSelectedOwner } =
+    useSkillActionDrafts(selectedSkillId, selectedCanonicalSlug, selectedOwnerUserId);
   const publisherAbuseDashboardFallbackItems = useMemo(
     () =>
       publisherAbuseDashboard
@@ -379,12 +381,6 @@ export function Management() {
     () => filterPublisherAbuseSignals(publisherAbuseSignalItems, publisherAbuseSearch),
     [publisherAbuseSignalItems, publisherAbuseSearch],
   );
-
-  useEffect(() => {
-    if (!selectedSkillId || !selectedOwnerUserId) return;
-    setSelectedDuplicate(selectedCanonicalSlug);
-    setSelectedOwner(selectedOwnerUserId);
-  }, [selectedCanonicalSlug, selectedOwnerUserId, selectedSkillId]);
 
   useEffect(() => {
     setPluginSearch(selectedPluginName ?? "");
@@ -441,10 +437,21 @@ export function Management() {
   }
 
   if (!staff) {
-    return (
-      <main className="section">
-        <Card>Management only.</Card>
-      </main>
+    return isAuthenticated ? (
+      <SignInPrompt
+        title="Management is for ClawHub staff"
+        description="Your account doesn't have access to this page."
+        action={
+          <Button asChild variant="outline" className="w-full sm:w-auto">
+            <Link to="/">Back to ClawHub</Link>
+          </Button>
+        }
+      />
+    ) : (
+      <SignInPrompt
+        title="Sign in to access management"
+        description="Use your GitHub account with ClawHub staff access."
+      />
     );
   }
 
@@ -879,27 +886,19 @@ export function Management() {
             skillSearch={skillSearch}
             staff={staff}
             onBanUser={requestBanUser}
-            onChangeOwner={(skillId, ownerUserId) => {
-              void changeOwner({ skillId, ownerUserId });
-            }}
+            onChangeOwner={(skillId, ownerUserId) => changeOwner({ skillId, ownerUserId })}
             onChangeOwnerSearch={setOwnerSearch}
             onChangeSelectedDuplicate={setSelectedDuplicate}
             onChangeSelectedOwner={setSelectedOwner}
             onChangeSkillSearch={setSkillSearch}
             onHardDeleteSkill={requestHardDeleteSkill}
             onManageSkill={manageSkill}
-            onSetBatch={(skillId, batch) => {
-              void setBatch({ skillId, batch });
-            }}
-            onSetDeprecatedBadge={(skillId, deprecated) => {
-              void setDeprecatedBadge({ skillId, deprecated });
-            }}
-            onSetDuplicate={(skillId, canonicalSlug) => {
-              void setDuplicate({ skillId, canonicalSlug });
-            }}
-            onSetOfficialBadge={(skillId, official) => {
-              void setOfficialBadge({ skillId, official });
-            }}
+            onSetBatch={(skillId, batch) => setBatch({ skillId, batch })}
+            onSetDeprecatedBadge={(skillId, deprecated) =>
+              setDeprecatedBadge({ skillId, deprecated })
+            }
+            onSetDuplicate={(skillId, canonicalSlug) => setDuplicate({ skillId, canonicalSlug })}
+            onSetOfficialBadge={(skillId, official) => setOfficialBadge({ skillId, official })}
             onToggleSkillHidden={requestToggleSkillHidden}
           />
         ) : null}
@@ -940,9 +939,7 @@ export function Management() {
             userEmptyLabel={userEmptyLabel}
             onBanUser={requestBanUser}
             onChangeSearch={setUserSearch}
-            onSetRole={(userId, role) => {
-              void setRole({ userId, role });
-            }}
+            onSetRole={(userId, role) => setRole({ userId, role })}
             onUnbanUser={requestUnbanUser}
           />
         ) : null}
@@ -1030,108 +1027,101 @@ function ManagementSidebar({
   reportCount?: number;
   userCount?: number;
 }) {
+  const [open, setOpen] = useState(false);
+  const linksId = useId();
+  const pickerRef = useRef<HTMLButtonElement>(null);
+
+  function closePicker() {
+    setOpen(false);
+    pickerRef.current?.focus();
+  }
+
+  function sectionLink(view: ManagementView, icon: ReactNode, badge?: string) {
+    const active = activeView === view;
+    return (
+      <Link
+        className={active ? "management-sidebar-link is-active" : "management-sidebar-link"}
+        to="/management"
+        search={{ view, skill: undefined, plugin: undefined }}
+        activeOptions={{ exact: true }}
+        aria-current={active ? "page" : undefined}
+        onClick={(event) => {
+          // Keep modified clicks native, including opening a section in a new tab.
+          if (
+            open &&
+            !event.defaultPrevented &&
+            event.button === 0 &&
+            !event.altKey &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.shiftKey
+          ) {
+            closePicker();
+          }
+        }}
+      >
+        {icon}
+        <span>{MANAGEMENT_VIEW_LABELS[view]}</span>
+        {badge ? <small>{badge}</small> : null}
+      </Link>
+    );
+  }
+
   return (
     <aside className="management-sidebar">
-      <nav aria-label="Management sections">
-        <div className="management-sidebar-heading">Management</div>
-        <div className="management-sidebar-section-title">Review</div>
-        <div className="management-sidebar-group">
-          <ManagementSidebarLink
-            active={activeView === "abuse"}
-            badge={queueBadge(abuseCount)}
-            icon={<AlertTriangle size={15} />}
-            view="abuse"
-          />
-          <ManagementSidebarLink
-            active={activeView === "reports"}
-            badge={queueBadge(reportCount)}
-            icon={<ClipboardList size={15} />}
-            view="reports"
-          />
-        </div>
+      <nav
+        aria-label="Management sections"
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || !open) return;
+          event.preventDefault();
+          event.stopPropagation();
+          closePicker();
+        }}
+      >
+        <button
+          ref={pickerRef}
+          type="button"
+          className="management-sidebar-picker"
+          aria-controls={linksId}
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          <span className="management-sidebar-picker-section">Management section</span>{" "}
+          <strong>{MANAGEMENT_VIEW_LABELS[activeView]}</strong>
+          <ChevronDown size={16} aria-hidden="true" />
+        </button>
+        <div className="management-sidebar-links" id={linksId}>
+          <div className="management-sidebar-heading">Management</div>
+          <div className="management-sidebar-section-title">Review</div>
+          <div className="management-sidebar-group">
+            {sectionLink("abuse", <AlertTriangle size={15} />, queueBadge(abuseCount))}
+            {sectionLink("reports", <ClipboardList size={15} />, queueBadge(reportCount))}
+          </div>
 
-        <div className="management-sidebar-section-title">Queues</div>
-        <div className="management-sidebar-group">
-          <ManagementSidebarLink
-            active={activeView === "duplicates"}
-            badge={queueBadge(duplicateCount)}
-            icon={<PackageSearch size={15} />}
-            view="duplicates"
-          />
-          <ManagementSidebarLink
-            active={activeView === "recent"}
-            badge={queueBadge(recentCount)}
-            icon={<GitBranch size={15} />}
-            view="recent"
-          />
-        </div>
+          <div className="management-sidebar-section-title">Queues</div>
+          <div className="management-sidebar-group">
+            {sectionLink("duplicates", <PackageSearch size={15} />, queueBadge(duplicateCount))}
+            {sectionLink("recent", <GitBranch size={15} />, queueBadge(recentCount))}
+          </div>
 
-        <div className="management-sidebar-section-title">Staff tools</div>
-        {admin ? (
-          <ManagementSidebarLink
-            active={activeView === "downloads"}
-            icon={<Download size={15} />}
-            view="downloads"
-          />
-        ) : null}
-        <ManagementSidebarLink
-          active={activeView === "search-insights"}
-          icon={<PackageSearch size={15} />}
-          view="search-insights"
-        />
-        <div className="management-sidebar-group">
-          {admin ? (
-            <ManagementSidebarLink
-              active={activeView === "users"}
-              badge={userCount === undefined ? undefined : formatWholeNumber(userCount)}
-              icon={<UserRound size={15} />}
-              view="users"
-            />
-          ) : null}
-          <ManagementSidebarLink
-            active={activeView === "skills"}
-            icon={<Wrench size={15} />}
-            view="skills"
-          />
-          <ManagementSidebarLink
-            active={activeView === "plugins"}
-            icon={<Plug size={15} />}
-            view="plugins"
-          />
-          {admin ? (
-            <ManagementSidebarLink
-              active={activeView === "promotions"}
-              icon={<Megaphone size={15} />}
-              view="promotions"
-            />
-          ) : null}
+          <div className="management-sidebar-section-title">Staff tools</div>
+          {admin ? sectionLink("downloads", <Download size={15} />) : null}
+          {sectionLink("search-insights", <PackageSearch size={15} />)}
+          <div className="management-sidebar-group">
+            {admin
+              ? sectionLink(
+                  "users",
+                  <UserRound size={15} />,
+                  userCount === undefined ? undefined : formatWholeNumber(userCount),
+                )
+              : null}
+            {sectionLink("skills", <Wrench size={15} />)}
+            {sectionLink("plugins", <Plug size={15} />)}
+            {admin ? sectionLink("promotions", <Megaphone size={15} />) : null}
+          </div>
         </div>
       </nav>
     </aside>
-  );
-}
-
-function ManagementSidebarLink({
-  active,
-  badge,
-  icon,
-  view,
-}: {
-  active: boolean;
-  badge?: string;
-  icon: ReactNode;
-  view: ManagementView;
-}) {
-  return (
-    <Link
-      className={active ? "management-sidebar-link is-active" : "management-sidebar-link"}
-      to="/management"
-      search={{ view, skill: undefined, plugin: undefined }}
-    >
-      {icon}
-      <span>{MANAGEMENT_VIEW_LABELS[view]}</span>
-      {badge ? <small>{badge}</small> : null}
-    </Link>
   );
 }
 

@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { ConvexError } from "convex/values";
 import { beforeEach, expect, it, vi } from "vitest";
 import { FeaturedEditorial } from "./FeaturedEditorial";
 const { save, current } = vi.hoisted(() => ({ save: vi.fn(), current: { revision: 3 } }));
@@ -66,13 +67,35 @@ it("preserves the editor and visibly refuses a concurrent revision overwrite", a
   ).toMatch(/saved choices are revision 4/);
   expect(save).not.toHaveBeenCalled();
 });
-it("retains a failed save for correction and makes the outcome visible", async () => {
-  save.mockRejectedValue(new Error("Duplicate plugin identity"));
+it("focuses a readable rejection beside Save and preserves the draft for correction", async () => {
+  save
+    .mockRejectedValueOnce(new ConvexError("Use a unique plugin name in each slot."))
+    .mockResolvedValueOnce({ revision: 4 });
   render(<FeaturedEditorial artifactKind="plugin" />);
   fireEvent.click(screen.getByRole("button", { name: "Edit editorial choices" }));
-  fireEvent.click(screen.getByRole("button", { name: "Save editorial choices" }));
-  await waitFor(() =>
-    expect(screen.getByRole("alert").textContent).toContain("Duplicate plugin identity"),
+  const name = screen.getByLabelText<HTMLInputElement>("Plugin name");
+  const reason = screen.getByLabelText<HTMLTextAreaElement>("Editorial reason");
+  const revisedReason = "Keep my revised rationale";
+  const submit = screen.getByRole("button", { name: "Save editorial choices" });
+  fireEvent.change(name, { target: { value: "duplicate" } });
+  fireEvent.change(reason, { target: { value: revisedReason } });
+  fireEvent.click(submit);
+
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toBe(
+    "Could not save editorial choices. Use a unique plugin name in each slot.",
   );
-  expect((screen.getByLabelText("Plugin name") as HTMLInputElement).value).toBe("pending");
+  expect(document.activeElement).toBe(alert);
+  expect(alert.parentElement?.contains(submit)).toBe(true);
+  expect(name.value).toBe("duplicate");
+  expect(reason.value).toBe(revisedReason);
+
+  fireEvent.change(name, { target: { value: "corrected" } });
+  fireEvent.click(submit);
+  await screen.findByText(/Public Featured has not changed/);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(save).toHaveBeenNthCalledWith(2, {
+    expectedRevision: 3,
+    items: [{ ...editorial[0], id: "plugin:corrected", name: "corrected", reason: revisedReason }],
+  });
 });

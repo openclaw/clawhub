@@ -338,7 +338,15 @@ async function officialSkillTarget(ctx: DbCtx, skill: Doc<"skills"> | null) {
     .query("skillBadges")
     .withIndex("by_skill_kind", (q) => q.eq("skillId", skill._id).eq("kind", "official"))
     .first();
-  if (!badge && !(await isOfficialPublisher(ctx, owner))) return null;
+  if (
+    !badge &&
+    !(
+      owner.kind === "org" &&
+      skill.ownerPublisherId === owner._id &&
+      (await isOfficialPublisher(ctx, owner))
+    )
+  )
+    return null;
   return { kind: "skill" as const, ownerHandle: owner.handle, slug: skill.slug };
 }
 

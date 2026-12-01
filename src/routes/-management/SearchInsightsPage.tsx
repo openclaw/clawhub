@@ -313,7 +313,11 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
             <FeaturedRecommendations report={intelligence} />
           ) : (
             <>
-              <div className="search-insights-table-wrap">
+              <section
+                className="search-insights-table-wrap"
+                aria-label="Search demand results"
+                tabIndex={0}
+              >
                 <table className="search-insights-table">
                   <thead>
                     <tr>
@@ -380,7 +384,7 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </section>
               {!rows?.length ? (
                 <p role="status">
                   No matching search demand yet. Collection starts with manually entered searches;

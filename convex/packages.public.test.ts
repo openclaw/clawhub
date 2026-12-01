@@ -3863,15 +3863,15 @@ describe("packages public queries", () => {
 
   it.each([
     {
-      name: "uses a family-and-official installs index for official plugin pages",
+      name: "uses the full family installs index for inherited Official plugin pages",
       sort: "installs",
-      indexName: "by_active_family_official_installs",
+      indexName: "by_active_family_installs",
       stats: { downloads: 100, installs: 200, stars: 0, versions: 1 },
     },
     {
-      name: "uses a family-and-official downloads index for official plugin pages",
+      name: "uses the full family downloads index for inherited Official plugin pages",
       sort: "downloads",
-      indexName: "by_active_family_official_downloads",
+      indexName: "by_active_family_downloads",
       stats: { downloads: 200, installs: 100, stars: 0, versions: 1 },
     },
   ] as const)("$name", async ({ sort, indexName, stats }) => {
@@ -3912,7 +3912,6 @@ describe("packages public queries", () => {
         filters: [
           { field: "softDeletedAt", value: undefined },
           { field: "family", value: "code-plugin" },
-          { field: "isOfficial", value: true },
         ],
       },
     ]);
@@ -4027,7 +4026,7 @@ describe("packages public queries", () => {
     expect(paginate).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps new official downloads cursors on the family-and-official index", async () => {
+  it("keeps new Official downloads cursors on the full family index", async () => {
     const { ctx, indexNames } = makeDigestCtx({
       packagePages: [
         {
@@ -4078,10 +4077,7 @@ describe("packages public queries", () => {
 
     expect(first.page.map((entry) => entry.name)).toEqual(["official-code-plugin-1"]);
     expect(second.page.map((entry) => entry.name)).toEqual(["official-code-plugin-2"]);
-    expect(indexNames).toEqual([
-      "by_active_family_official_downloads",
-      "by_active_family_official_downloads",
-    ]);
+    expect(indexNames).toEqual(["by_active_family_downloads", "by_active_family_downloads"]);
   });
 
   it("keeps legacy official downloads cursors on the family downloads index", async () => {
@@ -5050,7 +5046,7 @@ describe("packages public queries", () => {
     expect(result.page.map((entry) => entry.name)).toEqual(["official-demo"]);
   });
 
-  it("uses the official index for official-only listings without a family filter", async () => {
+  it("walks current packages for Official-only listings without a family filter", async () => {
     const { ctx, indexNames, paginate } = makeDigestCtx({
       pages: [
         {
@@ -5067,7 +5063,7 @@ describe("packages public queries", () => {
     });
 
     expect(result.page.map((entry) => entry.name)).toEqual(["official-late"]);
-    expect(indexNames).toEqual(["by_active_official_updated"]);
+    expect(indexNames).toEqual(["by_active_updated"]);
     expect(paginate).toHaveBeenCalledTimes(1);
   });
 
@@ -5823,7 +5819,7 @@ describe("packages public queries", () => {
     expect(indexNames).toEqual(["by_active_channel_category_downloads"]);
   });
 
-  it("uses family-aware official category sort indexes for official-first sources", async () => {
+  it("uses a family-aware category sort index without excluding inherited Official results", async () => {
     const { ctx, indexNames } = makeDigestCtx({
       categoryPages: [
         {
@@ -5849,7 +5845,7 @@ describe("packages public queries", () => {
       paginationOpts: { cursor: null, numItems: 10 },
     });
 
-    expect(indexNames).toEqual(["by_active_family_official_category_installs"]);
+    expect(indexNames).toEqual(["by_active_family_category_installs"]);
   });
 
   it("resumes legacy category digest cursors on the updated index", async () => {
@@ -6313,7 +6309,7 @@ describe("packages public queries", () => {
     expect(result.isDone).toBe(false);
     expect(result.continueCursor).toMatch(/^pkgofficialfirst:/);
     expect(paginate).not.toHaveBeenCalled();
-    expect(take).toHaveBeenCalledTimes(2);
+    expect(take).toHaveBeenCalledTimes(1);
     expect(take).toHaveBeenCalledWith(200);
   });
 
@@ -6455,7 +6451,7 @@ describe("packages public queries", () => {
     },
   );
 
-  it("checks official-first category community availability without a second paginate", async () => {
+  it("keeps an Official-first continuation without a second paginate", async () => {
     const officialDigest = makeDigest("official-security", {
       isOfficial: true,
       pluginCategory: "security",
@@ -6488,7 +6484,7 @@ describe("packages public queries", () => {
     expect(result.isDone).toBe(false);
     expect(result.continueCursor).toMatch(/^pkgofficialfirst:/);
     expect(paginate).not.toHaveBeenCalled();
-    expect(take).toHaveBeenCalledTimes(2);
+    expect(take).toHaveBeenCalledTimes(1);
   });
 
   it("uses plugin category digests for category-filtered search", async () => {
@@ -7128,7 +7124,7 @@ describe("packages public queries", () => {
     expect(take).toHaveBeenCalledWith(200);
   });
 
-  it("uses the official index for no-family official search filters", async () => {
+  it("recalls explicit endorsements and scans current ownership for Official search", async () => {
     const { ctx, indexNames } = makeDigestCtx({
       pages: [
         {
@@ -7147,9 +7143,10 @@ describe("packages public queries", () => {
 
     expect(result.map((entry) => entry.package.name)).toEqual(["official-demo"]);
     expect(indexNames).toEqual([
-      "by_active_topic_updated",
-      "by_active_topic_updated",
       "by_active_official_updated",
+      "by_active_topic_updated",
+      "by_active_topic_updated",
+      "by_active_updated",
     ]);
   });
 
@@ -7178,7 +7175,7 @@ describe("packages public queries", () => {
     ]);
   });
 
-  it("uses the combined channel and official index when both filters are set", async () => {
+  it("recalls explicit endorsements without treating the channel as the badge filter", async () => {
     const { ctx, indexNames } = makeDigestCtx({
       pages: [
         {
@@ -7203,9 +7200,10 @@ describe("packages public queries", () => {
 
     expect(result.map((entry) => entry.package.name)).toEqual(["official-community-demo"]);
     expect(indexNames).toEqual([
-      "by_active_topic_updated",
-      "by_active_topic_updated",
       "by_active_channel_official_updated",
+      "by_active_topic_updated",
+      "by_active_topic_updated",
+      "by_active_channel_updated",
     ]);
   });
 
@@ -16656,6 +16654,7 @@ describe("packages public queries", () => {
           return null;
         }),
         query: vi.fn((table: string) => {
+          if (table === "officialPublishers") return indexedUnique(() => null);
           if (table !== "packages") throw new Error(`Unexpected table ${table}`);
           return indexedUnique(() => makePackageDoc({ scanStatus: "pending" }));
         }),
@@ -16679,6 +16678,7 @@ describe("packages public queries", () => {
             return null;
           }),
           query: vi.fn((table: string) => {
+            if (table === "officialPublishers") return indexedUnique(() => null);
             if (table !== "packages") throw new Error(`Unexpected table ${table}`);
             return indexedUnique(() =>
               makePackageDoc({

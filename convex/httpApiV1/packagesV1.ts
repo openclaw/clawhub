@@ -48,6 +48,7 @@ import type { ActionCtx } from "../_generated/server";
 import { buildDownloadMetricArgs, getDownloadIdentity } from "../downloadMetrics";
 import { getOptionalActiveAuthUserIdFromAction } from "../lib/access";
 import { getOptionalApiTokenUserId, requireApiTokenUser } from "../lib/apiTokenAuth";
+import { isEffectivelyOfficialSkill, isSkillOfficial } from "../lib/badges";
 import {
   PLUGIN_CATALOG_CURSOR_PREFIX,
   type CatalogSearchEntry,
@@ -325,6 +326,9 @@ const LEGACY_PLUGIN_CATEGORY_FILTER_ALIASES = {
   deployment: "gateway",
   "dev-tools": "runtime",
 } as const satisfies Record<string, PluginCategorySlug>;
+// Sparse live-badge filters return continuations rather than draining the whole
+// registry inside one public HTTP action.
+const MAX_OFFICIAL_FILTER_PAGES_PER_SOURCE = 5;
 const MAX_PLUGIN_EXPORT_FILE_COUNT = 10_000;
 const MAX_PLUGIN_EXPORT_PAGE_LIMIT = 250;
 const DEFAULT_PLUGIN_EXPORT_PAGE_LIMIT = 250;
@@ -482,7 +486,7 @@ type SkillPackageDocLike = {
   stats?: unknown;
   createdAt: number;
   updatedAt: number;
-  badges?: { official?: unknown };
+  badges?: Doc<"skills">["badges"];
 };
 
 type SkillVersionLike = {
@@ -845,14 +849,15 @@ async function resolveSkillTags(
   return resolved.tags;
 }
 
-function isSkillOfficial(skill: SkillPackageDocLike) {
-  return Boolean(skill.badges?.official);
-}
+type SkillPackageOwner = Pick<
+  PublicPublisher,
+  "kind" | "handle" | "displayName" | "image" | "official"
+>;
 
 function toSkillPackageDetail(
   skill: SkillPackageDocLike,
   latestVersion: SkillVersionLike | null,
-  owner: { handle?: string; displayName?: string; image?: string } | null,
+  owner: SkillPackageOwner | null,
   resolvedTags: Record<string, string>,
 ) {
   return {
@@ -862,7 +867,7 @@ function toSkillPackageDetail(
       family: "skill" as const,
       runtimeId: null,
       channel: isSkillOfficial(skill) ? ("official" as const) : ("community" as const),
-      isOfficial: isSkillOfficial(skill),
+      isOfficial: isEffectivelyOfficialSkill(skill, owner),
       summary: skill.summary ?? null,
       topics: skill.topics,
       ownerHandle: owner?.handle ?? null,
@@ -878,6 +883,7 @@ function toSkillPackageDetail(
           handle: owner.handle ?? null,
           displayName: owner.displayName ?? null,
           image: owner.image ?? null,
+          ...(owner.official ? { official: true } : {}),
         }
       : null,
   };
@@ -1287,6 +1293,8 @@ async function listPackages(
     const skillSource = initCatalogSource<CatalogListItem>(decodedCursor.skills);
     const items = await mergeCatalogSources({
       limit,
+      maxPagesPerSource:
+        typeof isOfficial.value === "boolean" ? MAX_OFFICIAL_FILTER_PAGES_PER_SOURCE : undefined,
       left: {
         source: packageSource,
         fetchPage: async (pageCursor, numItems) => {
@@ -1507,6 +1515,10 @@ async function listPackages(
 
     const items = await mergeCatalogSources({
       limit,
+      maxPagesPerSource:
+        typeof isOfficial.value === "boolean" || officialFirst.value
+          ? MAX_OFFICIAL_FILTER_PAGES_PER_SOURCE
+          : undefined,
       left: options.pluginFamilies.includes("code-plugin")
         ? {
             source: codePluginSource,
@@ -3426,7 +3438,7 @@ async function getSkillDetailForRequest(ctx: ActionCtx, slug: string, ownerHandl
   })) as {
     skill: SkillPackageDocLike | null;
     latestVersion: SkillVersionLike | null;
-    owner: { handle?: string; displayName?: string; image?: string } | null;
+    owner: SkillPackageOwner | null;
     ambiguous?: boolean;
     ambiguousMatches?: Array<{ slug: string; ownerHandle?: string | null }>;
     moderationInfo?: {

@@ -1,7 +1,7 @@
 /* @vitest-environment jsdom */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Management, Route } from "./management";
 
@@ -11,6 +11,8 @@ const useMutationMock = vi.fn();
 const useActionMock = vi.fn();
 const convexClientMock = { query: vi.fn() };
 const navigateMock = vi.fn();
+const useAuthStatusMock = vi.fn();
+const signInMock = vi.fn();
 let searchState: Record<string, unknown> = {};
 let authUser: { _id: string; handle: string; role: "admin" | "moderator" | "user" } = {
   _id: "users:admin",
@@ -250,7 +252,9 @@ vi.mock("@tanstack/react-router", () => ({
     useSearch: () => searchState,
   }),
   Link: ({
+    "aria-current": current,
     children,
+    onClick,
     search,
     to,
   }: {
@@ -258,16 +262,27 @@ vi.mock("@tanstack/react-router", () => ({
     to: string;
     params?: Record<string, string>;
     search?: unknown;
-  }) => <a href={linkHref(to, search)}>{children}</a>,
+  } & Pick<ComponentProps<"a">, "aria-current" | "onClick">) => (
+    <a
+      aria-current={current}
+      href={linkHref(to, search)}
+      onClick={(event) => {
+        onClick?.(event);
+        event.preventDefault();
+      }}
+    >
+      {children}
+    </a>
+  ),
   useNavigate: () => navigateMock,
 }));
 
 vi.mock("../lib/useAuthStatus", () => ({
-  useAuthStatus: () => ({
-    me: authUser,
-    isAuthenticated: true,
-    isLoading: false,
-  }),
+  useAuthStatus: () => useAuthStatusMock(),
+}));
+
+vi.mock("@convex-dev/auth/react", () => ({
+  useAuthActions: () => ({ signIn: signInMock }),
 }));
 
 describe("Management", () => {
@@ -277,6 +292,12 @@ describe("Management", () => {
     useMutationMock.mockReset();
     useActionMock.mockReset();
     navigateMock.mockReset();
+    useAuthStatusMock.mockReset().mockImplementation(() => ({
+      me: authUser,
+      isAuthenticated: true,
+      isLoading: false,
+    }));
+    signInMock.mockReset().mockResolvedValue({ signingIn: true });
     searchState = {};
     authUser = {
       _id: "users:admin",
@@ -302,6 +323,37 @@ describe("Management", () => {
       if (name === "users:list") return { items: [], total: 0 };
       return undefined;
     });
+  });
+
+  it("offers GitHub sign-in with a return to the current management URL to signed-out visitors", () => {
+    useAuthStatusMock.mockReturnValue({ me: null, isAuthenticated: false, isLoading: false });
+    const previousUrl = window.location.href;
+    window.history.replaceState(null, "", "/management?view=users");
+
+    try {
+      render(<Management />);
+
+      expect(screen.getByRole("heading", { name: "Sign in to access management" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
+      expect(signInMock).toHaveBeenCalledWith("github", { redirectTo: "/management?view=users" });
+      expect(screen.queryByRole("navigation", { name: "Management sections" })).toBeNull();
+    } finally {
+      window.history.replaceState(null, "", previousUrl);
+    }
+  });
+
+  it("offers signed-in non-staff users a way back without loading staff data", () => {
+    authUser = { _id: "users:reader", handle: "reader", role: "user" };
+    searchState = { view: "users", skill: "owned-skill", plugin: "owned-plugin" };
+
+    render(<Management />);
+
+    expect(screen.getByRole("heading", { name: "Management is for ClawHub staff" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Back to ClawHub" }).getAttribute("href")).toBe("/");
+    expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Management sections" })).toBeNull();
+    expect(useQueryMock.mock.calls.every(([, args]) => args === "skip")).toBe(true);
+    expect(usePaginatedQueryMock.mock.calls.every(([, args]) => args === "skip")).toBe(true);
   });
 
   it("renders the publisher abuse review dashboard for staff", () => {
@@ -999,6 +1051,16 @@ describe("Management", () => {
     expect(screen.queryByText("Loading publisher abuse nominations…")).toBeNull();
   });
 
+  it("shows the empty Potential ban queue without a horizontally scrolling table", () => {
+    render(<Management />);
+
+    const panel = within(screen.getByRole("tabpanel", { name: /Potential ban/ }));
+    expect(panel.getByText("Queue clear")).toBeTruthy();
+    expect(panel.getByText("No publishers in this view from the latest scoring run.")).toBeTruthy();
+    expect(panel.getByText("Showing 0 of 0 nominations")).toBeTruthy();
+    expect(panel.queryByRole("table")).toBeNull();
+  });
+
   it("uses Signal-first loading placeholders on the Signals tab", () => {
     searchState = { view: "abuse", tab: "signals" };
     usePaginatedQueryMock.mockImplementation((query, args) => ({
@@ -1469,6 +1531,9 @@ describe("Management", () => {
     authUser = { ...authUser, role };
     render(<Management />);
     const nav = screen.getByRole("navigation", { name: "Management sections" });
+    fireEvent.click(
+      within(nav).getByRole("button", { name: "Management section Publisher abuse" }),
+    );
     const expectedViews = ["abuse", "reports", "duplicates", "recent"];
     if (role === "admin") expectedViews.push("downloads");
     expectedViews.push("search-insights");
@@ -1484,6 +1549,38 @@ describe("Management", () => {
         (group) => group.textContent,
       ),
     ).toEqual(["Review", "Queues", "Staff tools"]);
+  });
+
+  it("uses the resolved deep-link section and restores focus when the picker closes", () => {
+    searchState = { view: "reports", plugin: "example-plugin" };
+    render(<Management />);
+    const nav = within(screen.getByRole("navigation", { name: "Management sections" }));
+    const picker = nav.getByRole("button", { name: "Management section Plugins" });
+    const plugins = nav.getByRole("link", { name: "Plugins" });
+    const reports = nav.getByRole("link", { name: "Content reports" });
+
+    expect(picker.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      document.getElementById(picker.getAttribute("aria-controls") ?? "")?.contains(plugins),
+    ).toBe(true);
+    expect(plugins.getAttribute("aria-current")).toBe("page");
+    expect(reports.hasAttribute("aria-current")).toBe(false);
+    expect(reports.getAttribute("href")).toBe("/management?view=reports");
+
+    fireEvent.click(picker);
+    expect(picker.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(reports, { ctrlKey: true });
+    expect(picker.getAttribute("aria-expanded")).toBe("true");
+    reports.focus();
+    fireEvent.keyDown(reports, { key: "Escape" });
+    expect(picker.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(picker);
+
+    fireEvent.click(picker);
+    plugins.focus();
+    fireEvent.click(plugins);
+    expect(picker.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(picker);
   });
 
   it.each([undefined, 0, 2])("keeps queue badge visibility for count %j", (count) => {
@@ -1654,6 +1751,83 @@ describe("Management", () => {
     expect(button).toHaveProperty("disabled", true);
     fireEvent.click(button);
     expect(setAutobanEnabled).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("labels the plugin curation action for featured=%s", (featured) => {
+    searchState = { view: "plugins", plugin: "example-plugin" };
+    const setBatch = vi.fn().mockResolvedValue(undefined);
+    useMutationMock.mockImplementation((ref) =>
+      getFunctionName(ref) === "packages:setBatch" ? setBatch : vi.fn(),
+    );
+    useQueryMock.mockImplementation((ref, args) =>
+      args !== "skip" && getFunctionName(ref) === "packages:getByNameForStaff"
+        ? {
+            package: {
+              _id: "packages:example",
+              name: "example-plugin",
+              displayName: "Example",
+              family: "code-plugin",
+              channel: "community",
+              updatedAt: 1,
+            },
+            owner: { handle: "composio", kind: "org", official: true },
+            highlighted: featured ? { at: 1 } : null,
+          }
+        : undefined,
+    );
+    render(<Management />);
+    expect(screen.getByText(featured ? /^Featured \d/ : "Not featured")).toBeTruthy();
+    expect(screen.getByText("Official", { exact: true })).toBeTruthy();
+    expect(screen.getByText("community", { exact: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: featured ? "Unfeature" : "Feature" }));
+    expect(setBatch).toHaveBeenCalledWith({
+      packageId: "packages:example",
+      batch: featured ? undefined : "highlighted",
+    });
+  });
+
+  it("labels the skill lookup and submits a trimmed slug from Manage", () => {
+    searchState = { view: "skills" };
+
+    render(<Management />);
+
+    const lookup = screen.getByRole("searchbox", { name: "Skill" });
+    fireEvent.change(lookup, { target: { value: "  owned-skill  " } });
+    fireEvent.click(screen.getByRole("button", { name: /^Manage$/ }));
+
+    expect(navigateMock).toHaveBeenCalledExactlyOnceWith({
+      to: "/management",
+      search: { view: "skills", skill: "owned-skill", plugin: undefined },
+    });
+  });
+
+  it("does not navigate when submitting a blank skill lookup", () => {
+    searchState = { view: "skills" };
+
+    render(<Management />);
+
+    const lookup = screen.getByRole("searchbox", { name: "Skill" });
+    const manage = screen.getByRole("button", { name: /^Manage$/ });
+    fireEvent.change(lookup, { target: { value: "   " } });
+    expect(manage).toHaveProperty("disabled", true);
+    expect(manage).toHaveProperty("type", "submit");
+    const form = lookup.closest("form");
+    if (!form) throw new Error("Expected the skill lookup to belong to a form");
+    expect(fireEvent.submit(form)).toBe(false);
+
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it("leaves Enter during IME composition to the browser", () => {
+    searchState = { view: "skills" };
+
+    render(<Management />);
+
+    const lookup = screen.getByPlaceholderText("skill-slug");
+    fireEvent.change(lookup, { target: { value: "owned-skill" } });
+    expect(fireEvent.keyDown(lookup, { key: "Enter", isComposing: true })).toBe(true);
+
+    expect(navigateMock).not.toHaveBeenCalled();
   });
 
   it("keeps owner search available in the skill tools view", async () => {

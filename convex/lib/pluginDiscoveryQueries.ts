@@ -5,6 +5,7 @@ import {
   MAX_PUBLIC_LIST_PAGE_SIZE,
   MAX_PUBLIC_LIST_FILTER_SCAN_DOCUMENTS,
   canViewerReadPackage,
+  createPackageListReadCache,
   digestMatchesSearchFilters,
   getPackageByNormalizedName,
   toPublicPackageListItem,
@@ -85,15 +86,18 @@ export async function listCuratedPluginCategoryPage(
   const pinNames = new Set(pins);
   const page: PackageDigestLike[] = [];
   const membershipCache = new Map<string, Promise<boolean>>();
+  const readCache = createPackageListReadCache();
   const eligible = async (digest: PackageDigestLike) =>
     (digest.family === "code-plugin" || digest.family === "bundle-plugin") &&
-    digestMatchesSearchFilters(digest, args) &&
+    (await digestMatchesSearchFilters(ctx, digest, args, readCache)) &&
     (!englishOnly || isEnglishPluginListing(digest)) &&
     (await canViewerReadPackage(ctx, digest, undefined, membershipCache));
   // Finish ordered selection before loading independent publisher and stat data.
   // Promise.all preserves that order while overlapping the bounded card reads.
   const result = async (isDone: boolean): Promise<PublicPackageListPage> => ({
-    page: await Promise.all(page.map((digest) => toPublicPackageListItem(ctx, digest))),
+    page: await Promise.all(
+      page.map((digest) => toPublicPackageListItem(ctx, digest, undefined, readCache)),
+    ),
     isDone,
     continueCursor: isDone ? "" : btoa(encodeURIComponent(JSON.stringify(state))),
   });

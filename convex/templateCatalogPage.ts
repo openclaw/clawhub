@@ -4,6 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { query, type QueryCtx } from "./_generated/server";
 import { matchCatalogText } from "./lib/catalogTextMatch";
 import {
+  createPackageListReadCache,
   isTemplateCatalogPublisherAvailable,
   toPublicPackageListItemFromPackage,
 } from "./lib/packageCatalogRead";
@@ -161,7 +162,8 @@ export const get = query({
       args.limit > 100
     )
       return badPage();
-    const owners: PublisherCache = new Map();
+    const readCache = createPackageListReadCache();
+    const owners = readCache.publishers;
     const known = new Map<RankedRef, Id<"packages">>();
     const authorized = new Map<RankedRef, Live>();
     let refs: RankedRef[];
@@ -275,7 +277,7 @@ export const get = query({
       items.push(
         ...(await Promise.all(
           selected.slice(i, i + BATCH).map(async (c) => ({
-            ...(await toPublicPackageListItemFromPackage(ctx, c.pkg)),
+            ...(await toPublicPackageListItemFromPackage(ctx, c.pkg, readCache)),
             latestVersion: c.latestVersion,
             categories: c.categories,
             topics: c.topics,

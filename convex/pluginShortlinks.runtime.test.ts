@@ -129,18 +129,36 @@ it("prefers the public official plugin, then the official skill, then no target"
   expect((await lookup()).target).toBeNull();
 });
 
-it("doesn't turn a deactivated legacy personal publisher into a verified runtime match", async () => {
+it("requires an item endorsement for a personal publisher's plugin and skill", async () => {
   const { t, publisher, pkg, user } = await fixture();
   const id = await publisher("maker", true);
   await t.run(async (ctx) => {
     await ctx.db.patch(id, { kind: "user", linkedUserId: user });
     await ctx.db.patch(user, { personalPublisherId: id });
   });
-  await pkg("plugin-suite", id, "tool", { ownerPublisherId: undefined });
-  const lookup = () => t.query(query, { slug: "tool", cursor: null });
-  expect((await lookup()).target?.ownerHandle).toBe("maker");
+  const pluginId = await pkg("plugin-suite", id, "tool", { ownerPublisherId: undefined });
+  const skillId = await t.run((ctx) =>
+    ctx.db.insert("skills", {
+      ...createActiveSkillSeedDefaults(),
+      slug: "solo-skill",
+      displayName: "Solo skill",
+      ownerUserId: user,
+      ownerPublisherId: id,
+      stats: { comments: 0, downloads: 0, stars: 0, versions: 1 },
+    }),
+  );
+  const lookup = async (slug: string) => (await t.query(query, { slug, cursor: null })).target;
+  expect(await lookup("tool")).toBeNull();
+  expect(await lookup("solo-skill")).toBeNull();
+  await t.run(async (ctx) => {
+    await ctx.db.patch(pluginId, { isOfficial: true });
+    await ctx.db.insert("skillBadges", { skillId, kind: "official", byUserId: user, at: 1 });
+  });
+  expect(await lookup("tool")).toMatchObject({ kind: "plugin", ownerHandle: "maker" });
+  expect(await lookup("solo-skill")).toMatchObject({ kind: "skill", ownerHandle: "maker" });
   await t.run((ctx) => ctx.db.patch(id, { deactivatedAt: 1 }));
-  expect((await lookup()).target).toBeNull();
+  expect(await lookup("tool")).toBeNull();
+  expect(await lookup("solo-skill")).toBeNull();
 });
 
 it("ignores wrong-kind, hidden, pending, malicious and inactive-publisher peers", async () => {
