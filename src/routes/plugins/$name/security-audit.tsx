@@ -1,4 +1,4 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import { SecurityAuditPage } from "../../../components/SecurityAuditPage";
@@ -10,12 +10,7 @@ import {
   type PackageDetailResponse,
   type PackageVersionDetail,
 } from "../../../lib/packageApi";
-import {
-  buildLegacyPluginRedirectHref,
-  buildPluginDetailHref,
-  buildPluginSecurityAuditHref,
-  parseScopedPackageName,
-} from "../../../lib/pluginRoutes";
+import { buildPluginDetailHref } from "../../../lib/pluginRoutes";
 
 export type PluginSecurityAuditLoaderData = {
   detail: PackageDetailResponse;
@@ -84,47 +79,8 @@ export function pluginSecurityAuditHead(name: string, loaderData?: PluginSecurit
   };
 }
 
-export const Route = createFileRoute("/plugins/$name/security-audit")({
-  validateSearch: parsePluginSecurityAuditSearch,
-  loaderDeps: ({ search }) => ({ version: search.version }),
-  beforeLoad: ({ params, search }) => {
-    if (parseScopedPackageName(params.name)) {
-      throw redirect({
-        href: buildPluginSecurityAuditHref(params.name, { version: search.version }),
-        statusCode: 308,
-      });
-    }
-  },
-  loader: async ({ params, deps, location }) => {
-    const data = await loadPluginSecurityAudit(params.name, deps.version);
-    const ownerHandle = data.detail.owner?.handle ?? null;
-    const packageName = data.detail.package?.name ?? null;
-
-    if (packageName && ownerHandle) {
-      throw redirect({
-        href: buildLegacyPluginRedirectHref(
-          buildPluginDetailHref(packageName, { ownerHandle }),
-          location,
-        ),
-        replace: true,
-      });
-    }
-
-    return data;
-  },
-  head: ({ params, loaderData }) => pluginSecurityAuditHead(params.name, loaderData),
-  component: PluginSecurityAuditRoute,
-});
-
-function PluginSecurityAuditRoute() {
-  const { name } = Route.useParams();
-  return (
-    <PluginSecurityAuditPage
-      name={name}
-      loaderData={Route.useLoaderData() as PluginSecurityAuditLoaderData}
-    />
-  );
-}
+// The compatibility parent resolves or returns 404 before any package loader runs.
+export const Route = createFileRoute("/plugins/$name/security-audit")({});
 
 export function PluginSecurityAuditPage({
   name,

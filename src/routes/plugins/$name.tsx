@@ -1,10 +1,4 @@
-import {
-  createFileRoute,
-  Outlet,
-  redirect,
-  useRouter,
-  useRouterState,
-} from "@tanstack/react-router";
+import { createFileRoute, Outlet, useRouter, useRouterState } from "@tanstack/react-router";
 import { useMutation, useQueries, useQuery, type RequestForQueries } from "convex/react";
 import {
   AlertTriangle,
@@ -64,9 +58,10 @@ import {
 } from "../../components/ui/dialog";
 import { getActivityTrendEndDay } from "../../lib/activityTrend";
 import { formatRetryDelay } from "../../lib/formatRetryDelay";
+import { resolveLegacyPluginShortcut } from "../../lib/legacyPluginShortcut";
 import { buildPluginMeta, buildSocialMetaHead } from "../../lib/og";
 import { getOpenClawPackageCandidateNames } from "../../lib/openClawExtensionSlugs";
-import { buildPublisherProfileHref, buildSkillDetailHref } from "../../lib/ownerRoute";
+import { buildPublisherProfileHref } from "../../lib/ownerRoute";
 import {
   fetchPackageDetail,
   fetchPackageFile,
@@ -79,14 +74,8 @@ import {
   type PackageVersionDetail,
 } from "../../lib/packageApi";
 import { familyLabel } from "../../lib/packageLabels";
-import {
-  buildLegacyPluginRedirectHref,
-  buildPluginDetailHref,
-  parseScopedPackageName,
-} from "../../lib/pluginRoutes";
 import { formatValidationFindingMessage } from "../../lib/pluginValidationFormat";
 import { presentationTitle } from "../../lib/presentationTitle";
-import { fetchOfficialShortlinkTarget } from "../../lib/publicPluginBrowse";
 import { buildReadmeAssetBaseUrl } from "../../lib/readmeAssetBaseUrl";
 import { useAuthStatus } from "../../lib/useAuthStatus";
 import { useDeferredPackageActivityTrend } from "../../lib/useDeferredActivityTrend";
@@ -219,43 +208,7 @@ export function pluginDetailHead(name: string, loaderData?: PluginDetailLoaderDa
 }
 
 export const Route = createFileRoute("/plugins/$name")({
-  beforeLoad: async ({ location, params, abortController }) => {
-    if (parseScopedPackageName(params.name)) {
-      throw redirect({
-        href: buildLegacyPluginRedirectHref(buildPluginDetailHref(params.name), location),
-        statusCode: 308,
-      });
-    }
-    // Resolve once in the parent, before a nested scanner beforeLoad or audit loader can redirect.
-    const target = await fetchOfficialShortlinkTarget(params.name, abortController.signal);
-    if (target) {
-      const href =
-        target.kind === "plugin"
-          ? buildPluginDetailHref(target.name, target)
-          : buildSkillDetailHref(target.ownerHandle, target.slug);
-      throw redirect({ href: buildLegacyPluginRedirectHref(href, location), replace: true });
-    }
-  },
-  loader: async ({ location, params }) => {
-    const data = await loadPluginDetail(params.name);
-    const ownerHandle = data.detail.owner?.handle ?? null;
-    const packageName = data.detail.package?.name ?? null;
-
-    if (packageName && ownerHandle) {
-      throw redirect({
-        href: buildLegacyPluginRedirectHref(
-          buildPluginDetailHref(packageName, { ownerHandle }),
-          location,
-        ),
-        replace: true,
-      });
-    }
-
-    return data;
-  },
-  head: ({ params, loaderData }) => pluginDetailHead(params.name, loaderData),
-  pendingComponent: PluginDetailPending,
-  component: PluginDetailRoute,
+  beforeLoad: resolveLegacyPluginShortcut,
 });
 
 function formatArtifactSize(value: number | null | undefined): string | null {
@@ -684,12 +637,6 @@ function PluginValidationFindingCard({
       {body}
     </article>
   );
-}
-
-function PluginDetailRoute() {
-  const { name } = Route.useParams();
-  const loaderData = Route.useLoaderData() as PluginDetailLoaderData;
-  return <PluginDetailPage name={name} loaderData={loaderData} />;
 }
 
 export function PluginDetailPending() {

@@ -65,6 +65,7 @@ it("prefers the current official skill for web shortcuts without changing scoped
   });
   // A stale projection left after badge removal cannot claim the shortcut.
   await expect(lookup()).resolves.toBeNull();
+  await expect(lookup("old_name.v1")).resolves.toBeNull();
   await expect(lookup("missing-skill")).resolves.toBeNull();
   await expect(lookup("@alice/shared-skill")).resolves.toBeNull();
 });

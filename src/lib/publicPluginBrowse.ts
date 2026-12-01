@@ -24,8 +24,8 @@ export async function fetchOfficialShortlinkTarget(slug: string, signal?: AbortS
         cursor,
       });
     } catch (error) {
-      // A web deploy can precede its Convex deploy. Only an absent function on
-      // the first page may use the original resolver; never downgrade on outage.
+      // An older Convex deploy cannot establish an official target: return a miss
+      // (HTTP 404), not a name-only fallback. Propagate other lookup failures.
       if (
         !cursor &&
         error instanceof Error &&

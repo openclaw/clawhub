@@ -2,6 +2,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { loadSmokeSkillFixture } from "../scripts/lib/smokeSkillFixture";
+import { buildPluginDetailHref } from "../src/lib/pluginRoutes";
 import { stubExternalMediaInVitePreview } from "./helpers/externalMedia";
 import { expectHealthyPage, trackRuntimeErrors, waitForHydration } from "./helpers/runtimeErrors";
 
@@ -14,6 +15,7 @@ type SeedFixtures = {
   plugin: {
     displayName: string;
     name: string;
+    ownerHandle?: string | null;
   };
 };
 
@@ -22,14 +24,6 @@ type PublicRouteCase = {
   path: (fixtures: SeedFixtures) => string;
   assert: (page: Page, fixtures: SeedFixtures) => Promise<void>;
 };
-
-function pluginDetailPath(name: string) {
-  const scopedMatch = /^@([^/]+)\/([^/]+)$/.exec(name.trim());
-  if (scopedMatch) {
-    return `/plugins/@${encodeURIComponent(scopedMatch[1]!)}/${encodeURIComponent(scopedMatch[2]!)}`;
-  }
-  return `/plugins/${encodeURIComponent(name.trim())}`;
-}
 
 function seedApiUrl(path: string) {
   const convexSiteUrl = process.env.VITE_CONVEX_SITE_URL?.trim();
@@ -107,7 +101,11 @@ async function fetchSeedFixtures(request: APIRequestContext): Promise<SeedFixtur
     `seed plugin catalog ${pluginPath} returned ${pluginResponse.status()}`,
   ).toBe(true);
   const pluginPayload = (await pluginResponse.json()) as {
-    items?: Array<{ displayName?: string | null; name?: string | null }>;
+    items?: Array<{
+      displayName?: string | null;
+      name?: string | null;
+      ownerHandle?: string | null;
+    }>;
   };
   const plugin = pluginPayload.items?.find((item) => item.name?.trim() && item.displayName?.trim());
   expect(plugin, "seed plugin catalog needs at least one public plugin").toBeTruthy();
@@ -121,6 +119,7 @@ async function fetchSeedFixtures(request: APIRequestContext): Promise<SeedFixtur
     plugin: {
       displayName: plugin!.displayName!.trim(),
       name: plugin!.name!.trim(),
+      ownerHandle: plugin!.ownerHandle,
     },
   };
 }
@@ -202,7 +201,7 @@ function publicRouteCases(): PublicRouteCase[] {
     },
     {
       label: "plugin detail",
-      path: (fixtures) => pluginDetailPath(fixtures.plugin.name),
+      path: ({ plugin }) => buildPluginDetailHref(plugin.name, plugin),
       assert: async (page, fixtures) => {
         await expect(
           page.getByRole("heading", { name: fixtures.plugin.displayName }).first(),
@@ -211,7 +210,7 @@ function publicRouteCases(): PublicRouteCase[] {
     },
     {
       label: "plugin security audit",
-      path: (fixtures) => `${pluginDetailPath(fixtures.plugin.name)}/security-audit`,
+      path: ({ plugin }) => `${buildPluginDetailHref(plugin.name, plugin)}/security-audit`,
       assert: async (page) => {
         await expect(
           page.getByText(/Security Audit|Security audit is unavailable/i).first(),

@@ -65,8 +65,8 @@ export function buildLegacyPluginRedirectHref(
   return path + (location.searchStr ?? "") + (location.hash ? "#" + location.hash : "");
 }
 
-export function buildPluginValidationHref(name: string) {
-  return `${buildPluginDetailHref(name)}#validation`;
+export function buildPluginValidationHref(name: string, options: PluginRouteOptions = {}) {
+  return `${buildPluginDetailHref(name, options)}#validation`;
 }
 
 export function packageNameFromScopedRoute(scope: string, name: string) {

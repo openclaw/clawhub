@@ -98,14 +98,18 @@ The effective precedence is:
    `/:owner/skills/:slug`. An unsupported `@scope` returns not found.
 5. `/:owner/plugins/:slug` is the canonical publisher plugin route. Explicit
    scopes on `/plugins/@scope/name` and encoded equivalents remain explicit.
-6. On an ownerless `/plugins/<name>` (also reached via `/packages/<name>`),
-   prefer a public official plugin: check the mapped extension package,
+6. Ownerless `/plugins/<name>` and `/packages/<name>` are official-only
+   shortcuts. Look for a public official plugin: check the mapped extension package,
    `@openclaw/<name>`, the bare package name, then an exact manifest runtime ID.
    Next check public official skills by exact slug, then historical skill alias.
-   If neither exists, keep the legacy fallback. Detail and audit links use
-   the same winner; a version in an audit URL stays attached to the redirect.
+   If neither qualifies, return HTTP 404 without loading package details by
+   name. A community listing, even an exact match such as `deep-research`,
+   does not claim the shortcut. When an older Convex backend lacks the
+   resolver, return the same 404 rather than guessing. Other lookup errors
+   propagate. Detail, `/security-audit`, and `/security/:scanner` use the
+   same winner and preserve the query string (including pinned versions).
 
-Official precedence is a compatibility-link rule, not permission to rewrite a
+Official-only resolution is a compatibility-link rule, not permission to rewrite a
 canonical publisher URL. A user who names the community publisher must still
 reach that publisher’s listing.
 

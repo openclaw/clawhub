@@ -247,7 +247,7 @@ async function expectDashboardWarningReview(page: Page, warningName: string) {
 }
 
 async function expectValidationSectionVisible(page: Page, warningName: string) {
-  const detailHref = buildPluginValidationHref(warningName);
+  const detailHref = buildPluginValidationHref(warningName, { ownerHandle: "local-admin" });
   const validationSection = page.locator("#validation");
 
   for (let attempt = 1; attempt <= 6; attempt += 1) {
@@ -543,7 +543,9 @@ test("plugin publish rejects missing entrypoints and publishes warning findings"
   // once the targeted scan for the accepted release has run.
   await expectDashboardWarningReview(page, warningName);
   await captureProof(page, testInfo, "03-dashboard-warning-count");
-  await page.goto(buildPluginValidationHref(warningName), { waitUntil: "domcontentloaded" });
+  await page.goto(buildPluginValidationHref(warningName, { ownerHandle: "local-admin" }), {
+    waitUntil: "domcontentloaded",
+  });
 
   await expect(page).toHaveURL(new RegExp(`/plugins/${escapeRegExp(warningName)}#validation$`));
   await expectValidationSectionVisible(page, warningName);
