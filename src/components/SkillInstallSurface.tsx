@@ -147,7 +147,11 @@ export function InstallCommandCard({
   );
 
   return (
-    <article className="skill-install-command-card" aria-label="Install">
+    <article
+      className="skill-install-command-card"
+      aria-label="Install"
+      data-desktop-install={desktopInstall ? "" : undefined}
+    >
       <div className="skill-install-command-header">
         <div className="skill-install-tab-toggle" role="group" aria-label="Install option">
           {desktopInstall ? (

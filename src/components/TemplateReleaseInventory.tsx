@@ -1,5 +1,6 @@
 import { type } from "arktype";
 import type { TemplateDependencyInventory, TemplateManifest } from "clawhub-schema";
+import { useQuery } from "convex/react";
 import {
   ChevronDown,
   ChevronRight,
@@ -10,9 +11,10 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { api } from "../../convex/_generated/api";
 import { sha256Hex } from "../../convex/lib/hash";
 import { fetchPackageFile } from "../lib/packageApi";
-import { buildPluginDetailHref } from "../lib/pluginRoutes";
+import { buildPluginDetailHref, parseScopedPackageName } from "../lib/pluginRoutes";
 import { publicApiUrl } from "../lib/publicApiUrl";
 import type { TemplateWorkspaceContents } from "../lib/templateDetail";
 import type { TemplateDisplayInventory } from "../lib/templateDisplayInventory";
@@ -202,6 +204,29 @@ function SkillDocument({ source }: { source: PreviewSource }) {
   );
 }
 
+function UnscopedPluginDependencyLink({ name }: { name: string }) {
+  // A bare dependency is an exact registry package, not an official web shortcut.
+  const result = useQuery(api.packages.getByName, { name });
+  const pkg = result?.package;
+  const ownerHandle =
+    pkg?.name === name && (pkg.family === "code-plugin" || pkg.family === "bundle-plugin")
+      ? result?.owner?.handle
+      : null;
+  if (!ownerHandle)
+    return (
+      <p>{result === undefined ? "Loading plugin listing…" : "Plugin listing unavailable."}</p>
+    );
+  return <PluginListingLink href={buildPluginDetailHref(name, { ownerHandle })} />;
+}
+
+function PluginListingLink({ href }: { href: string }) {
+  return (
+    <p>
+      <a href={href}>View plugin on ClawHub</a>
+    </p>
+  );
+}
+
 function CapabilitySection({
   label,
   icon: Icon,
@@ -334,11 +359,12 @@ export function TemplateReleaseInventory({
           ) : (
             <>
               {kind === "plugin" ? "Plugin" : "Skill"} · {entry.version}
-              {kind === "plugin" && (
-                <p>
-                  <a href={buildPluginDetailHref(entry.ref)}>View plugin on ClawHub</a>
-                </p>
-              )}
+              {kind === "plugin" &&
+                (parseScopedPackageName(entry.ref) ? (
+                  <PluginListingLink href={buildPluginDetailHref(entry.ref)} />
+                ) : (
+                  <UnscopedPluginDependencyLink name={entry.ref} />
+                ))}
             </>
           ),
       }));

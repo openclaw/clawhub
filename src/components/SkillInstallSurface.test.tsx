@@ -98,10 +98,17 @@ describe("skill install commands", () => {
       );
       expect(tabs.map((tab) => tab.textContent)).toEqual(["Desktop", "CLI"]);
       expect(screen.getByRole("button", { name: "Desktop", pressed: true })).toBeTruthy();
-      expect(screen.getByRole("link", { name: "Install in OpenClaw" })).toBeTruthy();
+      const caption = "Requires OpenClaw desktop app";
+      expect(screen.getByRole("link", { name: "OpenClaw desktop app" }).getAttribute("href")).toBe(
+        "https://openclaw.ai/install",
+      );
+      expect(
+        screen.getByRole("link", { name: "Install in OpenClaw", description: caption }),
+      ).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "CLI" }));
       expect(screen.getByRole("button", { name: "CLI" }).getAttribute("aria-pressed")).toBe("true");
       expect(screen.queryByRole("link", { name: "Install in OpenClaw" })).toBeNull();
+      expect(screen.queryByRole("link", { name: "OpenClaw desktop app" })).toBeNull();
       expect(document.querySelector(".skill-install-command-shell-cli pre")?.textContent).toBe(
         command,
       );
