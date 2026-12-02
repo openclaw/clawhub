@@ -26,6 +26,7 @@ import {
 } from "./lib/packageInspectorOutcome";
 import { packagePublishTokenFields } from "./lib/packagePublishTokenValidators";
 import {
+  bundleManifestFormatValidator,
   packagePublishActorValidator,
   packageTemplateInventoryValidator,
 } from "./lib/packageReleaseValidators";
@@ -34,6 +35,7 @@ import {
   pluginCategoryClassificationValidator,
   pluginCategoryReviewValidator,
 } from "./lib/pluginCategoryClassificationContract";
+import { pluginPortalFormat, pluginPortalReceipt } from "./lib/pluginPortalContract";
 import { storedTemporalBenchmarkValidator } from "./lib/publisherAbuseBenchmark";
 import { publisherAbusePortfolioEvidenceValidator } from "./lib/publisherAbuseOwnerSynchronyContract";
 import {
@@ -1708,6 +1710,7 @@ const packageReleases = defineTable({
   extractedPackageJson: v.optional(v.any()),
   extractedPluginManifest: v.optional(v.any()),
   normalizedBundleManifest: v.optional(v.any()),
+  bundleManifestFormat: bundleManifestFormatValidator,
   manifestSearchTerms: v.optional(v.array(v.string())),
   pluginManifestSummary: v.optional(pluginManifestSummaryValidator),
   categoryClassification: v.optional(pluginCategoryClassificationValidator),
@@ -2128,6 +2131,20 @@ const packagePublishTokens = defineTable({
   .index("by_hash", ["tokenHash"])
   .index("by_package", ["packageId", "version", "createdAt"])
   .index("by_package_revoked_created", ["packageId", "revokedAt", "createdAt"]);
+
+const pluginPortalUploads = defineTable({
+  userId: v.id("users"),
+  reference: v.string(),
+  format: pluginPortalFormat,
+  size: v.number(),
+  sha256: v.string(),
+  contentType: v.string(),
+  expirationTime: v.number(),
+  storageId: v.optional(v.id("_storage")),
+  target: v.optional(v.string()),
+  claimUntil: v.optional(v.number()),
+  receipt: v.optional(pluginPortalReceipt),
+});
 
 const packagePublishUploadTickets = defineTable({
   kind: v.union(v.literal("user"), v.literal("github-actions")),
@@ -4229,6 +4246,7 @@ export default defineSchema({
   packageTrustedPublishers,
   packagePublishTokens,
   packagePublishUploadTickets,
+  pluginPortalUploads,
   packageBadges,
   featuredSelections,
   packageSearchDigest,

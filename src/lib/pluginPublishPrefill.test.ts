@@ -11,6 +11,39 @@ function jsonFile(path: string, value: unknown) {
 }
 
 describe("derivePluginPrefill", () => {
+  it("uses only the selected host manifest for a bundle, without an npm envelope", async () => {
+    const prefill = await derivePluginPrefill([
+      jsonFile("plugin.json", { name: "wrong-root" }),
+      jsonFile("examples/package.json", { name: "wrong-example", version: "9.9.9" }),
+      jsonFile(".claude-plugin/plugin.json", { name: "wrong-host", version: "8.8.8" }),
+      jsonFile(".codex-plugin/plugin.json", {
+        name: "Release Tools",
+        version: "1.2.0",
+        interface: { displayName: "Release Tools for Codex" },
+      }),
+    ]);
+    expect(prefill).toMatchObject({
+      family: "bundle-plugin",
+      bundleFormat: "codex",
+      name: "release-tools",
+      displayName: "Release Tools for Codex",
+      version: "1.2.0",
+    });
+    expect(prefill.missingRequiredFields).toBeUndefined();
+  });
+
+  it("does not fall back to unrelated or malformed manifest files", async () => {
+    await expect(
+      derivePluginPrefill([jsonFile("sub/.codex-plugin/plugin.json", { name: "wrong" })]),
+    ).rejects.toThrow(/manifest/i);
+    await expect(
+      derivePluginPrefill([
+        jsonFile(".codex-plugin/plugin.json", []),
+        jsonFile(".claude-plugin/plugin.json", { name: "wrong-host" }),
+      ]),
+    ).rejects.toThrow(".codex-plugin/plugin.json");
+  });
+
   it("prefers the OpenClaw plugin manifest name over package.json displayName", async () => {
     const prefill = await derivePluginPrefill([
       jsonFile("package.json", {
