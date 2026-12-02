@@ -919,12 +919,14 @@ export function Management() {
           />
         ) : null}
 
-        {activeView === "duplicates" ? (
+        {activeView === "duplicates" && me ? (
           <DuplicatesPage
+            key={me._id}
+            staffId={me._id}
             duplicateCandidates={duplicateCandidates}
-            onSetDuplicate={(skillId, canonicalSkillId) => {
-              void setDuplicate({ skillId, canonicalSkillId });
-            }}
+            onSetDuplicate={(skillId, canonicalSkillId) =>
+              setDuplicate({ skillId, canonicalSkillId })
+            }
           />
         ) : null}
 
