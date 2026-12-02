@@ -51,14 +51,14 @@
   text-align: start;
 }
 
-.plugin-catalog-overview :is(button, summary).catalog-row {
+.plugin-catalog-overview button.catalog-row {
   cursor: pointer;
   transition: background 120ms ease-out;
 }
-.plugin-catalog-overview :is(button, summary).catalog-row:hover {
+.plugin-catalog-overview button.catalog-row:hover {
   background: var(--detail-tone);
 }
-.plugin-catalog-overview :is(button, summary).catalog-row:focus-visible {
+.plugin-catalog-overview button.catalog-row:focus-visible {
   outline: 2px solid transparent;
   outline-offset: -2px;
   box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 80%, transparent);
@@ -115,34 +115,24 @@
   height: 15px;
   stroke-width: 1.6px;
 }
-.plugin-catalog-overview .catalog-disclosure summary {
-  list-style: none;
-}
-.plugin-catalog-overview .catalog-disclosure summary::-webkit-details-marker {
-  display: none;
-}
-.plugin-catalog-overview .catalog-disclosure[open] .catalog-chevron {
-  transform: rotate(90deg);
-}
-.plugin-catalog-overview .catalog-server-details {
-  padding: 0 16px 16px;
-  overflow-wrap: anywhere;
-  font-size: 12px;
-}
-.plugin-catalog-overview .catalog-server-details dl {
+.catalog-server-details {
   display: grid;
-  grid-template-columns: minmax(112px, 1fr) minmax(0, 3fr);
+  gap: 16px;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.catalog-server-details dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   gap: 8px 16px;
   margin: 0;
 }
-.plugin-catalog-overview .catalog-server-details :is(p, dt) {
-  color: var(--detail-muted);
+.catalog-server-details :is(p, dt) {
+  color: var(--ink-soft);
 }
-.plugin-catalog-overview .catalog-server-details :is(dd, p) {
+.catalog-server-details :is(dd, p) {
   margin: 0;
-}
-.plugin-catalog-overview .catalog-server-details dl + p {
-  margin-top: 12px;
 }
 
 .plugin-catalog-overview .catalog-readme-well {
