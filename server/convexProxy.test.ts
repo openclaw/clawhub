@@ -32,6 +32,30 @@ const TEST_ARCHIVE_DEPENDENCIES = {
 };
 const STAGING_EDGE_SECRET = "s".repeat(48);
 
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+const drainStreamTasks = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+async function waitForStreamTask<T>(task: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      task,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Stream task did not settle")), 1_000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 describe("Convex HTTP proxy", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -878,6 +902,163 @@ describe("Convex HTTP proxy", () => {
     expect(storageCalls).toHaveLength(8);
     await response.body?.cancel();
     expect([...cancelledStorage].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+  });
+
+  describe("export stream terminal ownership", () => {
+    async function exportResponse(sources: ReadableStream<Uint8Array>[]) {
+      const entries = sources.map((_, index) => ({
+        kind: "storage",
+        path: `alice/demo/file-${index}.txt`,
+        url: `https://preview-branch-123.convex.cloud/api/storage/storage-${index}`,
+        size: 1,
+        sha256: createHash("sha256").update("x").digest("hex"),
+      }));
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: string | URL | Request) => {
+          const url = input.toString();
+          if (url.startsWith("https://preview-branch-123.convex.site/api/v1/skills/export")) {
+            return Response.json(
+              {
+                schema: "clawhub.skill-export-archive-manifest.v1",
+                issuedAt: 1_000,
+                expiresAt: 31_000,
+                filename: "skills-export-1-5.zip",
+                entries,
+                exportManifest: [],
+              },
+              { headers: { "content-type": ARCHIVE_MANIFEST_CONTENT_TYPE } },
+            );
+          }
+          const entry = entries.find((entry) => entry.url === url);
+          if (!entry) throw new Error(`Unexpected fetch: ${url}`);
+          return new Response(sources[entries.indexOf(entry)]);
+        }),
+      );
+      vi.spyOn(Date, "now").mockReturnValue(2_000);
+      return proxyConvexRequest(
+        mockEvent("https://preview.example/api/v1/skills/export?startDate=1&endDate=5"),
+        {
+          VERCEL_ENV: "preview",
+          VITE_CONVEX_SITE_URL: "https://preview-branch-123.convex.site",
+          VITE_CONVEX_URL: "https://preview-branch-123.convex.cloud",
+        },
+        TEST_ARCHIVE_DEPENDENCIES,
+      );
+    }
+
+    it("reports oversized storage before its cancellation settles", async () => {
+      const cancelEntered = deferred();
+      const releaseCancel = deferred();
+      const cancel = vi.fn(async () => {
+        cancelEntered.resolve();
+        await releaseCancel.promise;
+      });
+      const source = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array([1, 2]));
+        },
+        cancel,
+      });
+      const response = await exportResponse([source]);
+      let failure: unknown;
+      const result = response.arrayBuffer().catch((error: unknown) => {
+        failure = error;
+      });
+      try {
+        await waitForStreamTask(cancelEntered.promise);
+        await drainStreamTasks();
+        expect(failure).toBeInstanceOf(Error);
+        expect((failure as Error).message).toBe("Archive entry exceeded its signed size");
+        expect(cancel).toHaveBeenCalledExactlyOnceWith("Archive entry exceeded its signed size");
+      } finally {
+        releaseCancel.resolve();
+        await waitForStreamTask(result);
+        await drainStreamTasks();
+      }
+      expect(source.locked).toBe(false);
+    });
+
+    it("reports a storage read error before prefetched cleanup settles", async () => {
+      const primary = new Error("stored body failed");
+      const cancelEntered = deferred();
+      const releaseCancel = deferred();
+      const failedSource = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.error(primary);
+        },
+      });
+      const cancel = vi.fn(async () => {
+        cancelEntered.resolve();
+        await releaseCancel.promise;
+      });
+      const prefetchedSource = new ReadableStream<Uint8Array>({ cancel });
+      const response = await exportResponse([failedSource, prefetchedSource]);
+      let failure: unknown;
+      const result = response.arrayBuffer().catch((error: unknown) => {
+        failure = error;
+      });
+      try {
+        await waitForStreamTask(cancelEntered.promise);
+        await drainStreamTasks();
+        expect(failure).toBe(primary);
+        expect(cancel).toHaveBeenCalledExactlyOnceWith(primary);
+      } finally {
+        releaseCancel.resolve();
+        await waitForStreamTask(result);
+        await drainStreamTasks();
+      }
+      expect(failedSource.locked).toBe(false);
+      expect(prefetchedSource.locked).toBe(false);
+    });
+
+    it("waits for canceled storage cleanup and releases its pending reader", async () => {
+      const readEntered = deferred();
+      const cancelEntered = deferred();
+      const releaseCancel = deferred();
+      const cancel = vi.fn(async () => {
+        cancelEntered.resolve();
+        await releaseCancel.promise;
+        throw new Error("storage cleanup failed");
+      });
+      const source = new ReadableStream<Uint8Array>(
+        {
+          pull() {
+            readEntered.resolve();
+          },
+          cancel,
+        },
+        { highWaterMark: 0 },
+      );
+      const response = await exportResponse([source]);
+      const reader = response.body!.getReader();
+      const read = reader.read();
+      let settled = false;
+      const reason = new Error("consumer stopped");
+      let cancellation: Promise<void> | undefined;
+      try {
+        await waitForStreamTask(readEntered.promise);
+        cancellation = reader.cancel(reason).then(() => {
+          settled = true;
+        });
+        await waitForStreamTask(cancelEntered.promise);
+        await drainStreamTasks();
+        expect(settled).toBe(false);
+        expect(cancel).toHaveBeenCalledExactlyOnceWith(reason);
+      } finally {
+        releaseCancel.resolve();
+        cancellation ??= reader.cancel(reason);
+        try {
+          await waitForStreamTask(cancellation);
+          await waitForStreamTask(read);
+        } finally {
+          reader.releaseLock();
+        }
+        await drainStreamTasks();
+      }
+      expect(settled).toBe(true);
+      expect(source.locked).toBe(false);
+    });
   });
 
   it("does not record a download when every source Blob has vanished", async () => {

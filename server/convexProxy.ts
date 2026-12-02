@@ -438,24 +438,42 @@ function cancelPrefetchWithArchive(
   cancelPrefetch: (reason?: unknown) => Promise<void>,
 ) {
   const reader = stream.getReader();
+  let terminal = false;
+  let cleanup: Promise<void> | undefined;
+  const cancel = (reason?: unknown) => {
+    cleanup ??= (async () => {
+      try {
+        await Promise.allSettled([reader.cancel(reason), cancelPrefetch(reason)]);
+      } finally {
+        reader.releaseLock();
+      }
+    })();
+    return cleanup;
+  };
   return new ReadableStream<Uint8Array>(
     {
       async pull(controller) {
         try {
           const chunk = await reader.read();
+          if (terminal) return;
           if (chunk.done) {
+            terminal = true;
             reader.releaseLock();
             controller.close();
           } else {
             controller.enqueue(chunk.value);
           }
         } catch (error) {
-          await cancelPrefetch(error);
+          if (terminal) return;
+          terminal = true;
+          // Report the archive failure before waiting for prefetched source cleanup.
           controller.error(error);
+          await cancel(error);
         }
       },
       async cancel(reason) {
-        await Promise.allSettled([reader.cancel(reason), cancelPrefetch(reason)]);
+        terminal = true;
+        await cancel(reason);
       },
     },
     { highWaterMark: 0 },
@@ -470,30 +488,54 @@ function enforceStreamIntegrity(
   const reader = stream.getReader();
   const hash = createHash("sha256");
   let receivedBytes = 0;
+  let terminal = false;
+  let cleanup: Promise<void> | undefined;
+  const cancel = (reason?: unknown) => {
+    cleanup ??= (async () => {
+      try {
+        await reader.cancel(reason);
+      } finally {
+        reader.releaseLock();
+      }
+    })();
+    return cleanup;
+  };
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
-      const chunk = await reader.read();
-      if (chunk.done) {
-        const digestMatches = hash.digest("hex") === expectedSha256.toLowerCase();
-        if (receivedBytes !== expectedBytes || !digestMatches) {
-          controller.error(new Error("Archive entry did not match its signed manifest"));
-        } else {
-          controller.close();
+      try {
+        const chunk = await reader.read();
+        if (terminal) return;
+        if (chunk.done) {
+          const digestMatches = hash.digest("hex") === expectedSha256.toLowerCase();
+          terminal = true;
+          if (receivedBytes !== expectedBytes || !digestMatches) {
+            controller.error(new Error("Archive entry did not match its signed manifest"));
+          } else {
+            controller.close();
+          }
+          reader.releaseLock();
+          return;
         }
-        reader.releaseLock();
-        return;
+        receivedBytes += chunk.value.byteLength;
+        if (receivedBytes > expectedBytes) {
+          terminal = true;
+          // A failed integrity check must not wait for the source to finish canceling.
+          controller.error(new Error("Archive entry exceeded its signed size"));
+          await cancel("Archive entry exceeded its signed size").catch(() => undefined);
+          return;
+        }
+        hash.update(chunk.value);
+        controller.enqueue(chunk.value);
+      } catch (error) {
+        if (terminal) return;
+        terminal = true;
+        controller.error(error);
+        await cancel(error).catch(() => undefined);
       }
-      receivedBytes += chunk.value.byteLength;
-      if (receivedBytes > expectedBytes) {
-        await reader.cancel("Archive entry exceeded its signed size").catch(() => undefined);
-        controller.error(new Error("Archive entry exceeded its signed size"));
-        return;
-      }
-      hash.update(chunk.value);
-      controller.enqueue(chunk.value);
     },
     async cancel(reason) {
-      await reader.cancel(reason);
+      terminal = true;
+      await cancel(reason);
     },
   });
 }
