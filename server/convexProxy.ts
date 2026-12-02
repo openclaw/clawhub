@@ -298,16 +298,7 @@ async function streamArchive(
   const stream = buildDeterministicZipStream(
     manifest.entries.map((entry) => ({
       path: entry.path,
-      openStream: async () => {
-        const response = await fetch(entry.url, { redirect: "error", signal });
-        if (response.status === 404) {
-          throw new Error("Signed archive entry disappeared after manifest creation");
-        }
-        if (!response.ok || !response.body) {
-          throw new Error(`Failed to fetch archive entry: ${response.status}`);
-        }
-        return response.body;
-      },
+      openStream: () => fetchArchiveEntryStream(entry.url, signal),
     })),
     manifest.meta,
   );
@@ -324,6 +315,20 @@ async function streamArchive(
   const response = new Response(completedStream, { status: 200, headers });
   addDeploymentProofHeader(response, env, target);
   return response;
+}
+
+async function fetchArchiveEntryStream(url: string, signal: AbortSignal) {
+  const response = await fetch(url, { redirect: "error", signal });
+  if (response.ok && response.body) return response.body;
+
+  const error = new Error(
+    response.status === 404
+      ? "Signed archive entry disappeared after manifest creation"
+      : `Failed to fetch archive entry: ${response.status}`,
+  );
+  // Discard rejected bodies without delaying or replacing the archive failure.
+  void response.body?.cancel(error).catch(() => undefined);
+  throw error;
 }
 
 function streamSkillExportArchive(
@@ -369,16 +374,10 @@ function prefetchSkillExportEntries(
     entry: Extract<SkillExportArchiveManifestEntry, { kind: "storage" }>,
   ): Promise<PrefetchResult> => {
     try {
-      const response = await fetch(entry.url, { redirect: "error", signal: controller.signal });
-      if (response.status === 404) {
-        throw new Error("Signed archive entry disappeared after manifest creation");
-      }
-      if (!response.ok || !response.body) {
-        throw new Error(`Failed to fetch archive entry: ${response.status}`);
-      }
+      const stream = await fetchArchiveEntryStream(entry.url, controller.signal);
       return {
         ok: true,
-        stream: enforceStreamIntegrity(response.body, entry.size, entry.sha256),
+        stream: enforceStreamIntegrity(stream, entry.size, entry.sha256),
       };
     } catch (error) {
       return { ok: false, error };
