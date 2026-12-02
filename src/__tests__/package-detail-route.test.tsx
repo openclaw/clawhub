@@ -1026,8 +1026,14 @@ describe("plugin detail route", () => {
     expect(screen.getByRole("heading", { name: /MCP servers?/i })).toBeTruthy();
     const servers = screen.getByRole("region", { name: "MCP servers" });
     expect(screen.queryByText("https://mcp.example.test")).toBeNull();
-    fireEvent.click(within(servers).getByRole("button", { name: "exampleMcp" }));
+    const serverRow = within(servers).getByRole("button", { name: "exampleMcp" });
+    fireEvent.click(serverRow);
     const server = screen.getByRole("dialog", { name: "exampleMcp" });
+    const headerIcon = server.querySelector("header [aria-hidden='true'] svg path");
+    expect(headerIcon).not.toBeNull();
+    expect(headerIcon?.getAttribute("d")).toBe(
+      serverRow.querySelector("svg path")?.getAttribute("d"),
+    );
     for (const value of [
       "https://mcp.example.test",
       "OAuth",
