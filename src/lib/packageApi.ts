@@ -333,9 +333,12 @@ export async function fetchTemplateCatalog(params: {
   q?: string;
   category?: string;
   cursor?: string;
+  /** Rows to request; defaults to the Template catalog page size. */
+  limit?: number;
   signal: AbortSignal;
 }): Promise<{ items: PackageListItem<"template">[]; nextCursor: string | null }> {
   params.signal.throwIfAborted();
+  const limit = params.limit ?? TEMPLATE_PAGE_SIZE;
   // These public queries use the same catalog implementations as the package HTTP
   // router, without loading the compatibility router or making another service hop.
   const client = new ConvexHttpClient(getRequiredRuntimeEnv("VITE_CONVEX_URL"), {
@@ -358,7 +361,7 @@ export async function fetchTemplateCatalog(params: {
             q: query || undefined,
             category: params.category,
             cursor: params.cursor,
-            limit: TEMPLATE_PAGE_SIZE,
+            limit,
           }),
         params.signal,
       );
@@ -380,7 +383,7 @@ export async function fetchTemplateCatalog(params: {
         client.query(api.packages.searchPublic, {
           ...filters,
           query,
-          limit: TEMPLATE_PAGE_SIZE,
+          limit,
         }),
       params.signal,
     );
@@ -396,7 +399,7 @@ export async function fetchTemplateCatalog(params: {
       cursor: legacyCategoryPage
         ? params.cursor!.slice(legacyPrefix.length)
         : (params.cursor ?? null),
-      numItems: TEMPLATE_PAGE_SIZE,
+      numItems: limit,
     },
   });
   return {
