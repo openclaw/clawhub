@@ -533,6 +533,39 @@ describe("Header", () => {
     });
   });
 
+  it("shows a plugin's bundled artwork in typeahead rows and keeps the plug for plugins without art", () => {
+    const hostedIcon = `/api/v1/skill-icons/${"a".repeat(64)}`;
+    const [weatherPlugin] = defaultUnifiedSearchResult.pluginResults;
+    useUnifiedSearchMock.mockReturnValue({
+      ...defaultUnifiedSearchResult,
+      pluginResults: [
+        {
+          ...weatherPlugin,
+          plugin: {
+            ...weatherPlugin.plugin,
+            name: "art-plugin",
+            displayName: "Art Plugin",
+            icon: hostedIcon,
+          },
+        },
+        weatherPlugin,
+      ],
+    });
+    render(<Header />);
+    const input = screen.getByPlaceholderText("Search skills, plugins, and creators");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "weather" } });
+
+    const artRow = screen.getByText("Art Plugin").closest(".navbar-search-typeahead-row");
+    expect(artRow?.querySelector("img.marketplace-icon-image")?.getAttribute("src")).toBe(
+      hostedIcon,
+    );
+    expect(artRow?.querySelector("svg.lucide-plug")).toBeNull();
+    const plainRow = screen.getByText("Weather Plugin").closest(".navbar-search-typeahead-row");
+    expect(plainRow?.querySelector("img")).toBeNull();
+    expect(plainRow?.querySelector("svg.marketplace-icon-glyph.lucide-plug")).not.toBeNull();
+  });
+
   it("indicates that more suggestions are pending beside ready matches", () => {
     useUnifiedSearchMock.mockReturnValue({ ...defaultUnifiedSearchResult, isSearching: true });
     const { rerender } = render(<Header />);

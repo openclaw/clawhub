@@ -1108,7 +1108,13 @@ function TypeaheadRowIcon({ item }: { item: TypeaheadItem }) {
     const label = presentationTitle(item.result.plugin.displayName, item.result.plugin.name);
     return (
       <span className="navbar-search-typeahead-icon" aria-hidden="true">
-        <MarketplaceIcon kind="plugin" label={label} size="xs" />
+        <MarketplaceIcon
+          kind="plugin"
+          label={label}
+          imageUrl={item.result.plugin.icon}
+          rasterAssetUrl={item.result.plugin.iconAssetUrl}
+          size="xs"
+        />
       </span>
     );
   }
