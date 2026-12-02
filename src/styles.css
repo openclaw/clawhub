@@ -4320,6 +4320,8 @@ code {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(96px, 100%), 1fr));
   gap: var(--space-4) var(--space-3);
+  /* The detail column clips horizontal overflow; leave room for the 4px selected and focus ring. */
+  padding-inline: 4px;
 }
 
 .theme-settings-card {
