@@ -204,23 +204,25 @@ function SkillDocument({ source }: { source: PreviewSource }) {
   );
 }
 
-function PluginDependencyLink({ name }: { name: string }) {
-  const scoped = parseScopedPackageName(name);
+function UnscopedPluginDependencyLink({ name }: { name: string }) {
   // A bare dependency is an exact registry package, not an official web shortcut.
-  const result = useQuery(api.packages.getByName, scoped ? "skip" : { name });
+  const result = useQuery(api.packages.getByName, { name });
   const pkg = result?.package;
   const ownerHandle =
-    scoped?.scope ??
-    (pkg?.name === name && (pkg.family === "code-plugin" || pkg.family === "bundle-plugin")
+    pkg?.name === name && (pkg.family === "code-plugin" || pkg.family === "bundle-plugin")
       ? result?.owner?.handle
-      : null);
+      : null;
   if (!ownerHandle)
     return (
       <p>{result === undefined ? "Loading plugin listing…" : "Plugin listing unavailable."}</p>
     );
+  return <PluginListingLink href={buildPluginDetailHref(name, { ownerHandle })} />;
+}
+
+function PluginListingLink({ href }: { href: string }) {
   return (
     <p>
-      <a href={buildPluginDetailHref(name, { ownerHandle })}>View plugin on ClawHub</a>
+      <a href={href}>View plugin on ClawHub</a>
     </p>
   );
 }
@@ -357,7 +359,12 @@ export function TemplateReleaseInventory({
           ) : (
             <>
               {kind === "plugin" ? "Plugin" : "Skill"} · {entry.version}
-              {kind === "plugin" && <PluginDependencyLink name={entry.ref} />}
+              {kind === "plugin" &&
+                (parseScopedPackageName(entry.ref) ? (
+                  <PluginListingLink href={buildPluginDetailHref(entry.ref)} />
+                ) : (
+                  <UnscopedPluginDependencyLink name={entry.ref} />
+                ))}
             </>
           ),
       }));

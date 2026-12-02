@@ -41,7 +41,7 @@ it("keeps a scoped reference direct without a package lookup", () => {
   expect(screen.getByRole("link", { name: "View plugin on ClawHub" }).getAttribute("href")).toBe(
     "/named/plugins/demo",
   );
-  expect(query.mock.calls.every(([, args]) => args === "skip")).toBe(true);
+  expect(query).not.toHaveBeenCalled();
 });
 
 it.each([
