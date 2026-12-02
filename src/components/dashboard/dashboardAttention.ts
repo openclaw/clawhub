@@ -168,7 +168,7 @@ function pushPackageAttention(
       reason: "OpenClaw API update",
       preview: "Review replacement APIs and retirement dates.",
       severity: "info",
-      href: buildPluginDetailHref(pkg.name),
+      href: buildPluginDetailHref(pkg.name, { ownerHandle }),
       actionLabel: "View API updates →",
     });
   }
@@ -182,7 +182,7 @@ function pushPackageAttention(
       reason: `${warningCount} validation warning${warningCount === 1 ? "" : "s"}`,
       preview: validationPreview,
       severity: "warning",
-      href: buildPluginValidationHref(pkg.name),
+      href: buildPluginValidationHref(pkg.name, { ownerHandle }),
       actionLabel: "View validation →",
     });
   }

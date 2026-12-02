@@ -85,6 +85,17 @@ export function resolvePackageReleaseScanStatus(
   return effectiveVerificationStatus ?? "not-run";
 }
 
+export function resolvePublicPackageScanStatus(
+  pkg: Pick<Doc<"packages">, "scanStatus">,
+  latestRelease?: Doc<"packageReleases"> | null,
+) {
+  if (latestRelease && !latestRelease.softDeletedAt) {
+    const releaseScanStatus = resolvePackageReleaseScanStatus(latestRelease);
+    return releaseScanStatus === "not-run" ? pkg.scanStatus : releaseScanStatus;
+  }
+  return pkg.scanStatus;
+}
+
 export function isPackageBlockedFromPublic(scanStatus: PackageScanStatus) {
   return isSecurityScanStatusBlockedFromPublic(scanStatus);
 }

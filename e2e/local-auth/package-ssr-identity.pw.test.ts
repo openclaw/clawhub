@@ -73,7 +73,7 @@ test("compiled package SSR preserves viewer isolation and rejects revoked tokens
   const unrelated = await createToken(identities[1]!.id);
   const headers = (token: string) => ({ Authorization: `Bearer ${token}` });
   const apiPath = `/api/v1/packages/${privateName}`;
-  const detailPath = `/plugins/${privateName}`;
+  const detailPath = `/${ownerHandle}/plugins/${privateName}`;
   const report: Array<{
     viewer: string;
     apiStatus: number;
@@ -91,7 +91,10 @@ test("compiled package SSR preserves viewer isolation and rejects revoked tokens
       expect(apiResponse.status()).toBe(viewer.allowed ? 200 : 404);
       const response = await request.get(detailPath, options);
       const html = await response.text();
-      expect(response.status()).toBe(200);
+      expect(response.status()).toBe(viewer.allowed ? 200 : 404);
+      const shortcut = await request.get(`/plugins/${privateName}`, options);
+      expect(shortcut.status()).toBe(404);
+      expect(await shortcut.text()).not.toContain(privateMarker);
       expect(html.includes(privateMarker)).toBe(viewer.allowed);
       expect(html).not.toContain(owner.token);
       expect(html).not.toContain(unrelated.token);
@@ -122,7 +125,7 @@ test("compiled package SSR preserves viewer isolation and rejects revoked tokens
     expect(await revokedApi.text()).toBe("Package not found");
     const revokedSsr = await request.get(detailPath, { headers: headers(owner.token) });
     const revokedHtml = await revokedSsr.text();
-    expect(revokedSsr.status()).toBe(200);
+    expect(revokedSsr.status()).toBe(404);
     expect(revokedHtml).not.toContain(privateMarker);
     expect(revokedHtml).not.toContain(owner.token);
     report.push({

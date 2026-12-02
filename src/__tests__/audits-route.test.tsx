@@ -117,6 +117,9 @@ it("ignores a queued observer callback from the previous audit target", async ()
 
   await act(async () => router.navigate({ to: "/audits", search: { type: "plugins" } }));
   await screen.findByText("plugins-first");
+  expect(screen.getByRole("link", { name: /plugins-first/ }).getAttribute("href")).toBe(
+    "/owner/plugins/plugins-first",
+  );
   expect(oldObserver.disconnect).toHaveBeenCalled();
   const calls = queryMock.mock.calls.length;
   await act(async () => intersect(oldObserver));

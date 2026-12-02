@@ -1,4 +1,6 @@
 import { formatSecurityAuditOverview, aggregateAuditVerdict } from "clawhub-schema/securityAudit";
+import { buildPluginSecurityAuditHref } from "../../src/lib/pluginRoutes";
+import { buildTemplateSecurityAuditHref } from "../../src/lib/templateRoutes";
 import { getPackageReleaseArtifactSha256 } from "./packageArtifacts";
 import type { PublicPackageDocLike, ReleaseLike } from "./packageReadProjection";
 import {
@@ -82,21 +84,15 @@ function buildPackageSecurityAuditUrl(
     version: string;
   },
 ) {
-  const [scope, scopedName] = pkg.name.split("/");
-  const scoped =
-    scope?.startsWith("@") && scopedName ? { owner: scope.slice(1), slug: scopedName } : null;
-  // Templates have their own publisher-scoped audit page; an unscoped Template
-  // name needs its owner handle to address it, mirroring the web detail link.
-  const templateOwner =
+  const templateHref =
     pkg.family === "template"
-      ? (scoped?.owner ?? pkg.ownerHandle?.trim().replace(/^@+/, "").toLowerCase())
-      : undefined;
-  const path = templateOwner
-    ? `/${encodeURIComponent(templateOwner.toLowerCase())}/templates/${encodeURIComponent(scoped?.slug ?? pkg.name)}/security-audit`
-    : scoped
-      ? `/${encodeURIComponent(scoped.owner)}/plugins/${encodeURIComponent(scoped.slug)}/security-audit`
-      : `/plugins/${encodeURIComponent(pkg.name)}/security-audit`;
-  const url = new URL(path, publicApiOrigin(request));
-  url.searchParams.set("version", pkg.version);
-  return url.toString();
+      ? buildTemplateSecurityAuditHref(pkg.name, pkg.ownerHandle, pkg.version)
+      : null;
+  const path =
+    templateHref ??
+    buildPluginSecurityAuditHref(pkg.name, {
+      ownerHandle: pkg.ownerHandle,
+      version: pkg.version,
+    });
+  return new URL(path, publicApiOrigin(request)).toString();
 }

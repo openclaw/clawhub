@@ -1,4 +1,5 @@
 import { type Infer, v } from "convex/values";
+import { buildPluginValidationHref } from "../../src/lib/pluginRoutes";
 
 export const APPEALS_URL = "https://appeals.openclaw.ai/";
 export const MODERATION_GUIDELINES_URL = "https://docs.openclaw.ai/clawhub/moderation";
@@ -546,17 +547,11 @@ export async function buildPackageInspectorFindingsEmail(args: PackageInspectorF
   };
 }
 
-export function buildPackageInspectorValidationUrl(packageName: string) {
-  const normalized = packageName.trim();
-  if (normalized.startsWith("@")) {
-    const slashIndex = normalized.indexOf("/");
-    if (slashIndex > 1 && slashIndex < normalized.length - 1) {
-      const owner = normalized.slice(1, slashIndex);
-      const name = normalized.slice(slashIndex + 1);
-      return `https://clawhub.ai/${encodeURIComponent(owner)}/plugins/${encodeURIComponent(name)}#validation`;
-    }
-  }
-  return `https://clawhub.ai/plugins/${encodeURIComponent(normalized)}#validation`;
+export function buildPackageInspectorValidationUrl(
+  packageName: string,
+  ownerHandle?: string | null,
+) {
+  return `https://clawhub.ai${buildPluginValidationHref(packageName, { ownerHandle })}`;
 }
 
 export async function buildPublisherAbuseWarningEmail(args: PublisherAbuseWarningEmailArgs) {

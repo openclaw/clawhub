@@ -1,10 +1,12 @@
 import type { Doc, Id } from "../../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
+import { isOfficialPublisher } from "../officialPublishers";
 import {
   getActiveUserByHandleOrPersonalPublisher,
   getOwnerPublisher,
   getPersonalPublisherForUserOrFallback,
   getPublisherByHandle,
+  isPublisherActive,
   normalizePublisherHandle,
 } from "../publishers";
 import { isPublicSkillDoc } from "../skillSafety";
@@ -322,6 +324,74 @@ function uniqueSkills(skills: Doc<"skills">[]) {
   const byId = new Map<Id<"skills">, Doc<"skills">>();
   for (const skill of skills) byId.set(skill._id, skill);
   return Array.from(byId.values());
+}
+
+async function officialSkillTarget(ctx: DbCtx, skill: Doc<"skills"> | null) {
+  if (!isPublicSkillDoc(skill)) return null;
+  // An explicitly owned skill must not inherit the uploader's personal badge
+  // if the owning org has been removed or deactivated.
+  const owner = skill.ownerPublisherId
+    ? await ctx.db.get(skill.ownerPublisherId)
+    : await getOwnerPublisher(ctx, skill);
+  if (!owner?.handle || !isPublisherActive(owner)) return null;
+  const badge = await ctx.db
+    .query("skillBadges")
+    .withIndex("by_skill_kind", (q) => q.eq("skillId", skill._id).eq("kind", "official"))
+    .first();
+  if (
+    !badge &&
+    !(
+      owner.kind === "org" &&
+      skill.ownerPublisherId === owner._id &&
+      (await isOfficialPublisher(ctx, owner))
+    )
+  )
+    return null;
+  return { kind: "skill" as const, ownerHandle: owner.handle, slug: skill.slug };
+}
+
+const SKILL_CURSOR_PREFIX = "skill-shortcut:";
+
+export function isSkillShortcutCursor(cursor: string | null) {
+  return !!cursor?.startsWith(SKILL_CURSOR_PREFIX);
+}
+
+// Web package shortcuts only. API and CLI slug lookup retain their own
+// ambiguity contract. Prefer an exact live slug to a historical alias, with
+// stable index order breaking ties between equally official skills.
+export async function resolveOfficialSkillShortcut(
+  ctx: DbCtx,
+  rawSlug: string,
+  cursor: string | null = null,
+) {
+  const slug = normalizeSkillSlugKey(rawSlug);
+  const empty = { target: null, nextCursor: null };
+  // Match historical stored slugs, not the stricter validator for new writes.
+  if (!slug || slug.includes("/") || slug.startsWith("@")) return empty;
+
+  for (const table of ["skills", "skillSlugAliases"] as const) {
+    const prefix = SKILL_CURSOR_PREFIX + table + ":";
+    if (cursor && !cursor.startsWith(prefix)) continue;
+    const query = ctx.db.query(table).withIndex("by_slug", (q) => q.eq("slug", slug));
+    const limit = MAX_LEGACY_OWNER_MATCHES;
+    // On the usual short collision set finish inside the caller's last plugin
+    // page. Convex allows one native pagination per query; if the range is
+    // larger, continue it on a fresh request with an opaque native cursor.
+    const page = cursor
+      ? await query.paginate({ numItems: limit, cursor: cursor.slice(prefix.length) || null })
+      : { page: await query.take(limit + 1), isDone: true, continueCursor: "" };
+    if (!cursor && page.page.length > limit) return { target: null, nextCursor: prefix };
+    for (const row of page.page) {
+      const target = await officialSkillTarget(
+        ctx,
+        "skillId" in row ? await ctx.db.get(row.skillId) : row,
+      );
+      if (target) return { target, nextCursor: null };
+    }
+    if (!page.isDone) return { target: null, nextCursor: prefix + page.continueCursor };
+    cursor = null;
+  }
+  return empty;
 }
 
 async function selectLegacySkillMatch(

@@ -159,7 +159,7 @@ test("org owners can delete an org and hide its skills and plugins", async ({ pa
 
   await gotoUntilVisible(
     page,
-    `/plugins/${encodeURIComponent(packageName)}`,
+    `/${handle}/plugins/${encodeURIComponent(packageName)}`,
     page.getByRole("heading", { level: 1, name: packageDisplayName, exact: true }),
   );
 
@@ -202,11 +202,18 @@ test("org owners can delete an org and hide its skills and plugins", async ({ pa
     url: deletedProfileResponse!.url(),
   });
 
-  await page.goto(`/plugins/${encodeURIComponent(packageName)}`, { waitUntil: "domcontentloaded" });
+  const deletedPlugin = await page.goto(`/${handle}/plugins/${encodeURIComponent(packageName)}`, {
+    waitUntil: "domcontentloaded",
+  });
+  expect(deletedPlugin?.status()).toBe(404);
   await waitForHydration(page);
   await expect(page.getByRole("heading", { name: "Plugin not found" })).toBeVisible();
   await expect(page.getByText(new RegExp(escapeRegExp(packageDisplayName)))).toHaveCount(0);
 
+  clearExpectedNotFoundNavigationErrors(errors, {
+    status: deletedPlugin!.status(),
+    url: deletedPlugin!.url(),
+  });
   await expectNoFatalErrorUi(page);
   expect(errors.filter((error) => !isExpectedOrgDeletionRuntimeError(error))).toEqual([]);
 });

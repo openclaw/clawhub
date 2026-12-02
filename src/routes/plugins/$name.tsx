@@ -1,10 +1,4 @@
-import {
-  createFileRoute,
-  Outlet,
-  redirect,
-  useRouter,
-  useRouterState,
-} from "@tanstack/react-router";
+import { createFileRoute, Outlet, useRouter, useRouterState } from "@tanstack/react-router";
 import { useMutation, useQueries, useQuery, type RequestForQueries } from "convex/react";
 import {
   AlertTriangle,
@@ -65,6 +59,7 @@ import {
 import { getActivityTrendEndDay } from "../../lib/activityTrend";
 import { hasOfficialBadge } from "../../lib/badges";
 import { formatRetryDelay } from "../../lib/formatRetryDelay";
+import { resolveLegacyPluginShortcut } from "../../lib/legacyPluginShortcut";
 import { buildPluginMeta, buildSocialMetaHead } from "../../lib/og";
 import { getOpenClawPackageCandidateNames } from "../../lib/openClawExtensionSlugs";
 import { buildPublisherProfileHref } from "../../lib/ownerRoute";
@@ -80,12 +75,6 @@ import {
   type PackageVersionDetail,
 } from "../../lib/packageApi";
 import { familyLabel } from "../../lib/packageLabels";
-import {
-  buildPluginCanonicalHrefForRequestedPath,
-  buildPluginDetailHref,
-  buildPluginSecurityAuditHref,
-  parseScopedPackageName,
-} from "../../lib/pluginRoutes";
 import { formatValidationFindingMessage } from "../../lib/pluginValidationFormat";
 import { presentationTitle } from "../../lib/presentationTitle";
 import { buildReadmeAssetBaseUrl } from "../../lib/readmeAssetBaseUrl";
@@ -220,53 +209,7 @@ export function pluginDetailHead(name: string, loaderData?: PluginDetailLoaderDa
 }
 
 export const Route = createFileRoute("/plugins/$name")({
-  beforeLoad: ({ location, params }) => {
-    if (parseScopedPackageName(params.name)) {
-      const encodedSecurityPrefix = `/plugins/${encodeURIComponent(params.name)}/security/`;
-      const encodedSecurityAuditPath = `/plugins/${encodeURIComponent(params.name)}/security-audit`;
-      if (location.pathname.startsWith(encodedSecurityPrefix)) {
-        throw redirect({
-          href: buildPluginSecurityAuditHref(params.name),
-          statusCode: 308,
-        });
-      }
-      if (location.pathname === encodedSecurityAuditPath) {
-        throw redirect({
-          href: buildPluginSecurityAuditHref(params.name),
-          statusCode: 308,
-        });
-      }
-
-      throw redirect({
-        href: buildPluginDetailHref(params.name),
-        statusCode: 308,
-      });
-    }
-  },
-  loader: async ({ location, params }) => {
-    const data = await loadPluginDetail(params.name);
-    const ownerHandle = data.detail.owner?.handle ?? null;
-    const packageName = data.detail.package?.name ?? null;
-
-    if (packageName && ownerHandle) {
-      throw redirect({
-        href: buildPluginCanonicalHrefForRequestedPath(
-          location?.pathname ?? buildPluginDetailHref(params.name),
-          params.name,
-          packageName,
-          {
-            ownerHandle,
-          },
-        ),
-        replace: true,
-      });
-    }
-
-    return data;
-  },
-  head: ({ params, loaderData }) => pluginDetailHead(params.name, loaderData),
-  pendingComponent: PluginDetailPending,
-  component: PluginDetailRoute,
+  beforeLoad: resolveLegacyPluginShortcut,
 });
 
 function formatArtifactSize(value: number | null | undefined): string | null {
@@ -695,12 +638,6 @@ function PluginValidationFindingCard({
       {body}
     </article>
   );
-}
-
-function PluginDetailRoute() {
-  const { name } = Route.useParams();
-  const loaderData = Route.useLoaderData() as PluginDetailLoaderData;
-  return <PluginDetailPage name={name} loaderData={loaderData} />;
 }
 
 export function PluginDetailPending() {

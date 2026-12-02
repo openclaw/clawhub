@@ -55,7 +55,7 @@ import { formatCompactStat } from "../../lib/numberFormat";
 import { buildPublisherMeta, buildSocialMetaHead } from "../../lib/og";
 import { buildPublisherProfileHref, isLegacyPublisherProfileHandle } from "../../lib/ownerRoute";
 import type { PackageListItem } from "../../lib/packageApi";
-import { packageNameFromPublisherPluginRoute } from "../../lib/pluginRoutes";
+import { buildPluginDetailHref, packageNameFromPublisherPluginRoute } from "../../lib/pluginRoutes";
 import type {
   PublicPublisherCatalogDisplay,
   PublicPublisherCatalogItem,
@@ -636,7 +636,20 @@ export function PublisherProfilePage({
     publishedResults ??
     []) as PublicPublisherCatalogItem[];
   const starredItems = (starredResults ?? []) as PublicPublisherCatalogItem[];
-  const activeItems = catalogTab === "stars" ? starredItems : publishedItems;
+  // Older catalog responses use ownerless plugin links, even on a known publisher's profile.
+  const activeItems =
+    catalogTab === "stars"
+      ? starredItems
+      : publishedItems.map((item) =>
+          item.kind === "plugin" && item.href.startsWith("/plugins/")
+            ? {
+                ...item,
+                href: buildPluginDetailHref(parsePluginCatalogRoute(item).name, {
+                  ownerHandle: handle,
+                }),
+              }
+            : item,
+        );
 
   const sortedItems = useMemo(() => {
     if (catalogSort !== "stars") return activeItems;

@@ -20,7 +20,7 @@ async function fixture() {
   registerRateLimiter(t, "rateLimiterV2");
   const insertPackage = async (options: {
     name: string;
-    family: "claw" | "code-plugin";
+    family: "claw" | "code-plugin" | "skill";
     ownerUserId: Id<"users">;
     ownerPublisherId: Id<"publishers">;
   }) =>
@@ -110,7 +110,18 @@ describe("publisher-qualified Template references", () => {
       `${origin}/maker/templates/scoped-brief/security-audit?version=1.0.0`,
     );
     expect(await auditUrl("solo-plugin")).toBe(
-      `${origin}/plugins/solo-plugin/security-audit?version=1.0.0`,
+      `${origin}/maker/plugins/solo-plugin/security-audit?version=1.0.0`,
+    );
+  });
+
+  it("keeps an unscoped skill-family package's release audit on its publisher page", async () => {
+    const { t, owner, insertPackage } = await fixture();
+    await insertPackage({ name: "solo-skill", family: "skill", ...owner });
+
+    const response = await t.fetch("/api/v1/packages/solo-skill/versions/1.0.0/security");
+    expect(response.status).toBe(200);
+    expect((await response.json()).securityAuditUrl).toBe(
+      "https://some.convex.site/maker/plugins/solo-skill/security-audit?version=1.0.0",
     );
   });
 

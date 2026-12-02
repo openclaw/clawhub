@@ -1,5 +1,6 @@
 import type { PackageListItem } from "clawhub-schema";
 import { ConvexHttpClient } from "convex/browser";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "../../convex/_generated/api";
 import { readInitialPublicPluginPage } from "../../convex/lib/pluginBrowseRead";
 import { getRequiredRuntimeEnv } from "./runtimeEnv";
@@ -10,6 +11,35 @@ function createAnonymousBrowseClient(signal?: AbortSignal) {
   return new ConvexHttpClient(getRequiredRuntimeEnv("VITE_CONVEX_URL"), {
     fetch: (input, init) => fetch(input, { ...init, signal }),
   });
+}
+
+export async function fetchOfficialShortlinkTarget(slug: string, signal?: AbortSignal) {
+  const client = createAnonymousBrowseClient(signal);
+  let cursor: string | null = null;
+  do {
+    let page: FunctionReturnType<typeof api.publicPluginDiscovery.resolveOfficialShortlinkPage>;
+    try {
+      page = await client.query(api.publicPluginDiscovery.resolveOfficialShortlinkPage, {
+        slug,
+        cursor,
+      });
+    } catch (error) {
+      // An older Convex deploy cannot establish an official target: return a miss
+      // (HTTP 404), not a name-only fallback. Propagate other lookup failures.
+      if (
+        !cursor &&
+        error instanceof Error &&
+        error.message.includes(
+          "Could not find public function for 'publicPluginDiscovery:resolveOfficialShortlinkPage'",
+        )
+      )
+        return null;
+      throw error;
+    }
+    if (page.target) return page.target;
+    cursor = page.nextCursor;
+  } while (cursor);
+  return null;
 }
 
 function requirePluginFamily<T extends PackageListItem>(item: T) {

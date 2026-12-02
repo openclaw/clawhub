@@ -1,11 +1,4 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
-import { buildPluginSecurityAuditHref } from "../../../../lib/pluginRoutes";
+import { createFileRoute } from "@tanstack/react-router";
 
-export const Route = createFileRoute("/plugins/$name/security/$scanner")({
-  beforeLoad: ({ params }) => {
-    throw redirect({
-      href: buildPluginSecurityAuditHref(params.name),
-      statusCode: 308,
-    });
-  },
-});
+// The parent redirects (or returns 404) for the full URL.
+export const Route = createFileRoute("/plugins/$name/security/$scanner")({});
