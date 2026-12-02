@@ -1,10 +1,13 @@
+import { ConvexError } from "convex/values";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { toast } from "sonner";
 import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { Textarea } from "../../components/ui/textarea";
+import { getUserFacingConvexError } from "../../lib/convexError";
 import {
   formatTimestamp,
   type PromotionEntry,
@@ -29,6 +32,9 @@ type PromotionFormState = {
 };
 
 type PromotionPageStatus = "LoadingFirstPage" | "CanLoadMore" | "LoadingMore" | "Exhausted";
+type PromotionFormError =
+  | { kind: "validation"; message: string }
+  | { kind: "save"; message: string; submitButton: HTMLButtonElement };
 
 const EMPTY_FORM: PromotionFormState = {
   slug: "",
@@ -179,9 +185,9 @@ export function PromotionsPage({
 }: {
   promotions: PromotionEntry[] | undefined;
   pageStatus?: PromotionPageStatus;
-  onCreate: (input: PromotionInput) => Promise<boolean>;
+  onCreate: (input: PromotionInput) => Promise<void>;
   onLoadMore?: () => void;
-  onUpdate: (targetSlug: string, input: PromotionInput) => Promise<boolean>;
+  onUpdate: (targetSlug: string, input: PromotionInput) => Promise<void>;
   onSetStatus: (slug: string, status: PromotionStatus) => void;
 }) {
   const [form, setForm] = useState<PromotionFormState>(EMPTY_FORM);
@@ -189,7 +195,7 @@ export function PromotionsPage({
   const editingSlug = editing?.slug ?? null;
   const editorHeadingRef = useRef<HTMLHeadingElement>(null);
   const formErrorRef = useRef<HTMLDivElement>(null);
-  const [formError, setFormError] = useState<{ error: string } | null>(null);
+  const [formError, setFormError] = useState<PromotionFormError | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const now = Date.now();
 
@@ -203,6 +209,11 @@ export function PromotionsPage({
   useEffect(() => {
     const alert = formErrorRef.current;
     if (!formError || !alert) return;
+    if (formError.kind === "save") {
+      const { activeElement, body } = alert.ownerDocument;
+      // Keep the alert visible without stealing focus if the user moved on during the save.
+      if (activeElement !== formError.submitButton && activeElement !== body) return;
+    }
     alert.focus({ preventScroll: true });
     alert.scrollIntoView({ block: "center" });
   }, [formError]);
@@ -217,22 +228,45 @@ export function PromotionsPage({
     setFormError(null);
   };
 
-  const submit = () => {
+  const submit = async (submitButton: HTMLButtonElement) => {
+    if (submitting) return;
     const parsed = parseForm(form);
     if ("error" in parsed) {
       // Keep each failed attempt distinct so repeating the same error returns focus to it.
-      setFormError(parsed);
+      setFormError({ kind: "validation", message: parsed.error });
       return;
     }
     setFormError(null);
     setSubmitting(true);
-    const request = editingSlug ? onUpdate(editingSlug, parsed.input) : onCreate(parsed.input);
-    void request
-      .then((ok) => {
-        if (ok) resetForm();
-      })
-      .finally(() => setSubmitting(false));
+    try {
+      if (editingSlug) await onUpdate(editingSlug, parsed.input);
+      else await onCreate(parsed.input);
+      resetForm();
+    } catch (error) {
+      // Only explicit application error data is intended for display, not transport errors or stacks.
+      const detail = getUserFacingConvexError(
+        error instanceof ConvexError ? { data: error.data } : null,
+        "Try again.",
+      );
+      const message = `Could not save this promotion. ${detail}`;
+      // If the user left Promotions while saving, there is no editor to show the failure.
+      if (!submitButton.isConnected) toast.error(message);
+      else setFormError({ kind: "save", message, submitButton });
+    } finally {
+      setSubmitting(false);
+    }
   };
+
+  const errorAlert = formError ? (
+    <Alert
+      ref={formErrorRef}
+      variant="destructive"
+      tabIndex={-1}
+      className="mt-3 focus:outline-2 focus:outline-offset-2 focus:outline-[color:var(--oc-focus-ring)]"
+    >
+      <AlertDescription>{formError.message}</AlertDescription>
+    </Alert>
+  ) : null;
 
   return (
     <div className="management-view">
@@ -272,6 +306,7 @@ export function PromotionsPage({
                 <Button
                   className="management-action-btn"
                   type="button"
+                  disabled={submitting}
                   onClick={() => {
                     setForm(promotionToForm(promotion));
                     // Each click should return to the editor, even for the same draft.
@@ -320,17 +355,8 @@ export function PromotionsPage({
       <h3 ref={editorHeadingRef} tabIndex={-1} className="section-title text-[1.05rem] m-0 mt-6">
         {editingSlug ? `Edit "${editingSlug}"` : "Create promotion"}
       </h3>
-      {formError ? (
-        <Alert
-          ref={formErrorRef}
-          variant="destructive"
-          tabIndex={-1}
-          className="mt-3 focus:outline-2 focus:outline-offset-2 focus:outline-[color:var(--oc-focus-ring)]"
-        >
-          <AlertDescription>{formError.error}</AlertDescription>
-        </Alert>
-      ) : null}
-      <div className="promotion-form-grid">
+      {formError?.kind === "validation" ? errorAlert : null}
+      <fieldset className="promotion-form-grid min-w-0" disabled={submitting}>
         <PromotionField id="promotion-slug" label="Slug *">
           <Input
             id="promotion-slug"
@@ -454,9 +480,15 @@ export function PromotionsPage({
             onChange={(event) => setField("launchPageUrl")(event.target.value)}
           />
         </PromotionField>
-      </div>
+      </fieldset>
+      {formError?.kind === "save" ? errorAlert : null}
       <div className="mt-4 flex items-center gap-2">
-        <Button type="button" onClick={submit} disabled={submitting}>
+        <Button
+          type="button"
+          className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+          onClick={(event) => void submit(event.currentTarget)}
+          aria-disabled={submitting || undefined}
+        >
           {editingSlug ? "Save changes" : "Create draft"}
         </Button>
         {editingSlug ? (

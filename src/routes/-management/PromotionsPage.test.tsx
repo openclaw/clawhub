@@ -1,4 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { ConvexError } from "convex/values";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PromotionsPage } from "./PromotionsPage";
 
@@ -93,7 +95,7 @@ describe("PromotionsPage", () => {
   });
 
   it("brings the draft validation alert into view on every invalid submission", async () => {
-    const onCreate = vi.fn().mockResolvedValue(true);
+    const onCreate = vi.fn().mockResolvedValue(undefined);
     render(
       <PromotionsPage
         promotions={[]}
@@ -158,8 +160,138 @@ describe("PromotionsPage", () => {
     expect(screen.getByRole("heading", { name: "Create promotion" })).toBeTruthy();
   });
 
+  it("keeps a rejected create draft and focuses the error beside Create draft on each attempt", async () => {
+    const reason = "Promotion already exists: spring-launch";
+    const onCreate = vi
+      .fn()
+      .mockRejectedValueOnce(new ConvexError(reason))
+      .mockRejectedValueOnce(new ConvexError(reason))
+      .mockResolvedValueOnce(undefined);
+    render(
+      <PromotionsPage
+        promotions={[]}
+        onCreate={onCreate}
+        onUpdate={vi.fn()}
+        onSetStatus={vi.fn()}
+      />,
+    );
+
+    const create = screen.getByRole("button", { name: "Create draft" });
+    const slug = screen.getByLabelText("Slug *");
+    const title = screen.getByLabelText("Title *");
+    fireEvent.change(slug, { target: { value: "spring-launch" } });
+    fireEvent.change(title, { target: { value: "Spring launch" } });
+    fireEvent.change(screen.getByLabelText("Starts *"), { target: { value: "2027-04-14T10:00" } });
+    fireEvent.change(screen.getByLabelText("Ends *"), { target: { value: "2027-04-21T10:00" } });
+    fireEvent.change(screen.getByLabelText("Models *"), {
+      target: { value: "example-provider/example/model-alpha" },
+    });
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      create.focus();
+      fireEvent.click(create);
+
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toBe(`Could not save this promotion. ${reason}`);
+      expect(document.activeElement).toBe(alert);
+      expect(alert.nextElementSibling?.contains(create)).toBe(true);
+      expect(slug).toHaveProperty("value", "spring-launch");
+      expect(title).toHaveProperty("value", "Spring launch");
+    }
+
+    fireEvent.change(slug, { target: { value: "spring-launch-revised" } });
+    fireEvent.click(create);
+    await waitFor(() => expect(slug).toHaveProperty("value", ""));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(onCreate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ slug: "spring-launch-revised" }),
+    );
+  });
+
+  it("retains the edit target after a late error without stealing focus or exposing internal details", async () => {
+    let rejectSave!: (error: Error) => void;
+    const pending = new Promise<void>((_, reject) => {
+      rejectSave = reject;
+    });
+    const onUpdate = vi.fn().mockReturnValueOnce(pending).mockResolvedValueOnce(undefined);
+    const onSetStatus = vi.fn();
+    render(
+      <PromotionsPage
+        promotions={[makePromotion()]}
+        onCreate={vi.fn()}
+        onUpdate={onUpdate}
+        onSetStatus={onSetStatus}
+      />,
+    );
+
+    const edit = screen.getByRole("button", { name: "Edit" });
+    fireEvent.click(edit);
+    const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save changes" });
+    const activate = screen.getByRole<HTMLButtonElement>("button", { name: "Activate" });
+    const slug = screen.getByLabelText("Slug *");
+    const title = screen.getByLabelText("Title *");
+    fireEvent.change(slug, { target: { value: "spring-launch-revised" } });
+    fireEvent.change(title, { target: { value: "Spring launch updated" } });
+    fireEvent.click(save);
+
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(save);
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(edit).toHaveProperty("disabled", true);
+    expect(activate.disabled).toBe(false);
+    activate.focus();
+    rejectSave(new Error("Internal failure in promotions.ts"));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Could not save this promotion. Try again.");
+    expect(document.activeElement).toBe(activate);
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(alert.nextElementSibling?.contains(save)).toBe(true);
+    expect(save.hasAttribute("aria-disabled")).toBe(false);
+    expect(slug).toHaveProperty("value", "spring-launch-revised");
+    expect(title).toHaveProperty("value", "Spring launch updated");
+    expect(screen.getByRole("heading", { name: 'Edit "example-models-launch"' })).toBeTruthy();
+
+    fireEvent.click(save);
+    await screen.findByRole("heading", { name: "Create promotion" });
+    expect(onUpdate).toHaveBeenCalledTimes(2);
+    expect(onUpdate).toHaveBeenLastCalledWith(
+      "example-models-launch",
+      expect.objectContaining({ slug: "spring-launch-revised", title: "Spring launch updated" }),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(onSetStatus).not.toHaveBeenCalled();
+  });
+
+  it("shows a safe toast if the editor is gone when a save rejects", async () => {
+    const toastError = vi.spyOn(toast, "error").mockReturnValue("error");
+    try {
+      const onUpdate = vi.fn().mockRejectedValue(new Error("Internal failure in promotions.ts"));
+      const { unmount } = render(
+        <PromotionsPage
+          promotions={[makePromotion()]}
+          onCreate={vi.fn()}
+          onUpdate={onUpdate}
+          onSetStatus={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+      unmount();
+
+      await waitFor(() =>
+        expect(toastError).toHaveBeenCalledExactlyOnceWith(
+          "Could not save this promotion. Try again.",
+        ),
+      );
+    } finally {
+      toastError.mockRestore();
+    }
+  });
+
   it("round-trips escaped model delimiters without corrupting aliases", async () => {
-    const onUpdate = vi.fn().mockResolvedValue(true);
+    const onUpdate = vi.fn().mockResolvedValue(undefined);
     render(
       <PromotionsPage
         promotions={[
