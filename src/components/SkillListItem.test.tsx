@@ -154,6 +154,13 @@ describe("SkillListItem", () => {
     expect(container.querySelector(".lucide-star")).toBeNull();
   });
 
+  it("can hide the bookmark count while keeping downloads", () => {
+    const { container } = render(<SkillListItem skill={makeSkill()} showBookmarks={false} />);
+
+    expect(container.querySelector(".lucide-bookmark")).toBeNull();
+    expect(container.querySelector(".lucide-download")).toBeTruthy();
+  });
+
   it("previews long names without displacing the creator identity", () => {
     const displayName = "L".repeat(71);
     const { container } = render(

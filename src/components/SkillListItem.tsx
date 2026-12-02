@@ -18,6 +18,7 @@ type SkillListItemProps = {
   owner?: PublicPublisher | null;
   showOfficialBadge?: boolean;
   showIcon?: boolean;
+  showBookmarks?: boolean;
 } & (
   | { skill: SkillListItemData; href: string }
   | { skill: SkillListItemData & { ownerUserId: string }; href?: undefined }
@@ -30,6 +31,7 @@ export function SkillListItem({
   href: hrefOverride,
   showOfficialBadge = true,
   showIcon = true,
+  showBookmarks = true,
 }: SkillListItemProps) {
   const handle = ownerHandle ?? owner?.handle ?? null;
   const ownerSegment = handle?.trim() || String(skill.ownerPublisherId ?? skill.ownerUserId);
@@ -90,9 +92,11 @@ export function SkillListItem({
         <span className="skill-list-item-meta-item is-updated">
           Updated {timeAgo(skill.updatedAt)}
         </span>
-        <span className="skill-list-item-meta-item">
-          <Bookmark size={14} aria-hidden="true" /> {formatCompactStat(skill.stats.stars)}
-        </span>
+        {showBookmarks ? (
+          <span className="skill-list-item-meta-item">
+            <Bookmark size={14} aria-hidden="true" /> {formatCompactStat(skill.stats.stars)}
+          </span>
+        ) : null}
         <span className="skill-list-item-meta-item">
           <Download size={14} aria-hidden="true" /> {formatCompactStat(skill.stats.downloads)}
         </span>
