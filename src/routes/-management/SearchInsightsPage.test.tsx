@@ -206,6 +206,74 @@ describe("SearchInsightsPage", () => {
     expect(getReport.mock.lastCall?.[0].source).toBe("openclaw-control-ui");
     expect(startReport.mock.lastCall?.[0].refreshOf).toBe("report-2");
   });
+
+  it("keeps Refresh focused and inert until the new report is loaded", async () => {
+    getReport.mockResolvedValue(report);
+    const page = render(<SearchInsightsPage />);
+    await screen.findByText("33");
+
+    let admit = () => {};
+    const admission = new Promise<void>((resolve) => {
+      admit = resolve;
+    });
+    const start = startReport.getMockImplementation()!;
+    startReport.mockImplementationOnce(async (input) => {
+      await admission;
+      const job = await start(input);
+      const queued = { ...job, status: "pending", completedAt: null };
+      statuses.set(job.reportId, queued);
+      return queued;
+    });
+    let finish = (_value: SearchInsightReport) => {};
+    getReport.mockReturnValueOnce(
+      new Promise<SearchInsightReport>((resolve) => {
+        finish = resolve;
+      }),
+    );
+
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    const progress = screen.getByRole("status", { name: "Report progress" });
+    refresh.focus();
+    fireEvent.click(refresh);
+    expect(startReport).toHaveBeenCalledTimes(2);
+    expect(startReport.mock.lastCall?.[0].refreshOf).toBe("report-1");
+    const expectBusy = (message: string) => {
+      expect(screen.getByRole("status", { name: "Report progress" })).toBe(progress);
+      expect(progress.textContent).toBe(message);
+      expect(document.activeElement).toBe(refresh);
+      expect(refresh.hasAttribute("disabled")).toBe(false);
+      expect(refresh.getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(refresh);
+      expect(startReport).toHaveBeenCalledTimes(2);
+    };
+    expectBusy("Waiting to generate the report…");
+    await act(async () => admit());
+    expectBusy("Waiting to generate the report…");
+
+    statuses.set("report-2", { ...statuses.get("report-2"), status: "running" });
+    page.rerender(<SearchInsightsPage />);
+    expectBusy("Analyzing search demand…");
+
+    statuses.set("report-2", {
+      ...statuses.get("report-2"),
+      status: "ready",
+      completedAt: report.generatedAt,
+    });
+    page.rerender(<SearchInsightsPage />);
+    expectBusy("Checking current eligibility…");
+    await act(async () => finish({ ...report, totalSearches7d: 9 }));
+
+    expect(screen.getByText("9")).toBeTruthy();
+    expect(progress.textContent).toBe("");
+    expect(refresh.hasAttribute("aria-disabled")).toBe(false);
+    expect(document.activeElement).toBe(refresh);
+
+    fireEvent.click(refresh);
+    await screen.findByText("33");
+    expect(startReport).toHaveBeenCalledTimes(3);
+    expect(startReport.mock.lastCall?.[0].refreshOf).toBe("report-2");
+  });
+
   it("shows queued and running analysis, then loads the completed report without mixing older filters", async () => {
     let finishOld: (value: SearchInsightReport) => void = () => {};
     getReport
@@ -287,11 +355,15 @@ describe("SearchInsightsPage", () => {
     getReport.mockResolvedValue(report);
     render(<SearchInsightsPage />);
     await screen.findByRole("table");
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    refresh.focus();
     startReport.mockRejectedValueOnce(new Error("report_not_found"));
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(refresh);
     await screen.findByRole("alert");
     expect(startReport.mock.lastCall?.[0].refreshOf).toBe("report-1");
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(document.activeElement).toBe(refresh);
+    expect(refresh.hasAttribute("aria-disabled")).toBe(false);
+    fireEvent.click(refresh);
     await screen.findByRole("table");
     expect(startReport.mock.lastCall?.[0].refreshOf).toBeUndefined();
     expect(screen.queryByRole("alert")).toBeNull();
