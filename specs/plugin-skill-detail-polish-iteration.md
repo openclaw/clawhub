@@ -191,11 +191,13 @@ This note preserves the complete UI direction established during the June 2026 d
 
 ## Identity-only native Install handoff
 
-Public Skill, Plugin and Template details show one inline install card at the top of the metadata rail (stacked on small screens). There is no install action in the header or intermediate install dialog. Blocked Templates keep their repair guidance and cannot offer a native handoff.
+An eligible plugin shows one split install button in its header, not a second install card in the rail. Its primary link opens the selected plugin in OpenClaw. The chevron opens a menu showing the CLI command; selecting it copies the entire command without launching the app. The visible caption keeps “Requires” plain and links only “OpenClaw desktop app” to https://openclaw.ai/install. There is no installation detection or automatic redirect.
+
+Public Skill and Template details keep their inline install card at the top of the metadata rail (stacked on small screens). No listing adds an intermediate install dialog. Blocked Templates keep their repair guidance and cannot offer a native handoff.
 
 The audit verdict and its meter are one hoverable, keyboard-focusable link to the listing’s actual public report. Public listing pages do not expose a generic release-file browser. On a Skill page, show the publisher’s SKILL.md followed by Related skills in the footer; do not substitute a generated Skill Card or put recommendations in a dialog. Version history and authorized release management are separate from browsing files.
 
-For eligible hosted listings, the card opens on **Desktop** with the text-only
+For eligible hosted skills and templates, the card opens on **Desktop** with the text-only
 **Install in OpenClaw** link. OpenClaw Desktop v2026.11.12 supports review links
 for all three listing types on macOS and Linux. Keep CLI available for other clients.
 Keep the desktop metadata rail at 248px with paired facts inside it,
@@ -242,6 +244,6 @@ consent. They contain no action/authority parameters. Native routing, resolving,
 review and explicit installation belong to OpenClaw (desktop handling:
 openclaw/openclaw#198571); the website neither performs installation nor
 detects whether an installed app handles the link. Apps without that handler
-ignore it, and the CLI tab remains the fallback. The Template CLI fallback
+ignore it. The plugin menu or the skill/template CLI tab provides the fallback. The Template CLI fallback
 remains `openclaw templates add <@publisher/slug>`; this UI change does not
 establish that every released CLI supports that command.

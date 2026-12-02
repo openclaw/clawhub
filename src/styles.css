@@ -5861,18 +5861,24 @@ a.skills-sh-security-audit-row:focus-visible {
   color: var(--status-error-fg);
 }
 
+.install-cli-title {
+  margin: 0;
+  font: 500 0.8125rem/1.4 var(--font-body);
+  color: var(--detail-muted);
+}
+
 .openclaw-install {
   --openclaw-install-primary: #d13c3c;
   --openclaw-install-primary-hover: #c22e2e;
   --openclaw-install-primary-foreground: #ffffff;
   display: grid;
-  gap: var(--install-caption-gap);
+  gap: var(--install-caption-gap, 6px);
 }
 
 .openclaw-install-caption {
   color: var(--oc-text-muted);
   font-size: 0.75rem;
-  line-height: var(--install-caption-line);
+  line-height: var(--install-caption-line, 1rem);
   text-align: center;
 }
 
@@ -5913,6 +5919,54 @@ a.skills-sh-security-audit-row:focus-visible {
   border-color: var(--openclaw-install-primary-hover);
   background: var(--openclaw-install-primary-hover);
   color: var(--openclaw-install-primary-foreground);
+}
+
+.openclaw-install-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 38px;
+}
+
+.openclaw-install-split > a[data-slot="button"] {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.openclaw-install-toggle[data-slot="button"] {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  border-inline-start-color: rgb(255 255 255 / 35%);
+  padding-inline: 0;
+}
+
+.openclaw-install-toggle[data-state="open"] {
+  background: var(--openclaw-install-primary-hover);
+}
+
+.openclaw-install-menu[data-slot="dropdown-menu-content"] {
+  width: min(302px, var(--radix-dropdown-menu-content-available-width));
+  min-width: 0;
+  padding: 5px;
+}
+
+.openclaw-install-menu [role="menuitem"] {
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  font-weight: 500;
+}
+
+.openclaw-install-menu svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.openclaw-install-menu code {
+  display: block;
+  overflow: hidden;
+  color: var(--oc-text-muted);
+  font: 400 12px/1.4 var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .openclaw-install-button[data-slot="button"]:active {

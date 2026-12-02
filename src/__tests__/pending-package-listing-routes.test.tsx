@@ -428,11 +428,23 @@ describe.each(["plugin", "template"] as const)("canonical pending %s listing", (
         ).toBeTruthy();
       } else expect(notice).toBeNull();
       const rail = within(screen.getByRole("complementary"));
-      const install = within(rail.getByRole("article", { name: "Install" }));
-      expect(install.getByRole("button", { name: "Desktop", pressed: true })).toBeTruthy();
-      expect(install.getByRole("link", { name: "Install in OpenClaw" })).toBeTruthy();
-      fireEvent.click(install.getByRole("button", { name: "CLI" }));
-      expect(install.getByRole("button", { name: `Copy ${kind} install command` })).toBeTruthy();
+      if (kind === "plugin") {
+        const header = within(
+          screen.getByRole("heading", { name: "Public brief" }).closest("header")!,
+        );
+        expect(header.getByRole("link", { name: "Install in OpenClaw" }).getAttribute("href")).toBe(
+          "openclaw://plugins/install?name=brief",
+        );
+        expect(header.getByRole("button", { name: "More install options" })).toBeTruthy();
+        expect(rail.queryByRole("article", { name: "Install" })).toBeNull();
+      } else {
+        const install = within(rail.getByRole("article", { name: "Install" }));
+        expect(install.getByRole("button", { name: "Desktop", pressed: true })).toBeTruthy();
+        expect(install.getByRole("link", { name: "Install in OpenClaw" })).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "More install options" })).toBeNull();
+        fireEvent.click(install.getByRole("button", { name: "CLI" }));
+        expect(install.getByRole("button", { name: "Copy template install command" })).toBeTruthy();
+      }
       expect(screen.queryByRole("dialog")).toBeNull();
       for (const call of [...mocks.version.mock.calls, ...mocks.file.mock.calls]) {
         expect(call).toContain("0.9.0");
