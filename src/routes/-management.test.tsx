@@ -14,6 +14,7 @@ const navigateMock = vi.fn();
 const useAuthStatusMock = vi.fn();
 const signInMock = vi.fn();
 let searchState: Record<string, unknown> = {};
+let historyIndex = 0;
 let authUser: { _id: string; handle: string; role: "admin" | "moderator" | "user" } = {
   _id: "users:admin",
   handle: "admin",
@@ -274,6 +275,15 @@ vi.mock("@tanstack/react-router", () => ({
       {children}
     </a>
   ),
+  useLocation: ({
+    select,
+  }: {
+    select: (location: { searchStr: string; state: { __TSR_index: number } }) => unknown;
+  }) =>
+    select({
+      searchStr: linkHref("/management", searchState).slice("/management".length),
+      state: { __TSR_index: historyIndex },
+    }),
   useNavigate: () => navigateMock,
 }));
 
@@ -299,6 +309,7 @@ describe("Management", () => {
     }));
     signInMock.mockReset().mockResolvedValue({ signingIn: true });
     searchState = {};
+    historyIndex = 0;
     authUser = {
       _id: "users:admin",
       handle: "admin",
@@ -1785,6 +1796,57 @@ describe("Management", () => {
       batch: featured ? undefined : "highlighted",
     });
   });
+
+  it.each([
+    { view: "skills", key: "skill", label: "Skill" },
+    { view: "plugins", key: "plugin", label: "Package" },
+  ])("restores the $view lookup when navigating to the same selection", ({ view, key, label }) => {
+    searchState = { [key]: "selected-item" };
+    const { rerender } = render(<Management />);
+    const lookup = screen.getByRole("searchbox", { name: label });
+    expect(lookup).toHaveProperty("value", "selected-item");
+
+    historyIndex = 1;
+    searchState = { view, [key]: "selected-item" };
+    rerender(<Management />);
+    fireEvent.change(lookup, { target: { value: "unsubmitted-draft" } });
+    rerender(<Management />);
+    expect(lookup).toHaveProperty("value", "unsubmitted-draft");
+
+    historyIndex = 0;
+    searchState = { [key]: "selected-item" };
+    rerender(<Management />);
+    expect(lookup).toHaveProperty("value", "selected-item");
+
+    // Consecutive history entries can even share a URL.
+    fireEvent.change(lookup, { target: { value: "another-draft" } });
+    historyIndex = 1;
+    rerender(<Management />);
+    expect(lookup).toHaveProperty("value", "selected-item");
+  });
+
+  it.each([
+    { view: "skills", otherView: "plugins", label: "Skill" },
+    { view: "plugins", otherView: "skills", label: "Package" },
+  ])(
+    "restores the empty $view lookup when returning from another view",
+    ({ view, otherView, label }) => {
+      searchState = { view };
+      const { rerender } = render(<Management />);
+      fireEvent.change(screen.getByRole("searchbox", { name: label }), {
+        target: { value: "unsubmitted-draft" },
+      });
+
+      historyIndex = 1;
+      searchState = { view: otherView };
+      rerender(<Management />);
+
+      historyIndex = 0;
+      searchState = { view };
+      rerender(<Management />);
+      expect(screen.getByRole("searchbox", { name: label })).toHaveProperty("value", "");
+    },
+  );
 
   it("labels the skill lookup and submits a trimmed slug from Manage", () => {
     searchState = { view: "skills" };

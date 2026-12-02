@@ -1,4 +1,4 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useAction, useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import {
   AlertTriangle,
@@ -213,6 +213,9 @@ export const Route = createFileRoute("/management")({
 export function Management() {
   const { isAuthenticated, isLoading: isAuthLoading, me } = useAuthStatus();
   const search = Route.useSearch();
+  const lookupHistoryEntry = useLocation({
+    select: ({ searchStr, state }) => `${state.__TSR_index}:${searchStr}`,
+  });
   const navigate = useNavigate();
   const staff = isModerator(me);
   const admin = isAdmin(me);
@@ -382,13 +385,14 @@ export function Management() {
     [publisherAbuseSignalItems, publisherAbuseSearch],
   );
 
+  // Back/Forward can restore a different entry with the same selected identifier.
   useEffect(() => {
     setPluginSearch(selectedPluginName ?? "");
-  }, [selectedPluginName]);
+  }, [lookupHistoryEntry, selectedPluginName]);
 
   useEffect(() => {
     setSkillSearch(selectedSlug ?? "");
-  }, [selectedSlug]);
+  }, [lookupHistoryEntry, selectedSlug]);
 
   useEffect(() => {
     if (!abuseViewActive) return;
