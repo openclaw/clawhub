@@ -99,6 +99,17 @@ filtered view can be shared. Results show download counts and link to the existi
 publisher-scoped Template detail pages. Browse lists load more entries by cursor; text
 search returns up to 25 results without pagination.
 
+Global search includes Templates even though the header navigation does not link to the
+directory. The header suggestions and `/search` list Templates as their own group, after
+Skills and before Creators, and read the same ranked Template catalog query as
+`/templates?q=`. Templates follow the conventions of the other result types: a row opens
+the publisher-scoped detail page, the group footer and the Templates tab open
+`/search?type=templates`, and an unavailable Template catalog is reported as an error
+rather than as no matches while the other groups still render. Template rows show their
+own artwork in color, like plugin artwork. Search analytics and manual catalog-search
+attribution (`plugin-search-intelligence-web.md`) describe plugin and skill searches
+only; a Templates-only search or a Template selection emits neither.
+
 The directory and its filtered URLs share the same 1200×630 “OpenClaw Templates”
 card. Its versioned PNG is bundled, not fetched from the registry, and uses the
 official unadorned OpenClaw mascot instead of a specific Template or publisher.

@@ -6,11 +6,13 @@ import { deferred } from "../__tests__/helpers/deferred";
 import { makeCanonicalExternalSearchResult } from "../__tests__/helpers/unifiedSearch";
 import { isUnifiedNativeSkillResult, useUnifiedSearch } from "./useUnifiedSearch";
 
-const { searchSkillsMock, fetchPluginCatalogMock, convexQueryMock } = vi.hoisted(() => ({
-  searchSkillsMock: vi.fn(),
-  fetchPluginCatalogMock: vi.fn(),
-  convexQueryMock: vi.fn(),
-}));
+const { searchSkillsMock, fetchPluginCatalogMock, fetchTemplateCatalogMock, convexQueryMock } =
+  vi.hoisted(() => ({
+    searchSkillsMock: vi.fn(),
+    fetchPluginCatalogMock: vi.fn(),
+    fetchTemplateCatalogMock: vi.fn(),
+    convexQueryMock: vi.fn(),
+  }));
 
 vi.mock("convex/react", () => ({
   useAction: () => searchSkillsMock,
@@ -18,6 +20,7 @@ vi.mock("convex/react", () => ({
 
 vi.mock("./packageApi", () => ({
   fetchPluginCatalog: (...args: unknown[]) => fetchPluginCatalogMock(...args),
+  fetchTemplateCatalog: (...args: unknown[]) => fetchTemplateCatalogMock(...args),
 }));
 
 vi.mock("../convex/client", () => ({
@@ -77,6 +80,14 @@ function makePlugin(name: string) {
   };
 }
 
+function makeTemplate(name: string) {
+  return {
+    ...makePlugin(name),
+    family: "template" as const,
+    ownerHandle: "owner",
+  };
+}
+
 function makeCreator(handle: string) {
   return {
     _id: `publishers:${handle}`,
@@ -103,6 +114,8 @@ describe("useUnifiedSearch", () => {
   beforeEach(() => {
     searchSkillsMock.mockReset();
     fetchPluginCatalogMock.mockReset();
+    fetchTemplateCatalogMock.mockReset();
+    fetchTemplateCatalogMock.mockResolvedValue({ items: [], nextCursor: null });
     convexQueryMock.mockReset();
   });
 
@@ -352,7 +365,7 @@ describe("useUnifiedSearch", () => {
     const initialData = {
       query: "japanese-reading-grader",
       activeType: "all" as const,
-      limits: { skills: 25, plugins: 25, creators: 25 },
+      limits: { skills: 25, plugins: 25, templates: 25, creators: 25 },
       skillResults: [
         {
           type: "skill" as const,
@@ -360,9 +373,11 @@ describe("useUnifiedSearch", () => {
         },
       ],
       pluginResults: [],
+      templateResults: [],
       creatorResults: [],
       skillHasMore: true,
       pluginHasMore: false,
+      templateHasMore: false,
       creatorHasMore: false,
     };
 
@@ -404,12 +419,19 @@ describe("useUnifiedSearch", () => {
       const initialData = {
         query: mismatch === "query" ? "old" : "weather",
         activeType: "all" as const,
-        limits: { skills: mismatch === "limits" ? 24 : 25, plugins: 25, creators: 25 },
+        limits: {
+          skills: mismatch === "limits" ? 24 : 25,
+          plugins: 25,
+          templates: 25,
+          creators: 25,
+        },
         skillResults: [{ type: "skill" as const, ...makeSkill("old") }],
         pluginResults: [],
+        templateResults: [],
         creatorResults: [],
         skillHasMore: false,
         pluginHasMore: false,
+        templateHasMore: false,
         creatorHasMore: false,
       };
       const { result } = renderHook(() =>
@@ -598,5 +620,106 @@ describe("useUnifiedSearch", () => {
       paginationOpts: { cursor: null, numItems: 50 },
     });
     expect(result.current.creatorHasMore).toBe(false);
+  });
+
+  it("returns Template matches between skills and creators with one lookahead row", async () => {
+    searchSkillsMock.mockResolvedValue([makeCanonicalSkill("one")]);
+    fetchPluginCatalogMock.mockResolvedValue({
+      items: [makePlugin("one-plugin")],
+      nextCursor: null,
+    });
+    fetchTemplateCatalogMock.mockResolvedValue({
+      items: [
+        makeTemplate("@owner/one-template"),
+        makeTemplate("@owner/two-template"),
+        makeTemplate("@owner/three-template"),
+      ],
+      nextCursor: null,
+    });
+    convexQueryMock.mockResolvedValue({ page: [makeCreator("one-creator")], isDone: true });
+
+    const { result } = renderHook(() =>
+      useUnifiedSearch("ghost", {
+        debounceMs: 0,
+        limits: { skills: 2, plugins: 2, templates: 2, creators: 2 },
+      }),
+    );
+
+    await waitFor(() => expect(result.current.isSearching).toBe(false));
+
+    expect(fetchTemplateCatalogMock).toHaveBeenCalledWith(
+      expect.objectContaining({ q: "ghost", limit: 3, signal: expect.any(AbortSignal) }),
+    );
+    expect(result.current.templateResults.map((entry) => entry.template.name)).toEqual([
+      "@owner/one-template",
+      "@owner/two-template",
+    ]);
+    expect(result.current.templateCount).toBe(2);
+    expect(result.current.templateHasMore).toBe(true);
+    expect(result.current.templateSearchError).toBe(false);
+    expect(result.current.results.map((entry) => entry.type)).toEqual([
+      "plugin",
+      "skill",
+      "template",
+      "template",
+      "creator",
+    ]);
+  });
+
+  it("keeps other matches and reports the failure when Template search is unavailable", async () => {
+    searchSkillsMock.mockResolvedValue([makeCanonicalSkill("one")]);
+    fetchPluginCatalogMock.mockResolvedValue({
+      items: [makePlugin("one-plugin")],
+      nextCursor: null,
+    });
+    fetchTemplateCatalogMock.mockRejectedValue(new Error("Template catalog unavailable"));
+    convexQueryMock.mockResolvedValue({ page: [], isDone: true });
+
+    const { result } = renderHook(() => useUnifiedSearch("ghost", { debounceMs: 0 }));
+
+    await waitFor(() => expect(result.current.isSearching).toBe(false));
+
+    expect(result.current.templateSearchError).toBe(true);
+    expect(result.current.templateResults).toEqual([]);
+    expect(result.current.skillCount).toBe(1);
+    expect(result.current.pluginCount).toBe(1);
+    expect(result.current.skillSearchError).toBe(false);
+    expect(result.current.pluginSearchError).toBe(false);
+  });
+
+  it("stops the Template lookahead at the catalog page maximum", async () => {
+    searchSkillsMock.mockResolvedValue([]);
+    fetchPluginCatalogMock.mockResolvedValue({ items: [], nextCursor: null });
+    fetchTemplateCatalogMock.mockResolvedValue({
+      items: Array.from({ length: 100 }, (_, index) => makeTemplate(`@owner/template-${index}`)),
+      nextCursor: "next-page",
+    });
+    convexQueryMock.mockResolvedValue({ page: [], isDone: true });
+
+    const { result } = renderHook(() =>
+      useUnifiedSearch("ghost", { debounceMs: 0, limits: { templates: 150 } }),
+    );
+
+    await waitFor(() => expect(result.current.templateCount).toBe(100));
+
+    expect(fetchTemplateCatalogMock).toHaveBeenCalledWith(
+      expect.objectContaining({ q: "ghost", limit: 100 }),
+    );
+    expect(result.current.templateHasMore).toBe(false);
+  });
+
+  it("skips the Template catalog when its visible limit is zero", async () => {
+    searchSkillsMock.mockResolvedValue([]);
+    fetchPluginCatalogMock.mockResolvedValue({ items: [], nextCursor: null });
+    convexQueryMock.mockResolvedValue({ page: [], isDone: true });
+
+    const { result } = renderHook(() =>
+      useUnifiedSearch("ghost", { debounceMs: 0, limits: { templates: 0 } }),
+    );
+
+    await waitFor(() => expect(result.current.isSearching).toBe(false));
+
+    expect(fetchTemplateCatalogMock).not.toHaveBeenCalled();
+    expect(result.current.templateSearchError).toBe(false);
   });
 });

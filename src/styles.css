@@ -17765,9 +17765,10 @@ a[class*="rounded-full"] {
   border: 0 !important;
 }
 
+/* Plugin and Template artwork keeps its own colors; glyphs and other images stay muted. */
 .navbar-search-typeahead-icon .marketplace-icon-glyph,
 .navbar-search-typeahead-icon
-  .marketplace-icon:not(.marketplace-icon-plugin)
+  .marketplace-icon:not(.marketplace-icon-plugin, .marketplace-icon-template)
   .marketplace-icon-image {
   filter: grayscale(1);
   opacity: 0.82;
