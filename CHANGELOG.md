@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Skill archives: discard rejected storage response bodies without delaying or replacing the download error.
+
 - Skill exports: report stream failures without waiting for storage cleanup and release canceled transport readers.
 
 - Skill downloads: stop ZIP work after cancellation, release late sources, and preserve the original error when source cleanup fails.

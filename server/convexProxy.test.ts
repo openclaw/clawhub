@@ -423,6 +423,98 @@ describe("Convex HTTP proxy", () => {
     );
   });
 
+  describe.each(["single", "bulk"] as const)("rejected %s archive entries", (kind) => {
+    async function archiveResponse(storageResponse: Response) {
+      const url = "https://preview-branch-123.convex.cloud/api/storage/storage-1";
+      const path = kind === "single" ? "/api/v1/download?slug=demo" : "/api/v1/skills/export";
+      const manifest =
+        kind === "single"
+          ? {
+              schema: "clawhub.skill-archive-manifest.v1",
+              meta: { ownerId: "users:1", slug: "demo", version: "1.0.0", publishedAt: 3 },
+              entries: [{ path: "SKILL.md", url }],
+            }
+          : {
+              schema: "clawhub.skill-export-archive-manifest.v1",
+              entries: [
+                {
+                  kind: "storage",
+                  path: "alice/demo/SKILL.md",
+                  url,
+                  size: 1,
+                  sha256: createHash("sha256").update("x").digest("hex"),
+                },
+              ],
+              exportManifest: [],
+            };
+      const fetchMock = vi.fn(async (input: string | URL | Request) => {
+        if (input.toString() === url) return storageResponse;
+        if (input.toString() === `https://preview-branch-123.convex.site${path}`) {
+          return Response.json(
+            { ...manifest, issuedAt: 1_000, expiresAt: 31_000, filename: "demo.zip" },
+            { headers: { "content-type": ARCHIVE_MANIFEST_CONTENT_TYPE } },
+          );
+        }
+        throw new Error(`Unexpected fetch: ${input.toString()}`);
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      vi.spyOn(Date, "now").mockReturnValue(2_000);
+      return proxyConvexRequest(
+        mockEvent(`https://preview.example${path}`),
+        {
+          VERCEL_ENV: "preview",
+          VITE_CONVEX_SITE_URL: "https://preview-branch-123.convex.site",
+          VITE_CONVEX_URL: "https://preview-branch-123.convex.cloud",
+        },
+        TEST_ARCHIVE_DEPENDENCIES,
+      );
+    }
+
+    it.each([404, 500])(
+      "cancels a rejected %s body without waiting for cleanup",
+      async (status) => {
+        const releaseCancel = deferred();
+        let cleanupSettled = false;
+        const cancel = vi.fn(async () => {
+          await releaseCancel.promise;
+          cleanupSettled = true;
+          throw new Error("rejected body cleanup failed");
+        });
+        const body = new ReadableStream<Uint8Array>({ cancel });
+        let result: Promise<unknown> | undefined;
+        try {
+          const response = await archiveResponse(new Response(body, { status }));
+          result = response.arrayBuffer().then(
+            () => undefined,
+            (error: unknown) => error,
+          );
+          const failure = await waitForStreamTask(result);
+          expect(failure).toBeInstanceOf(Error);
+          expect((failure as Error).message).toBe(
+            status === 404
+              ? "Signed archive entry disappeared after manifest creation"
+              : "Failed to fetch archive entry: 500",
+          );
+          expect(cancel).toHaveBeenCalledExactlyOnceWith(failure);
+          expect(cleanupSettled).toBe(false);
+        } finally {
+          releaseCancel.resolve();
+          if (result) await waitForStreamTask(result);
+          await drainStreamTasks();
+        }
+        expect(cleanupSettled).toBe(true);
+        expect(cancel).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it("preserves the error for a successful response with no body", async () => {
+      const response = await archiveResponse(new Response(null, { status: 200 }));
+      await expect(waitForStreamTask(response.arrayBuffer())).rejects.toThrow(
+        "Failed to fetch archive entry: 200",
+      );
+    });
+  });
+
   it("streams bulk skill exports before a stored entry finishes", async () => {
     const firstStorageChunk = new Uint8Array(64 * 1024).fill(0x61);
     let releaseStorage: (() => void) | undefined;
