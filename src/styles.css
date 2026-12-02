@@ -5865,8 +5865,35 @@ a.skills-sh-security-audit-row:focus-visible {
   --openclaw-install-primary: #d13c3c;
   --openclaw-install-primary-hover: #c22e2e;
   --openclaw-install-primary-foreground: #ffffff;
-  display: flex;
-  align-items: center;
+  display: grid;
+  gap: var(--install-caption-gap);
+}
+
+.openclaw-install-caption {
+  color: var(--oc-text-muted);
+  font-size: 0.75rem;
+  line-height: var(--install-caption-line);
+  text-align: center;
+}
+
+.openclaw-install-caption a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.openclaw-install-caption a:is(:hover, :focus-visible) {
+  color: var(--ink);
+}
+
+/* Keep the metadata below the card still when switching to CLI. */
+.skill-install-command-card[data-desktop-install] {
+  --install-caption-gap: 6px;
+  --install-caption-line: 1rem;
+}
+
+.skill-install-command-card[data-desktop-install] > .skill-install-command-wrap {
+  margin-bottom: calc(var(--install-caption-gap) + var(--install-caption-line));
 }
 
 /* Match the compact, accent-filled primary action on Control UI plugin details. */
