@@ -1029,6 +1029,7 @@ describe("plugin detail route", () => {
     const serverRow = within(servers).getByRole("button", { name: "exampleMcp" });
     fireEvent.click(serverRow);
     const server = screen.getByRole("dialog", { name: "exampleMcp" });
+    expect(within(server).queryByText("MCP server")).toBeNull();
     const headerIcon = server.querySelector("header [aria-hidden='true'] svg path");
     expect(headerIcon).not.toBeNull();
     expect(headerIcon?.getAttribute("d")).toBe(

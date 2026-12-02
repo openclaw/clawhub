@@ -234,11 +234,7 @@ function McpRow({ server }: { server: McpServer }) {
           <RowContent path={iconPaths.plug} name={server.name} chevron />
         </button>
       </DialogTrigger>
-      <CatalogPreviewContent
-        title={server.name}
-        description="MCP server"
-        icon={<Glyph path={iconPaths.plug} />}
-      >
+      <CatalogPreviewContent title={server.name} icon={<Glyph path={iconPaths.plug} />}>
         <div className="catalog-server-details">
           {fields.length ? (
             <dl>
