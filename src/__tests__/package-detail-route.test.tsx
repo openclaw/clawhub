@@ -1,5 +1,6 @@
 /* @vitest-environment jsdom */
 
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
@@ -820,6 +821,66 @@ describe("plugin detail route", () => {
     render(<PluginDetailPage name="demo-plugin" loaderData={loaderDataMock} />);
 
     expect(screen.queryByRole("region", { name: "Example prompts" })).toBeNull();
+  });
+
+  it.each([
+    { rollout: undefined, name: "@maker/demo-plugin" },
+    { rollout: "0", name: "@maker/demo-plugin" },
+    { rollout: "1", name: "@maker/demo-plugin" },
+    { rollout: "1", name: "maker/demo-plugin" },
+  ])("applies the published-example link rollout ($rollout, $name)", async ({ rollout, name }) => {
+    vi.stubEnv("VITE_ENABLE_PLUGIN_PROMPT_DEEP_LINKS", rollout);
+    try {
+      const examples = ["Find free time for a project review.", "Summarize my café notes ☕."];
+      vi.mocked(fetchPackageDetail).mockResolvedValue({
+        ...loaderDataMock.detail,
+        package: { ...loaderDataMock.detail.package!, name, latestVersion: "1.0.0" },
+      });
+      vi.mocked(fetchPackageVersion).mockResolvedValue({
+        package: { name, displayName: "Demo Plugin", family: "code-plugin" },
+        version: {
+          version: "1.0.0",
+          createdAt: 1,
+          changelog: "",
+          files: [],
+          pluginManifestSummary: {
+            schemaVersion: 1,
+            recommendedPrompts: examples,
+            configFields: [],
+            mcpServers: [],
+            bundledSkills: [],
+          },
+        },
+      });
+
+      const data = await loadPluginDetail("listing-alias", ["listing-alias"]);
+      render(<PluginDetailPage name="listing-alias" loaderData={data} />);
+
+      const section = within(screen.getByRole("region", { name: "Example prompts" }));
+      const links = section.queryAllByRole("link").map((link) => link.getAttribute("href"));
+      const legacy = "openclaw://plugins/install?name=%40maker%2Fdemo-plugin";
+      if (!name.startsWith("@")) {
+        expect(links).toEqual([]);
+        expect(data.promptTryLinks).toBeUndefined();
+      } else {
+        expect(screen.getByRole("link", { name: "Install in OpenClaw" }).getAttribute("href")).toBe(
+          legacy,
+        );
+        expect(screen.getByRole("button", { name: "More install options" })).toBeTruthy();
+        if (rollout !== "0") {
+          const prefix = "openclaw://plugins/try?name=%40maker%2Fdemo-plugin&example=";
+          expect(links).toEqual([
+            prefix + "65e617d9bbb01bf29fb1b55ecda1d03a731f697403019020d587c445c5069dbb",
+            prefix + createHash("sha256").update(examples[1], "utf8").digest("hex"),
+          ]);
+        } else {
+          expect(data.promptTryLinks).toBeUndefined();
+          expect(links).toEqual([legacy, legacy]);
+        }
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("loads and appends the next active release page", async () => {

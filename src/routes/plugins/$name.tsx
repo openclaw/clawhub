@@ -20,6 +20,7 @@ import {
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { api } from "../../../convex/_generated/api";
+import { sha256Hex } from "../../../convex/lib/hash";
 import {
   pluginApiRetirement,
   type PluginApiRetirement,
@@ -124,7 +125,32 @@ export type PluginDetailLoaderData = {
   versions: Awaited<ReturnType<typeof fetchPackageVersions>> | null | undefined;
   readme: string | null;
   rateLimited: PluginDetailRateLimitState;
+  promptTryLinks?: Array<{ prompt: string; href: string }>;
 };
+
+function isDesktopPluginName(name: string) {
+  // The desktop app accepts unscoped names and @scope/name, not legacy owner/name.
+  return name.length <= 214 && /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name);
+}
+
+async function buildPromptTryLinks(name: string, prompts: readonly string[] | undefined) {
+  // The release can opt back into listing links for older desktop or Gateway versions.
+  if (
+    import.meta.env.VITE_ENABLE_PLUGIN_PROMPT_DEEP_LINKS === "0" ||
+    !prompts?.length ||
+    !isDesktopPluginName(name)
+  ) {
+    return undefined;
+  }
+  const encoder = new TextEncoder();
+  // These strings were already normalized at publish. Don't hash labels or re-normalize here.
+  return Promise.all(
+    [...new Set(prompts)].map(async (prompt) => {
+      const example = await sha256Hex(encoder.encode(prompt));
+      return { prompt, href: `openclaw://plugins/try?${new URLSearchParams({ name, example })}` };
+    }),
+  ).catch(() => undefined); // Keep the listing links if Web Crypto is unavailable.
+}
 
 export async function loadPluginDetail(
   requestedName: string,
@@ -181,7 +207,18 @@ export async function loadPluginDetail(
         : Promise.resolve(null),
     ]);
 
-    return { detail, version, versions: undefined, readme, rateLimited: null };
+    const promptTryLinks = await buildPromptTryLinks(
+      detail.package.name,
+      version?.version?.pluginManifestSummary?.recommendedPrompts,
+    );
+    return {
+      detail,
+      version,
+      versions: undefined,
+      readme,
+      rateLimited: null,
+      ...(promptTryLinks ? { promptTryLinks } : {}),
+    };
   } catch (error) {
     if (isRateLimitedPackageApiError(error)) {
       return {
@@ -284,11 +321,13 @@ function PluginRecommendedPrompts({
   title,
   icon,
   href,
+  tryLinks,
 }: {
   prompts: readonly string[];
   title: string;
   icon: ReactNode;
   href?: string;
+  tryLinks?: PluginDetailLoaderData["promptTryLinks"];
 }) {
   const hintId = useId();
   const Row = href ? "a" : "div";
@@ -298,7 +337,7 @@ function PluginRecommendedPrompts({
         <Row
           key={prompt}
           className="plugin-prompt-row"
-          href={href}
+          href={href ? (tryLinks?.find((link) => link.prompt === prompt)?.href ?? href) : undefined}
           aria-describedby={href ? hintId : undefined}
         >
           <span>
@@ -312,7 +351,11 @@ function PluginRecommendedPrompts({
         </Row>
       ))}
       {href ? (
-        <small id={hintId}>Opens the plugin in OpenClaw. Choose a prompt there to try it.</small>
+        <small id={hintId}>
+          {tryLinks?.length
+            ? "Opens this example in OpenClaw. Approve installation if needed, then review the draft."
+            : "Opens the plugin in OpenClaw. Choose a prompt there to try it."}
+        </small>
       ) : null}
     </section>
   );
@@ -903,11 +946,8 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
   const pluginManifestSummary = latestRelease?.pluginManifestSummary ?? null;
   const recommendedPrompts =
     isPlugin && !isDownloadBlocked ? pluginManifestSummary?.recommendedPrompts : undefined;
-  // The desktop route only accepts unscoped names and @scope/name, not legacy owner/name.
   const promptHref =
-    canInstallInDesktop &&
-    pkg.name.length <= 214 &&
-    /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(pkg.name)
+    canInstallInDesktop && isDesktopPluginName(pkg.name)
       ? buildOpenClawInstallHref("plugins", pkg.name)
       : undefined;
   const verification = latestRelease?.verification ?? pkg.verification;
@@ -1281,6 +1321,7 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
               />
             }
             href={promptHref}
+            tryLinks={loaderData.promptTryLinks}
           />
         ) : null}
         <PluginCatalogOverview
