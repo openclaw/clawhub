@@ -7,7 +7,6 @@ import type { FunctionReturnType } from "convex/server";
 import {
   ArrowRight,
   ArrowUpRight,
-  Bookmark,
   Building2,
   Download,
   Flag,
@@ -102,7 +101,7 @@ export const Route = createFileRoute("/user/$handle")({
 });
 
 type ProfileCatalogTab = "skills" | "plugins" | "templates" | "stars";
-type ProfileCatalogSort = "downloads" | "recent" | "stars";
+type ProfileCatalogSort = "downloads" | "recent";
 
 const VISIBLE_ORG_CHIPS = 2;
 const VISIBLE_MEMBER_STACK = 8;
@@ -113,7 +112,6 @@ const DEFAULT_PUBLISHER_BIO = "Publisher on Clawhub.";
 const PROFILE_CATALOG_SORT_OPTIONS = [
   { value: "downloads", label: "Most downloaded" },
   { value: "recent", label: "Recent" },
-  { value: "stars", label: "Bookmarks" },
 ] as const;
 
 const DEFAULT_PROFILE_CATALOG_SORT = "downloads";
@@ -284,12 +282,6 @@ export function buildPublisherStatCards(
       value: formatCompactStat(publisher.stats.downloads),
       label: "downloads",
       icon: Download,
-    },
-    {
-      key: "stars",
-      value: formatCompactStat(publisher.stats.stars),
-      label: "bookmarks",
-      icon: Bookmark,
     },
   ];
 }
@@ -565,22 +557,20 @@ export function PublisherProfilePage({
 
   const activeCatalogSort = catalogSort === DEFAULT_PROFILE_CATALOG_SORT ? undefined : catalogSort;
 
-  const apiSort = catalogSort === "stars" ? "downloads" : catalogSort;
-
   const publishedQueryArgs = useMemo(
     () => ({
       handle,
-      sort: apiSort,
+      sort: catalogSort,
       kind: catalogTab === "stars" ? ("skill" as const) : PUBLISHED_KIND[catalogTab],
     }),
-    [handle, catalogTab, apiSort],
+    [handle, catalogTab, catalogSort],
   );
 
   const githubHandle = publisher?.kind === "org" ? publisher.githubHandle : publisher?.handle;
 
   const publishedDisplay = useQuery(
     api.publishers.getPublishedDisplayManifest,
-    catalogTab === "skills" ? { handle, sort: apiSort, kind: "skill" } : "skip",
+    catalogTab === "skills" ? { handle, sort: catalogSort, kind: "skill" } : "skip",
   ) as PublicPublisherCatalogDisplay | null | undefined;
 
   const members = useQuery(api.publishers.listMembers, { publisherHandle: handle });
@@ -622,7 +612,7 @@ export function PublisherProfilePage({
     loadMore: loadMoreStarred,
   } = usePaginatedQuery(
     api.publishers.listStarredPage,
-    { handle, sort: apiSort },
+    { handle, sort: catalogSort },
     { initialNumItems: 12 },
   );
 
@@ -651,24 +641,14 @@ export function PublisherProfilePage({
             : item,
         );
 
-  const sortedItems = useMemo(() => {
-    if (catalogSort !== "stars") return activeItems;
-    return [...activeItems].sort(
-      (left, right) =>
-        right.stars - left.stars ||
-        readPublicDownloadCount(right) - readPublicDownloadCount(left) ||
-        right.updatedAt - left.updatedAt,
-    );
-  }, [activeItems, catalogSort]);
-
   const filteredItems = useMemo(() => {
     const query = catalogSearch.trim().toLowerCase();
-    if (!query) return sortedItems;
-    return sortedItems.filter((item) => {
+    if (!query) return activeItems;
+    return activeItems.filter((item) => {
       const haystack = `${item.displayName} ${item.summary ?? ""}`.toLowerCase();
       return haystack.includes(query);
     });
-  }, [catalogSearch, sortedItems]);
+  }, [catalogSearch, activeItems]);
 
   const activePublishedDisplay = catalogTab === "skills" ? publishedDisplay : null;
 
@@ -1317,5 +1297,12 @@ export function PublishedItemCard({
   }
 
   const skill = catalogItemToSkillListItem(item);
-  return <SkillListItem skill={skill} href={item.href} showOfficialBadge={showOfficialBadge} />;
+  return (
+    <SkillListItem
+      skill={skill}
+      href={item.href}
+      showOfficialBadge={showOfficialBadge}
+      showBookmarks={false}
+    />
+  );
 }

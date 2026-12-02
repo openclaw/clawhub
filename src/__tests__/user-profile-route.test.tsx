@@ -147,6 +147,7 @@ describe("user profile route", () => {
     expect(within(stats).getByText("42")).toBeTruthy();
     expect(within(stats).getByText(/downloads/i)).toBeTruthy();
     expect(within(stats).queryByText("installs")).toBeNull();
+    expect(within(stats).queryByText(/bookmarks/i)).toBeNull();
   });
 
   it("shows member identities and official badges without exposing roles to visitors", async () => {
@@ -349,6 +350,10 @@ describe("user profile route", () => {
     ).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "Sort" })).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "Sort" }).textContent).toMatch(/^Sort$/i);
+
+    fireEvent.click(screen.getByRole("combobox", { name: "Sort" }));
+    expect(screen.getByRole("option", { name: "Recent" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: "Bookmarks" })).toBeNull();
   });
 
   it("opens plugins tab when publisher has plugins but no skills", async () => {
