@@ -12,6 +12,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
 } from "../../components/ui/dialog";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
@@ -44,6 +45,12 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
   const [publication, setPublication] = useState<PublicationReceipt | null>(null);
   const [managedId, setManagedId] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const addButtonRef = useRef<HTMLButtonElement>(null);
+  const unpublishTriggerRef = useRef<HTMLButtonElement>(null);
+  const unpublishOpenerRef = useRef<HTMLButtonElement>(null);
+  const cancelUnpublishRef = useRef<HTMLButtonElement>(null);
+  const unpublishDialogRef = useRef<HTMLDivElement>(null);
+  const unpublishErrorRef = useRef<HTMLParagraphElement>(null);
   const id = packageName?.startsWith("@openclaw/") ? packageName.slice("@openclaw/".length) : null;
 
   useEffect(() => {
@@ -64,6 +71,15 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
       current = false;
     };
   }, [getDefinition, id]);
+
+  useEffect(() => {
+    if (!confirmUnpublish || !error) return;
+    const dialog = unpublishDialogRef.current;
+    const active = document.activeElement;
+    // Disabling the confirm button can displace focus. Don't interrupt someone who moved it.
+    if (dialog && (active === dialog || !dialog.contains(active)))
+      unpublishErrorRef.current?.focus();
+  }, [confirmUnpublish, error]);
 
   async function edit() {
     if (!id || managedId !== id) return;
@@ -102,6 +118,7 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
     <section className="my-4 grid gap-3" aria-label="Managed MCP integrations">
       <div className="flex flex-wrap items-center gap-2">
         <Button
+          ref={addButtonRef}
           onClick={() => {
             setError("");
             setStatus("");
@@ -112,22 +129,70 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
           Add MCP integration
         </Button>
         {id && managedId === id ? (
-          <>
-            <Button variant="outline" disabled={busy} onClick={() => void edit()}>
-              Edit MCP integration
-            </Button>
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() => {
-                setError("");
-                setConfirmUnpublish(true);
-              }}
-            >
-              Unpublish MCP integration
-            </Button>
-          </>
+          <Button variant="outline" disabled={busy} onClick={() => void edit()}>
+            Edit MCP integration
+          </Button>
         ) : null}
+        <Dialog
+          open={confirmUnpublish}
+          onOpenChange={(open) => {
+            if (open) {
+              unpublishOpenerRef.current = unpublishTriggerRef.current;
+              setError("");
+            }
+            setConfirmUnpublish(open);
+          }}
+        >
+          {id && managedId === id ? (
+            <DialogTrigger asChild>
+              <Button ref={unpublishTriggerRef} variant="outline" disabled={busy}>
+                Unpublish MCP integration
+              </Button>
+            </DialogTrigger>
+          ) : null}
+          <DialogContent
+            ref={unpublishDialogRef}
+            onOpenAutoFocus={(event) => {
+              const cancel = cancelUnpublishRef.current;
+              if (!cancel) return;
+              event.preventDefault();
+              cancel.focus();
+            }}
+            onCloseAutoFocus={(event) => {
+              const opener = unpublishOpenerRef.current;
+              if (opener?.isConnected && !opener.disabled && opener === unpublishTriggerRef.current)
+                return;
+              // A different selection can replace the original launcher with an identically named one.
+              event.preventDefault();
+              addButtonRef.current?.focus();
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>Unpublish {packageName}?</DialogTitle>
+              <DialogDescription>
+                This stops new availability through ClawHub. It does not remove or change existing
+                installations.
+              </DialogDescription>
+            </DialogHeader>
+            {error ? (
+              <p ref={unpublishErrorRef} role="alert" tabIndex={-1}>
+                {error}
+              </p>
+            ) : null}
+            <div className="flex justify-end gap-2">
+              <Button
+                ref={cancelUnpublishRef}
+                variant="outline"
+                onClick={() => setConfirmUnpublish(false)}
+              >
+                Cancel
+              </Button>
+              <Button disabled={busy} onClick={() => void remove()}>
+                {busy ? "Unpublishing…" : "Unpublish"}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
       </div>
       {status ? (
         <p role="status" className="section-subtitle m-0">
@@ -176,26 +241,6 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
               }}
             />
           ) : null}
-        </DialogContent>
-      </Dialog>
-      <Dialog open={confirmUnpublish} onOpenChange={setConfirmUnpublish}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Unpublish {packageName}?</DialogTitle>
-            <DialogDescription>
-              This stops new availability through ClawHub. It does not remove or change existing
-              installations.
-            </DialogDescription>
-          </DialogHeader>
-          {error ? <p role="alert">{error}</p> : null}
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setConfirmUnpublish(false)}>
-              Cancel
-            </Button>
-            <Button disabled={busy} onClick={() => void remove()}>
-              {busy ? "Unpublishing…" : "Unpublish"}
-            </Button>
-          </div>
         </DialogContent>
       </Dialog>
     </section>
