@@ -23,16 +23,15 @@ vi.mock("nitro/app", () => ({
 import {
   fetchPackageDetail,
   fetchPackageFile,
-  fetchPackageReadme,
   fetchPackageVersion,
   fetchPackageVersions,
   fetchPluginCatalog,
-  fetchPackages,
+  fetchTemplateCatalog,
   getPackageDownloadPath,
   PackageApiError,
 } from "./packageApi";
 
-describe("fetchPackages", () => {
+describe("package API reads", () => {
   beforeEach(() => {
     vi.stubEnv("VITE_CONVEX_SITE_URL", "");
     initialPublicCatalogMock.mockRejectedValue(new Error("Public reader unavailable"));
@@ -51,46 +50,21 @@ describe("fetchPackages", () => {
     vi.unstubAllEnvs();
   });
 
-  it("omits retired execution and capability filters when using /packages/search", async () => {
+  it("omits retired execution and capability filters from plugin search", async () => {
     vi.stubEnv("VITE_CONVEX_URL", "https://registry.example");
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(new Response(JSON.stringify({ results: [] }), { status: 200 }));
 
-    await fetchPackages({
+    await fetchPluginCatalog({
       q: "demo",
-      family: "code-plugin",
       executesCode: true,
       capabilityTag: "tools",
       limit: 12,
       isOfficial: true,
-    } as Parameters<typeof fetchPackages>[0] & { executesCode?: boolean; capabilityTag?: string });
-
-    const requestUrl = fetchMock.mock.calls[0]?.[0];
-    if (typeof requestUrl !== "string") {
-      throw new Error("Expected fetch to be called with a string URL");
-    }
-    const url = new URL(requestUrl);
-    expect(url.pathname).toBe("/api/v1/packages/search");
-    expect(url.searchParams.get("q")).toBe("demo");
-    expect(url.searchParams.get("family")).toBe("code-plugin");
-    expect(url.searchParams.has("executesCode")).toBe(false);
-    expect(url.searchParams.has("capabilityTag")).toBe(false);
-    expect(url.searchParams.get("limit")).toBe("12");
-    expect(url.searchParams.get("isOfficial")).toBe("true");
-  });
-
-  it("forwards skill family on package listings", async () => {
-    vi.stubEnv("VITE_CONVEX_URL", "https://registry.example");
-    const fetchMock = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue(
-        new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 }),
-      );
-
-    await fetchPackages({
-      family: "skill",
-      limit: 12,
+    } as Parameters<typeof fetchPluginCatalog>[0] & {
+      executesCode?: boolean;
+      capabilityTag?: string;
     });
 
     const requestUrl = fetchMock.mock.calls[0]?.[0];
@@ -98,12 +72,16 @@ describe("fetchPackages", () => {
       throw new Error("Expected fetch to be called with a string URL");
     }
     const url = new URL(requestUrl);
-    expect(url.pathname).toBe("/api/v1/packages");
-    expect(url.searchParams.get("family")).toBe("skill");
+    expect(url.pathname).toBe("/api/v1/plugins/search");
+    expect(url.searchParams.get("q")).toBe("demo");
+    expect(url.searchParams.has("family")).toBe(false);
+    expect(url.searchParams.has("executesCode")).toBe(false);
+    expect(url.searchParams.has("capabilityTag")).toBe(false);
     expect(url.searchParams.get("limit")).toBe("12");
+    expect(url.searchParams.get("isOfficial")).toBe("true");
   });
 
-  it("forwards opaque cursors on package listing requests", async () => {
+  it("forwards opaque cursors on plugin listing requests", async () => {
     vi.stubEnv("VITE_CONVEX_URL", "https://registry.example");
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
@@ -111,7 +89,7 @@ describe("fetchPackages", () => {
         new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 }),
       );
 
-    await fetchPackages({
+    await fetchPluginCatalog({
       cursor: "pkgpage:test",
       limit: 12,
     });
@@ -121,12 +99,12 @@ describe("fetchPackages", () => {
       throw new Error("Expected fetch to be called with a string URL");
     }
     const url = new URL(requestUrl);
-    expect(url.pathname).toBe("/api/v1/packages");
+    expect(url.pathname).toBe("/api/v1/plugins");
     expect(url.searchParams.get("cursor")).toBe("pkgpage:test");
     expect(url.searchParams.get("limit")).toBe("12");
   });
 
-  it("omits retired execution and capability filters on package listings", async () => {
+  it("omits retired execution and capability filters on plugin listings", async () => {
     vi.stubEnv("VITE_CONVEX_URL", "https://registry.example");
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
@@ -134,19 +112,22 @@ describe("fetchPackages", () => {
         new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 }),
       );
 
-    await fetchPackages({
+    await fetchPluginCatalog({
       isOfficial: false,
       executesCode: false,
       capabilityTag: "storage",
       limit: 7,
-    } as Parameters<typeof fetchPackages>[0] & { executesCode?: boolean; capabilityTag?: string });
+    } as Parameters<typeof fetchPluginCatalog>[0] & {
+      executesCode?: boolean;
+      capabilityTag?: string;
+    });
 
     const requestUrl = fetchMock.mock.calls[0]?.[0];
     if (typeof requestUrl !== "string") {
       throw new Error("Expected fetch to be called with a string URL");
     }
     const url = new URL(requestUrl);
-    expect(url.pathname).toBe("/api/v1/packages");
+    expect(url.pathname).toBe("/api/v1/plugins");
     expect(url.searchParams.get("isOfficial")).toBe("false");
     expect(url.searchParams.has("executesCode")).toBe(false);
     expect(url.searchParams.has("capabilityTag")).toBe(false);
@@ -159,7 +140,7 @@ describe("fetchPackages", () => {
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(new Response("lowercase readme", { status: 200 }));
 
-    const result = await fetchPackageReadme("demo-plugin", "1.0.0");
+    const result = await fetchPackageFile("demo-plugin", "README.md", "1.0.0");
 
     expect(result).toBe("lowercase readme");
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -293,12 +274,11 @@ describe("fetchPackages", () => {
         new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 }),
       );
 
-    await fetchPackages({
-      family: "bundle-plugin",
+    await fetchPluginCatalog({
       limit: 12,
     });
 
-    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://app.example/api/v1/bundle-plugins?limit=12");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://app.example/api/v1/plugins?limit=12");
     expect(fetchMock.mock.calls[0]?.[1]?.headers).toEqual({ Accept: "application/json" });
   });
 
@@ -528,14 +508,12 @@ describe("fetchPackages", () => {
 
   it.each([
     { viewerMode: "request" },
-    { family: "code-plugin" },
     { q: "matrix" },
     { cursor: "next-page" },
     { isOfficial: true },
     { featured: true },
     { category: "channels", curated: true, sort: "downloads", cursor: "curated-next" },
     { category: "channels", curated: true, sort: "downloads", topic: "matrix" },
-    { category: "channels", curated: true, sort: "downloads", family: "code-plugin" },
     { category: "channels", curated: true, sort: "downloads", limit: 100 },
     { category: "other", curated: true, sort: "downloads" },
     { topic: "Matrix" },
@@ -647,7 +625,7 @@ describe("fetchPackages", () => {
       new Response("Unauthorized", { status: 401 }),
     );
 
-    await expect(fetchPackages({ family: "code-plugin" })).rejects.toMatchObject({
+    await expect(fetchPluginCatalog({})).rejects.toMatchObject({
       message:
         "Sign in required. If this ClawHub account was deleted, banned, or disabled, it cannot access private packages.",
       status: 401,
@@ -656,7 +634,7 @@ describe("fetchPackages", () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       new Response("Package not found", { status: 404 }),
     );
-    await expect(fetchPackages({ family: "code-plugin" })).rejects.toMatchObject({
+    await expect(fetchPluginCatalog({})).rejects.toMatchObject({
       message: "Package not found or not visible to this account.",
       status: 404,
     });
@@ -668,7 +646,7 @@ describe("fetchPackages", () => {
       new Response("Trusted publisher config is not set for this package", { status: 403 }),
     );
 
-    await expect(fetchPackages({ family: "code-plugin" })).rejects.toMatchObject({
+    await expect(fetchPluginCatalog({})).rejects.toMatchObject({
       message: "Trusted publisher config is not set for this package",
       status: 403,
     });
@@ -871,7 +849,7 @@ describe("fetchPackages", () => {
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(new Response("missing", { status: 404 }));
 
-    await expect(fetchPackageReadme("demo-plugin", "1.0.0")).resolves.toBeNull();
+    await expect(fetchPackageFile("demo-plugin", "README.md", "1.0.0")).resolves.toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -881,7 +859,7 @@ describe("fetchPackages", () => {
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(new Response("pending scan", { status: 423 }));
 
-    await expect(fetchPackageReadme("demo-plugin", "1.0.0")).resolves.toBeNull();
+    await expect(fetchPackageFile("demo-plugin", "README.md", "1.0.0")).resolves.toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -894,7 +872,7 @@ describe("fetchPackages", () => {
       }),
     );
 
-    await expect(fetchPackageReadme("demo-plugin", "1.0.0")).rejects.toMatchObject({
+    await expect(fetchPackageFile("demo-plugin", "README.md", "1.0.0")).rejects.toMatchObject({
       name: "PackageApiRateLimitError",
       message: "rate limited",
       status: 429,
@@ -911,6 +889,241 @@ describe("fetchPackages", () => {
       "/api/v1/packages/private-plugin/download",
     );
   });
+});
+
+describe("fetchTemplateCatalog", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it("honors a rate limit without retrying through the package router", async () => {
+    vi.stubEnv("VITE_CONVEX_URL", "https://registry.example");
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        new Response("Slow down", { status: 429, headers: { "Retry-After": "12" } }),
+      );
+    await expect(
+      fetchTemplateCatalog({ signal: new AbortController().signal }),
+    ).rejects.toMatchObject({ status: 429, retryAfterSeconds: 12 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry or silently fall back on an ordinary Convex function error in HTTP 200", async () => {
+    vi.stubEnv("VITE_CONVEX_URL", "https://registry.example");
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({
+        status: "error",
+        errorMessage: "[Request ID: test] Server Error",
+        logLines: [],
+      }),
+    );
+    await expect(
+      fetchTemplateCatalog({ q: "claw", signal: new AbortController().signal }),
+    ).rejects.toThrow("Server Error");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("continues a positively identified legacy category page without switching its sort order", async () => {
+    vi.stubEnv("VITE_CONVEX_URL", "https://registry.example");
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        Response.json({
+          status: "error",
+          errorMessage: "Could not find public function for 'templateCatalogPage:get'.",
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          status: "success",
+          value: { page: [], isDone: false, continueCursor: "old-next" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ status: "success", value: { page: [], isDone: true, continueCursor: "" } }),
+      );
+    const params = { category: "travel", signal: new AbortController().signal };
+    const first = await fetchTemplateCatalog(params);
+    expect(await fetchTemplateCatalog({ ...params, cursor: first.nextCursor! })).toEqual({
+      items: [],
+      nextCursor: null,
+    });
+    const calls = fetchMock.mock.calls.map(([, opts]) => {
+      if (typeof opts?.body !== "string") throw new Error("Expected a JSON request body");
+      return JSON.parse(opts.body);
+    });
+    expect(calls.map((c) => c.path)).toEqual([
+      "templateCatalogPage:get",
+      "packages:listPublicPage",
+      "packages:listPublicPage",
+    ]);
+    expect(calls[2].args[0].paginationOpts.cursor).toBe("old-next");
+  });
+  it("supports the older search only on first page of a positively missing function", async () => {
+    vi.stubEnv("VITE_CONVEX_URL", "https://registry.example");
+    const missing = () =>
+      Response.json({
+        status: "error",
+        errorMessage:
+          "Could not find public function for 'templateCatalogPage:get'. Did you forget to run npx convex dev or npx convex deploy?",
+      });
+    const item = { name: "@maker/trip", family: "template" };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(missing())
+      .mockResolvedValueOnce(
+        Response.json({ status: "success", value: [{ score: 1, package: item }] }),
+      );
+    expect(await fetchTemplateCatalog({ q: "trip", signal: new AbortController().signal })).toEqual(
+      { items: [item], nextCursor: null },
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    fetchMock.mockResolvedValueOnce(missing());
+    await expect(
+      fetchTemplateCatalog({ q: "trip", cursor: "frozen", signal: new AbortController().signal }),
+    ).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("retries the same ranked read after a short transport-level unavailability", async () => {
+    vi.stubEnv("VITE_CONVEX_URL", "https://registry.example");
+    const item = { name: "@maker/brief", family: "template" };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response("Search indexes bootstrapping", { status: 503 }))
+      .mockResolvedValueOnce(
+        Response.json({ status: "success", value: { items: [item], nextCursor: null } }),
+      );
+    expect(
+      await fetchTemplateCatalog({ q: "brief", signal: new AbortController().signal }),
+    ).toEqual({ items: [item], nextCursor: null });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1]).toEqual(fetchMock.mock.calls[0]);
+  });
+
+  it("requests the caller's row count, defaulting to the catalog page size", async () => {
+    vi.stubEnv("VITE_CONVEX_URL", "https://registry.example");
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () =>
+        Response.json({ status: "success", value: { items: [], nextCursor: null } }),
+      );
+    const signal = new AbortController().signal;
+    await fetchTemplateCatalog({ q: "brief", limit: 5, signal });
+    await fetchTemplateCatalog({ q: "brief", signal });
+    const limits = fetchMock.mock.calls.map(([, opts]) => {
+      if (typeof opts?.body !== "string") throw new Error("Expected a JSON request body");
+      return JSON.parse(opts.body).args[0].limit;
+    });
+    expect(limits).toEqual([5, 20]);
+  });
+
+  it.each([401, 403, 429, 500])("does not retry terminal search status %d", async (status) => {
+    vi.stubEnv("VITE_CONVEX_URL", "https://registry.example");
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response("Unavailable", { status }));
+    await expect(
+      fetchTemplateCatalog({ q: "brief", signal: new AbortController().signal }),
+    ).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry earlier than a server-directed delay or treat a failure as empty results", async () => {
+    vi.stubEnv("VITE_CONVEX_URL", "https://registry.example");
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        new Response("Try later", { status: 503, headers: { "Retry-After": "30" } }),
+      );
+    await expect(
+      fetchTemplateCatalog({ q: "brief", signal: new AbortController().signal }),
+    ).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("bounds persistently unavailable searches", async () => {
+    vi.stubEnv("VITE_CONVEX_URL", "https://registry.example");
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => new Response("Index unavailable", { status: 503 }));
+    await expect(
+      fetchTemplateCatalog({ q: "brief", signal: new AbortController().signal }),
+    ).rejects.toThrow("Index unavailable");
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it("cancels a pending index restart wait on navigation", async () => {
+    vi.stubEnv("VITE_CONVEX_URL", "https://registry.example");
+    const controller = new AbortController();
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      setTimeout(() => controller.abort(), 5);
+      return new Response("Index unavailable", { status: 503 });
+    });
+    await expect(
+      fetchTemplateCatalog({ q: "brief", signal: controller.signal }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not send a cancelled search", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    await expect(
+      fetchTemplateCatalog({ q: "brief", signal: AbortSignal.abort() }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { q: undefined, category: undefined, cursor: undefined },
+    { q: undefined, category: undefined, cursor: "pkgpage:next" },
+    { q: undefined, category: "engineering", cursor: "ranked:next" },
+    { q: "  release  ", category: undefined, cursor: "ranked:next" },
+    { q: "  release  ", category: "engineering", cursor: "ranked:next" },
+  ])(
+    "reads one page using the appropriate anonymous sort for %j",
+    async ({ q, category, cursor }) => {
+      vi.stubEnv("VITE_CONVEX_URL", "https://registry.example");
+      vi.stubEnv("VITE_CONVEX_SITE_URL", "");
+      const item = { name: "@maker/release", family: "template" };
+      const ranked = Boolean(q || category);
+      const value = ranked
+        ? { items: [item], nextCursor: "next" }
+        : { page: [item], isDone: false, continueCursor: "next" };
+      const fetchMock = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValue(Response.json({ status: "success", value }));
+      const signal = new AbortController().signal;
+
+      const result = await fetchTemplateCatalog({
+        q,
+        category,
+        cursor,
+        signal,
+      });
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchMock.mock.calls[0]!;
+      expect(url).toBe("https://registry.example/api/query");
+      if (typeof init?.body !== "string") throw new Error("Expected a JSON request body");
+      const { args, path: actualPath } = JSON.parse(init.body);
+      expect(actualPath).toBe(ranked ? "templateCatalogPage:get" : "packages:listPublicPage");
+      expect(args).toEqual([
+        ranked
+          ? { category, q: q?.trim(), limit: 20, cursor }
+          : {
+              family: "template",
+              sort: "downloads",
+              paginationOpts: { cursor: cursor ?? null, numItems: 20 },
+            },
+      ]);
+      expect(init).toMatchObject({ signal, credentials: "omit" });
+      expect(new Headers(init?.headers).has("Authorization")).toBe(false);
+      expect(result).toEqual({ items: [item], nextCursor: "next" });
+    },
+  );
 });
 
 describe("fetchPluginCatalog", () => {

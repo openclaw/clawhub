@@ -1,5 +1,8 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { loadSmokeSkillFixture } from "../scripts/lib/smokeSkillFixture";
+import { buildPluginDetailHref } from "../src/lib/pluginRoutes";
 import { stubExternalMediaInVitePreview } from "./helpers/externalMedia";
 import { expectHealthyPage, trackRuntimeErrors, waitForHydration } from "./helpers/runtimeErrors";
 
@@ -12,6 +15,7 @@ type SeedFixtures = {
   plugin: {
     displayName: string;
     name: string;
+    ownerHandle?: string | null;
   };
 };
 
@@ -21,14 +25,6 @@ type PublicRouteCase = {
   assert: (page: Page, fixtures: SeedFixtures) => Promise<void>;
 };
 
-function pluginDetailPath(name: string) {
-  const scopedMatch = /^@([^/]+)\/([^/]+)$/.exec(name.trim());
-  if (scopedMatch) {
-    return `/plugins/@${encodeURIComponent(scopedMatch[1]!)}/${encodeURIComponent(scopedMatch[2]!)}`;
-  }
-  return `/plugins/${encodeURIComponent(name.trim())}`;
-}
-
 function seedApiUrl(path: string) {
   const convexSiteUrl = process.env.VITE_CONVEX_SITE_URL?.trim();
   return convexSiteUrl ? new URL(path, convexSiteUrl).toString() : path;
@@ -37,12 +33,45 @@ function seedApiUrl(path: string) {
 async function getSeedFixture(request: APIRequestContext, path: string) {
   let lastResponse: Awaited<ReturnType<APIRequestContext["get"]>> | null = null;
   for (let attempt = 1; attempt <= 3; attempt += 1) {
-    lastResponse = await request.get(seedApiUrl(path));
+    lastResponse = await request.get(seedApiUrl(path), { maxRetries: 2 });
     if (lastResponse.ok() || lastResponse.status() === 409) return lastResponse;
     await new Promise((resolve) => setTimeout(resolve, 500 * attempt));
   }
   return lastResponse!;
 }
+
+test("seed fixtures retry connection resets within a bounded budget", async ({ request }) => {
+  let attempts = 0;
+  const server = createServer((incoming, response) => {
+    attempts += 1;
+    if (incoming.url === "/reset" || attempts <= 2) {
+      incoming.socket.destroy();
+      return;
+    }
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ ok: true }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing fixture server port");
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+    const response = await getSeedFixture(request, `${baseUrl}/recover`);
+    expect(response.status()).toBe(200);
+    expect(await response.json()).toEqual({ ok: true });
+    expect(attempts).toBe(3);
+
+    attempts = 0;
+    await expect(getSeedFixture(request, `${baseUrl}/reset`)).rejects.toThrow("ECONNRESET");
+    expect(attempts).toBe(3);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+    });
+  }
+});
 
 async function expectHomeHeroBackgroundCentered(page: Page) {
   const metrics = await page.locator(".home-v2-hero-bg").evaluate((element) => {
@@ -72,7 +101,11 @@ async function fetchSeedFixtures(request: APIRequestContext): Promise<SeedFixtur
     `seed plugin catalog ${pluginPath} returned ${pluginResponse.status()}`,
   ).toBe(true);
   const pluginPayload = (await pluginResponse.json()) as {
-    items?: Array<{ displayName?: string | null; name?: string | null }>;
+    items?: Array<{
+      displayName?: string | null;
+      name?: string | null;
+      ownerHandle?: string | null;
+    }>;
   };
   const plugin = pluginPayload.items?.find((item) => item.name?.trim() && item.displayName?.trim());
   expect(plugin, "seed plugin catalog needs at least one public plugin").toBeTruthy();
@@ -86,6 +119,7 @@ async function fetchSeedFixtures(request: APIRequestContext): Promise<SeedFixtur
     plugin: {
       displayName: plugin!.displayName!.trim(),
       name: plugin!.name!.trim(),
+      ownerHandle: plugin!.ownerHandle,
     },
   };
 }
@@ -167,7 +201,7 @@ function publicRouteCases(): PublicRouteCase[] {
     },
     {
       label: "plugin detail",
-      path: (fixtures) => pluginDetailPath(fixtures.plugin.name),
+      path: ({ plugin }) => buildPluginDetailHref(plugin.name, plugin),
       assert: async (page, fixtures) => {
         await expect(
           page.getByRole("heading", { name: fixtures.plugin.displayName }).first(),
@@ -176,7 +210,7 @@ function publicRouteCases(): PublicRouteCase[] {
     },
     {
       label: "plugin security audit",
-      path: (fixtures) => `${pluginDetailPath(fixtures.plugin.name)}/security-audit`,
+      path: ({ plugin }) => `${buildPluginDetailHref(plugin.name, plugin)}/security-audit`,
       assert: async (page) => {
         await expect(
           page.getByText(/Security Audit|Security audit is unavailable/i).first(),
@@ -231,45 +265,87 @@ for (const route of publicRouteCases()) {
   });
 }
 
-test("plugin hero metadata retains its full-width mobile topic row", async ({ page }) => {
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`shared catalog detail keeps the site body background in ${colorScheme}`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme });
+    await stubExternalMediaInVitePreview(page);
+    await page.goto("/plugins");
+    await waitForHydration(page);
+    const body = page.locator("body");
+    const siteBackground = await body.evaluate((el) => getComputedStyle(el).backgroundColor);
+    await page.goto("/plugins/@openclaw/codex");
+    await expect(page.locator(".catalog-detail")).toBeVisible();
+    await expect(body).toHaveCSS("background-color", siteBackground);
+  });
+}
+
+test("plugin header install menu and catalog rail stay usable at phone and desktop widths", async ({
+  page,
+}) => {
   const errors = trackRuntimeErrors(page);
-  await page.route("**/_vercel/image?**", (route) => route.fulfill({ status: 204 }));
+  await stubExternalMediaInVitePreview(page);
   await page.goto("/plugins/@openclaw/codex", { waitUntil: "domcontentloaded" });
   await waitForHydration(page);
-  const taxonomy = page.locator('.skill-hero-taxonomy-row[aria-label="Plugin metadata"]');
-  const categories = taxonomy.getByLabel("Categories");
-  const topics = taxonomy.getByLabel("Topics");
-  const separator = taxonomy.locator(".skill-hero-taxonomy-separator").first();
-  await expect(categories).toBeVisible();
-  await expect(topics).toBeVisible();
-
-  for (const width of [320, 360, 600]) {
+  const detail = page.locator(".catalog-detail");
+  const rail = detail.locator("aside");
+  const header = detail.locator("header").filter({ has: page.getByRole("heading", { level: 1 }) });
+  const install = header.getByRole("link", { name: "Install in OpenClaw" });
+  const more = header.getByRole("button", { name: "More install options" });
+  await expect(install).toHaveAttribute(
+    "href",
+    "openclaw://plugins/install?name=%40openclaw%2Fcodex",
+  );
+  await expect(install).toHaveAccessibleDescription("Requires OpenClaw desktop app");
+  await expect(header.getByRole("link", { name: "OpenClaw desktop app" })).toHaveAttribute(
+    "href",
+    "https://openclaw.ai/install",
+  );
+  await expect(rail.getByRole("article", { name: "Install" })).toHaveCount(0);
+  await expect(rail.getByLabel("Categories").getByRole("link").first()).toBeVisible();
+  await expect(rail.getByLabel("Topics").getByRole("link").first()).toBeVisible();
+  for (const width of [320, 600, 1280]) {
     await page.setViewportSize({ width, height: 900 });
-    await expect(separator).toBeHidden();
-    const layout = await taxonomy.evaluate((row) => {
-      const category = row.querySelector('[aria-label="Categories"]')!.getBoundingClientRect();
-      const topic = row.querySelector('[aria-label="Topics"]')!.getBoundingClientRect();
-      return {
-        categoryBottom: category.bottom,
-        topicTop: topic.top,
-        topicWidth: topic.width,
-        rowWidth: row.getBoundingClientRect().width,
-        pageWidth: document.documentElement.clientWidth,
-        scrollWidth: document.documentElement.scrollWidth,
-      };
-    });
-    expect(layout.topicTop).toBeGreaterThan(layout.categoryBottom);
-    expect(Math.abs(layout.topicWidth - layout.rowWidth)).toBeLessThanOrEqual(1);
-    expect(layout.scrollWidth).toBeLessThanOrEqual(layout.pageWidth + 1);
+    await expect(install).toBeInViewport();
+    await expect(install).toHaveCSS("background-color", "rgb(209, 60, 60)");
+    await expect(more).toBeInViewport();
+    await more.click();
+    const menu = page.getByRole("menu");
+    const command = menu.getByRole("menuitem", { name: "Copy CLI command" }).locator("code");
+    await expect(command).toBeVisible();
+    await expect(command).toHaveText("openclaw plugins install clawhub:@openclaw/codex");
+    await expect(command).toHaveCSS("white-space", "nowrap");
+    await expect(command).toHaveCSS("text-overflow", "ellipsis");
+    await expect(menu.getByRole("menuitem")).toHaveAccessibleDescription(
+      "openclaw plugins install clawhub:@openclaw/codex",
+    );
+    const menuBounds = await menu.boundingBox();
+    expect(menuBounds!.x).toBeGreaterThanOrEqual(0);
+    expect(menuBounds!.x + menuBounds!.width).toBeLessThanOrEqual(width + 1);
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    const main = await detail.locator(".catalog-detail__main").boundingBox();
+    const facts = await rail.boundingBox();
+    expect(main).not.toBeNull();
+    expect(facts).not.toBeNull();
+    if (width <= 600) expect(facts!.y).toBeGreaterThanOrEqual(main!.y + main!.height - 1);
+    else {
+      expect(facts!.x).toBeGreaterThanOrEqual(main!.x + main!.width);
+      expect(facts!.width).toBe(248);
+      expect(main!.width).toBeGreaterThan(facts!.width);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width + 1,
+    );
   }
-
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await expect(separator).toBeVisible();
-  const [categoryBox, topicBox] = await Promise.all([
-    categories.boundingBox(),
-    topics.boundingBox(),
-  ]);
-  expect(Math.abs(categoryBox!.y - topicBox!.y)).toBeLessThanOrEqual(2);
+  const audit = rail.getByRole("link", { name: /^View Security Audit.+/ });
+  await expect(audit.locator(".security-audit-meter")).toBeVisible();
+  await expect(audit).not.toContainText(/Audit/);
+  await expect(audit).toHaveAttribute("href", /\/openclaw\/plugins\/codex\/security-audit(?:\?|$)/);
+  await audit.click();
+  await expect(page).toHaveURL(/\/openclaw\/plugins\/codex\/security-audit(?:\?|$)/);
+  await expect(page.getByRole("heading", { name: "Security Audit Metadata" })).toBeVisible();
   await expectHealthyPage(page, errors);
 });
 

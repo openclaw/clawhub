@@ -4,7 +4,8 @@ import { register as registerRateLimiter } from "@convex-dev/rate-limiter/test";
 import { register as registerWorkpool } from "@convex-dev/workpool/test";
 import { convexTest } from "convex-test";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api } from "./_generated/api";
+import { createPackageSeedDefaults } from "../src/__tests__/helpers/packageSeed";
+import { api, internal } from "./_generated/api";
 import { hashToken } from "./lib/tokens";
 import schema from "./schema";
 
@@ -28,6 +29,41 @@ async function fixture() {
 }
 
 describe("editable Featured reservations", () => {
+  it("reads a retained install-based plugin publication without rewriting its counts", async () => {
+    const { t, staff } = await fixture();
+    const items = Array.from({ length: 16 }, (_, i) => ({
+      id: `plugin:retained-${i}`,
+      version: "1.0.0",
+      selectionBasis: i < 8 ? ("editorial" as const) : ("telemetry" as const),
+      reason: "Retained publication",
+      installs30d: 20 - i,
+      installs7d: 1,
+    }));
+    const periodEnd = Date.UTC(2026, 8, 16);
+    await t.run(async (ctx) => {
+      const actor = (await ctx.db.query("users").unique())!._id;
+      await ctx.db.insert("featuredSelections", {
+        artifactKind: "plugin",
+        editorial: [],
+        revision: 1,
+        updatedAt: periodEnd,
+        updatedBy: actor,
+        published: {
+          reportId: "retained-v2",
+          reportHash: "retained-hash",
+          items,
+          periodStart: periodEnd - 30 * 86_400_000,
+          periodEnd,
+          at: periodEnd,
+          byUserId: actor,
+        },
+      });
+    });
+    expect(
+      (await staff.query(api.featuredSelections.get, { artifactKind: "plugin" })).published?.items,
+    ).toEqual(items);
+  });
+
   it("reserves missing editorial identities without publishing, and rejects a stale overwrite", async () => {
     const { t, staff } = await fixture();
     await staff.mutation(api.featuredSelections.saveEditorial, {
@@ -91,23 +127,19 @@ it.each(["plugin", "skill"] as const)(
       const storageId = await ctx.storage.store(new Blob(["fixture"]));
       const files = [{ path: "SKILL.md", size: 7, storageId, sha256: "a".repeat(64) }];
       for (let i = 0; i < 17; i++) {
-        const name = `workflow-${i}`;
+        const name =
+          artifactKind === "plugin" && i === 1 ? "@agentmail/agentmail" : `workflow-${i}`;
         let id: string;
         if (artifactKind === "plugin") {
           const packageId = await ctx.db.insert("packages", {
+            ...createPackageSeedDefaults(),
             name,
             normalizedName: name,
             displayName: name,
-            family: "code-plugin",
             ownerUserId: actorUserId,
-            channel: "community",
-            isOfficial: false,
-            categories: ["developer-tools"],
-            tags: {},
+            categories: [i === 1 ? "channels" : i === 2 || i === 16 ? "models" : "developer-tools"],
             scanStatus: "clean",
             stats: { downloads: 1, installs: 1, stars: 0, versions: 1 },
-            createdAt: 1,
-            updatedAt: 1,
           });
           const releaseId = await ctx.db.insert("packageReleases", {
             packageId,
@@ -131,8 +163,8 @@ it.each(["plugin", "skill"] as const)(
             await ctx.db.insert("packageDailyStats", {
               packageId,
               day: Math.floor(Date.now() / 86_400_000) - daysAgo,
-              installs,
-              downloads: 0,
+              installs: i * 100,
+              downloads: i === 2 || i === 16 ? installs + 1000 : installs,
               updatedAt: Date.now(),
             });
           if (i === 0 || i === 16)
@@ -205,6 +237,25 @@ it.each(["plugin", "skill"] as const)(
           reason: item.reason,
         })),
       });
+    if (artifactKind === "plugin") {
+      const state = await staff.query(api.featuredSelections.get, { artifactKind });
+      expect(state.reservations[1]).toMatchObject({
+        id: "plugin:@agentmail/agentmail",
+        pendingReasons: [],
+        currentArtifact: { eligibleForFeatured: true },
+      });
+      const admin = await t.query(internal.featuredSelections.getForUserInternal, {
+        actorUserId,
+        artifactKind,
+      });
+      for (const view of [state, admin]) {
+        expect(view.reservations[2]).toMatchObject({
+          id: items[2].id,
+          pendingReasons: [],
+          currentArtifact: { eligibleForFeatured: true },
+        });
+      }
+    }
     const queued = await staff.mutation(api.searchReports.start, {
       view: "recommendations",
       artifactKind,
@@ -214,6 +265,22 @@ it.each(["plugin", "skill"] as const)(
     const ready = await staff.action(api.searchReports.get, { reportId: queued.reportId });
     if (ready.status !== "ready" || ready.view !== "recommendations")
       throw new Error(`Expected generated recommendation report: ${JSON.stringify(ready)}`);
+    if (artifactKind === "plugin") {
+      const { candidates, lineup } = ready.report.recommendations;
+      expect(lineup.reservations[1]).toMatchObject({
+        id: "plugin:@agentmail/agentmail",
+        status: "ready",
+      });
+      expect(lineup.proposed[1]).toMatchObject({
+        id: "plugin:@agentmail/agentmail",
+        selectionBasis: "editorial",
+      });
+      expect(lineup.proposed[2]).toMatchObject({ id: items[2].id, selectionBasis: "editorial" });
+      // Neither editorial eligibility nor an existing badge makes a setup plugin download-ranked.
+      expect(candidates.map(({ id }) => id)).not.toContain(items[2].id);
+      expect(candidates.map(({ id }) => id)).not.toContain("plugin:@agentmail/agentmail");
+      expect(candidates.map(({ id }) => id)).not.toContain(items[16].id);
+    }
     const payload = {
       reportId: queued.reportId,
       artifactKind,
@@ -226,9 +293,11 @@ it.each(["plugin", "skill"] as const)(
         version: item.version!,
         selectionBasis: item.selectionBasis,
         reason: item.reason,
-        ...(item.adoption
-          ? { installs30d: item.adoption.installs30d, installs7d: item.adoption.installs7d }
-          : {}),
+        ...(item.adoption?.source === "package-daily-downloads"
+          ? { downloads30d: item.adoption.downloads30d, downloads7d: item.adoption.downloads7d }
+          : item.adoption
+            ? { installs30d: item.adoption.installs30d, installs7d: item.adoption.installs7d }
+            : {}),
       })),
     };
     const snapshot = () =>
@@ -240,12 +309,37 @@ it.each(["plugin", "skill"] as const)(
         scheduled: await ctx.db.system.query("_scheduled_functions").collect(),
       }));
     const before = await snapshot();
+    if (artifactKind === "plugin") {
+      // Recheck the basis against live categories, not just the saved proposal.
+      for (const [index, category] of [
+        [2, "agent-runtimes"],
+        [15, "models"],
+      ] as const) {
+        const name = payload.items[index].id.slice(7);
+        const pkg = await t.run((ctx) =>
+          ctx.db
+            .query("packages")
+            .withIndex("by_name", (q) => q.eq("normalizedName", name))
+            .unique(),
+        );
+        if (!pkg) throw new Error("Missing fixture: " + name);
+        await t.run((ctx) => ctx.db.patch(pkg._id, { categories: [category] }));
+        await expect(
+          staff.mutation(api.featuredSelections.publish, { ...payload, dryRun: true }),
+        ).rejects.toThrow("discovery-excluded:" + category);
+        await t.run((ctx) => ctx.db.patch(pkg._id, { categories: pkg.categories }));
+      }
+    }
     await expect(
       staff.mutation(api.featuredSelections.publish, {
         ...payload,
         dryRun: true,
         items: payload.items.map((item, index) =>
-          index === 15 ? { ...item, installs30d: item.installs30d! + 1 } : item,
+          index !== 15
+            ? item
+            : "downloads30d" in item
+              ? { ...item, downloads30d: (item.downloads30d ?? 0) + 1 }
+              : { ...item, installs30d: ("installs30d" in item ? (item.installs30d ?? 0) : 0) + 1 },
         ),
       }),
     ).rejects.toThrow(/report|evidence/i);

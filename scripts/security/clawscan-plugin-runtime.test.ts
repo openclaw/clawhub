@@ -1,8 +1,8 @@
 /* @vitest-environment node */
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createTestTempDirectories } from "../lib/testTempDirectories";
 import {
   assertQualifiedPluginArtifact,
   qualifiedPluginCommand,
@@ -18,14 +18,13 @@ vi.mock("./prepublicationScannerSource", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./prepublicationScannerSource")>()),
   verifyInstalledClawScanSource: vi.fn(async () => ({ command: "/qualified/clawscan" })),
 }));
-const dirs: string[] = [];
+const dirs = createTestTempDirectories("plugin-runtime-");
 afterEach(async () => {
   vi.clearAllMocks();
-  await Promise.all(dirs.splice(0).map((path) => rm(path, { recursive: true, force: true })));
+  await dirs.cleanup();
 });
 async function source(profile: string) {
-  const root = await mkdtemp(join(tmpdir(), "plugin-runtime-"));
-  dirs.push(root);
+  const root = await dirs.create();
   await mkdir(join(root, "internal/profiles/clawhub"), { recursive: true });
   await writeFile(join(root, "internal/profiles/clawhub/clawscan.yml"), profile);
   return { CLAWSCAN_SOURCE_DIR: root };
@@ -138,7 +137,7 @@ describe("qualified immutable plugin runtime policy", () => {
     expect((await readFile("scripts/security/clawscan-source-commit.txt", "utf8")).trim()).toBe(
       QUALIFIED_PLUGIN_SOURCE,
     );
-    expect(shell).toContain("qualified_source_tree=92d8daba5c181560b4a73e71557b8d54e67e62b9");
-    expect(shell).toContain("qualified_runtime_tree=ddfec1285eaf19beb3043e9e5ad043a0d274cb53");
+    expect(shell).toContain("qualified_source_tree=ec9f95360c6de96d25fc2ea9745e4486e236d0a7");
+    expect(shell).toContain("qualified_runtime_tree=b2a30606b8e045254a197690a453efaf676e2b1b");
   });
 });

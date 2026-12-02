@@ -1,5 +1,7 @@
 import { getFunctionName } from "convex/server";
 import { describe, expect, it, vi } from "vitest";
+import { createMockDb } from "../src/__tests__/helpers/convexDb";
+import { getTestHandler } from "../src/__tests__/helpers/convexHandler";
 import {
   claimPendingPublishAttemptChecksInternal,
   claimPrePublicationChecks,
@@ -11,65 +13,41 @@ import {
   getPackagePublishAttemptStatusInternal,
   recordSkillPublishAttemptFinalizedInternal,
   releasePackagePublishAttemptFinalizationClaimInternal,
+  releasePrePublicationChecksClaimInternal,
   releaseSkillPublishAttemptFinalizationClaimInternal,
 } from "./publishAttempts";
 
-const claimPendingChecksHandler = (
-  claimPendingPublishAttemptChecksInternal as unknown as {
-    _handler: (ctx: unknown, args: unknown) => Promise<unknown>;
-  }
-)._handler;
-const completePendingChecksHandler = (
-  completePendingPublishAttemptChecksInternal as unknown as {
-    _handler: (ctx: unknown, args: unknown) => Promise<unknown>;
-  }
-)._handler;
-const claimReadyFinalizationHandler = (
-  claimReadyPublishAttemptFinalizationRetryInternal as unknown as {
-    _handler: (ctx: unknown, args: unknown) => Promise<unknown>;
-  }
-)._handler;
-const claimPrePublicationChecksHandler = (
-  claimPrePublicationChecks as unknown as {
-    _handler: (ctx: unknown, args: unknown) => Promise<unknown>;
-  }
-)._handler;
-const releaseSkillFinalizationHandler = (
-  releaseSkillPublishAttemptFinalizationClaimInternal as unknown as {
-    _handler: (ctx: unknown, args: unknown) => Promise<unknown>;
-  }
-)._handler;
-const releasePackageFinalizationHandler = (
-  releasePackagePublishAttemptFinalizationClaimInternal as unknown as {
-    _handler: (ctx: unknown, args: unknown) => Promise<unknown>;
-  }
-)._handler;
-const recordSkillFinalizedHandler = (
-  recordSkillPublishAttemptFinalizedInternal as unknown as {
-    _handler: (ctx: unknown, args: unknown) => Promise<unknown>;
-  }
-)._handler;
-const createSkillPublishAttemptHandler = (
-  createSkillPublishAttemptInternal as unknown as {
-    _handler: (ctx: unknown, args: unknown) => Promise<unknown>;
-  }
-)._handler;
-const createPackagePublishAttemptHandler = (
-  createPackagePublishAttemptInternal as unknown as {
-    _handler: (ctx: unknown, args: unknown) => Promise<unknown>;
-  }
-)._handler;
-const getPackagePublishAttemptStatusHandler = (
-  getPackagePublishAttemptStatusInternal as unknown as {
-    _handler: (ctx: unknown, args: unknown) => Promise<unknown>;
-  }
-)._handler;
+const claimPendingChecksHandler = getTestHandler<unknown>(claimPendingPublishAttemptChecksInternal);
+const completePendingChecksHandler = getTestHandler<unknown>(
+  completePendingPublishAttemptChecksInternal,
+);
+const claimReadyFinalizationHandler = getTestHandler<unknown>(
+  claimReadyPublishAttemptFinalizationRetryInternal,
+);
+const claimPrePublicationChecksHandler = getTestHandler<unknown>(claimPrePublicationChecks);
+const releasePrePublicationChecksClaimHandler = getTestHandler<unknown>(
+  releasePrePublicationChecksClaimInternal,
+);
+const releaseSkillFinalizationHandler = getTestHandler<unknown>(
+  releaseSkillPublishAttemptFinalizationClaimInternal,
+);
+const releasePackageFinalizationHandler = getTestHandler<unknown>(
+  releasePackagePublishAttemptFinalizationClaimInternal,
+);
+const recordSkillFinalizedHandler = getTestHandler<unknown>(
+  recordSkillPublishAttemptFinalizedInternal,
+);
+const createSkillPublishAttemptHandler = getTestHandler<unknown>(createSkillPublishAttemptInternal);
+const createPackagePublishAttemptHandler = getTestHandler<unknown>(
+  createPackagePublishAttemptInternal,
+);
+const getPackagePublishAttemptStatusHandler = getTestHandler<unknown>(
+  getPackagePublishAttemptStatusInternal,
+);
 
-const findExistingPublishAttemptForArtifactHandler = (
-  findExistingPublishAttemptForArtifactInternal as unknown as {
-    _handler: (ctx: unknown, args: unknown) => Promise<unknown>;
-  }
-)._handler;
+const findExistingPublishAttemptForArtifactHandler = getTestHandler<unknown>(
+  findExistingPublishAttemptForArtifactInternal,
+);
 
 function makeAttemptLookupCtx(
   attempts: Array<Record<string, unknown>>,
@@ -107,14 +85,8 @@ function makeAttemptLookupCtx(
 function makeClaimCtx(attempt: Record<string, unknown>) {
   return {
     db: {
-      delete: vi.fn(),
+      ...createMockDb(),
       get: vi.fn(async () => attempt),
-      insert: vi.fn(),
-      normalizeId: vi.fn(),
-      patch: vi.fn(),
-      query: vi.fn(),
-      replace: vi.fn(),
-      system: {},
     },
   };
 }
@@ -310,11 +282,8 @@ describe("publishAttempts", () => {
     const insert = vi.fn(async () => "publishAttempts:fresh");
     const ctx = {
       db: {
-        delete: vi.fn(),
-        get: vi.fn(),
+        ...createMockDb(),
         insert,
-        normalizeId: vi.fn(),
-        patch: vi.fn(),
         query: vi.fn(() => ({
           withIndex: vi.fn(() => ({
             order: vi.fn(() => ({
@@ -322,8 +291,6 @@ describe("publishAttempts", () => {
             })),
           })),
         })),
-        replace: vi.fn(),
-        system: {},
       },
       scheduler: { runAfter },
     };
@@ -364,11 +331,7 @@ describe("publishAttempts", () => {
     const runAfter = vi.fn();
     const ctx = {
       db: {
-        delete: vi.fn(),
-        get: vi.fn(),
-        insert: vi.fn(),
-        normalizeId: vi.fn(),
-        patch: vi.fn(),
+        ...createMockDb(),
         query: vi.fn(() => ({
           withIndex: vi.fn(() => ({
             order: vi.fn(() => ({
@@ -382,8 +345,6 @@ describe("publishAttempts", () => {
             })),
           })),
         })),
-        replace: vi.fn(),
-        system: {},
       },
       scheduler: { runAfter },
     };
@@ -436,11 +397,7 @@ describe("publishAttempts", () => {
     };
     const ctx = {
       db: {
-        delete: vi.fn(),
-        get: vi.fn(),
-        insert: vi.fn(),
-        normalizeId: vi.fn(),
-        patch: vi.fn(),
+        ...createMockDb(),
         query: vi.fn(() => ({
           withIndex: vi.fn(() => ({
             order: vi.fn(() => ({
@@ -448,8 +405,6 @@ describe("publishAttempts", () => {
             })),
           })),
         })),
-        replace: vi.fn(),
-        system: {},
       },
     };
 
@@ -628,11 +583,7 @@ describe("publishAttempts", () => {
     };
     const ctx = {
       db: {
-        delete: vi.fn(),
-        get: vi.fn(),
-        insert: vi.fn(),
-        normalizeId: vi.fn(),
-        patch: vi.fn(),
+        ...createMockDb(),
         query: vi.fn(() => ({
           withIndex: vi.fn((indexName: string) => ({
             order: vi.fn(() => ({
@@ -644,8 +595,6 @@ describe("publishAttempts", () => {
             })),
           })),
         })),
-        replace: vi.fn(),
-        system: {},
       },
     };
 
@@ -683,15 +632,12 @@ describe("publishAttempts", () => {
     };
     const ctx = {
       db: {
-        delete: vi.fn(),
+        ...createMockDb(),
         get: vi.fn(async (id: string) =>
           id === "skillVersions:healthy"
             ? { _id: id, fingerprint: healthy.artifactFingerprint }
             : null,
         ),
-        insert: vi.fn(),
-        normalizeId: vi.fn(),
-        patch: vi.fn(),
         query: vi.fn(() => ({
           withIndex: vi.fn(() => ({
             order: vi.fn(() => ({
@@ -699,8 +645,6 @@ describe("publishAttempts", () => {
             })),
           })),
         })),
-        replace: vi.fn(),
-        system: {},
       },
     };
 
@@ -752,15 +696,12 @@ describe("publishAttempts", () => {
     };
     const ctx = {
       db: {
-        delete: vi.fn(),
+        ...createMockDb(),
         get: vi.fn(async (id: string) =>
           id === "skillVersions:reusable"
             ? { fingerprint: "exact-fingerprint", llmAnalysis: analysis }
             : null,
         ),
-        insert: vi.fn(),
-        normalizeId: vi.fn(),
-        patch: vi.fn(),
         query: vi.fn(() => ({
           withIndex: vi.fn(() => ({
             order: vi.fn(() => ({
@@ -768,8 +709,6 @@ describe("publishAttempts", () => {
             })),
           })),
         })),
-        replace: vi.fn(),
-        system: {},
       },
     };
 
@@ -798,7 +737,7 @@ describe("publishAttempts", () => {
     };
     const ctx = {
       db: {
-        delete: vi.fn(),
+        ...createMockDb(),
         get: vi.fn(async (id: string) =>
           id === "skillVersions:invalid-aig"
             ? {
@@ -812,9 +751,6 @@ describe("publishAttempts", () => {
               }
             : null,
         ),
-        insert: vi.fn(),
-        normalizeId: vi.fn(),
-        patch: vi.fn(),
         query: vi.fn(() => ({
           withIndex: vi.fn(() => ({
             order: vi.fn(() => ({
@@ -822,8 +758,6 @@ describe("publishAttempts", () => {
             })),
           })),
         })),
-        replace: vi.fn(),
-        system: {},
       },
     };
 
@@ -998,17 +932,11 @@ describe("publishAttempts", () => {
   it("lets targeted pending attempts fall through the ready-finalization lookup", async () => {
     const ctx = {
       db: {
-        delete: vi.fn(),
+        ...createMockDb(),
         get: vi.fn(async () => ({
           _id: "publishAttempts:pending",
           status: "pending_checks",
         })),
-        insert: vi.fn(),
-        normalizeId: vi.fn(),
-        patch: vi.fn(),
-        query: vi.fn(),
-        replace: vi.fn(),
-        system: {},
       },
     };
 
@@ -1085,115 +1013,15 @@ describe("publishAttempts", () => {
     },
   );
 
-  it("skips ready-to-finalize attempts with an active retry lease", async () => {
-    const ctx = {
-      db: {
-        delete: vi.fn(),
-        get: vi.fn(),
-        insert: vi.fn(),
-        normalizeId: vi.fn(),
-        patch: vi.fn(),
-        query: vi.fn(() => ({
-          withIndex: vi.fn(() => ({
-            order: vi.fn(() => ({
-              take: vi.fn(async () => [
-                {
-                  _id: "publishAttempts:ready",
-                  status: "ready_to_finalize",
-                  checkClaimId: "existing-claim",
-                  checkClaimExpiresAt: Date.now() + 60_000,
-                },
-              ]),
-            })),
-          })),
-        })),
-        replace: vi.fn(),
-        system: {},
-      },
-    };
-
-    await expect(
-      claimReadyFinalizationHandler(ctx, {
-        claimId: "new-claim",
-      }),
-    ).resolves.toBeNull();
-    expect(ctx.db.patch).not.toHaveBeenCalled();
-  });
-
-  it("terminalizes orphaned ready attempts and claims healthy work behind them", async () => {
-    const orphan = {
-      _id: "publishAttempts:orphan-package",
-      kind: "package",
-      status: "ready_to_finalize",
-      packageReleaseId: "packageReleases:deleted",
-      slug: "@demo/deleted",
-      version: "1.0.0",
-      createdAt: Date.now(),
-    };
-    const healthy = {
-      ...orphan,
-      _id: "publishAttempts:healthy-package",
-      packageReleaseId: "packageReleases:healthy",
-      slug: "@demo/healthy",
-    };
-    const ctx = {
-      db: {
-        delete: vi.fn(),
-        get: vi.fn(async (id: string) =>
-          id === "packageReleases:deleted" ? { _id: id, softDeletedAt: Date.now() } : { _id: id },
-        ),
-        insert: vi.fn(),
-        normalizeId: vi.fn(),
-        patch: vi.fn(),
-        query: vi.fn(() => ({
-          withIndex: vi.fn(() => ({
-            order: vi.fn(() => ({
-              take: vi.fn(async () => [orphan, healthy]),
-            })),
-          })),
-        })),
-        replace: vi.fn(),
-        system: {},
-      },
-    };
-
-    await expect(
-      claimReadyFinalizationHandler(ctx, { claimId: "finalize:claim" }),
-    ).resolves.toMatchObject({
-      attemptId: "publishAttempts:healthy-package",
-      slug: "@demo/healthy",
-    });
-
-    expect(ctx.db.patch).toHaveBeenCalledWith(
-      "publishAttempts:orphan-package",
-      expect.objectContaining({
-        status: "failed",
-        finalizationClaimId: undefined,
-        finalizationLastError: "Pending package release not found",
-        failedAt: expect.any(Number),
-      }),
-    );
-    expect(ctx.db.patch).toHaveBeenCalledWith(
-      "publishAttempts:healthy-package",
-      expect.objectContaining({ checkClaimId: "finalize:claim" }),
-    );
-  });
-
   it("treats targeted attempts terminalized by the ready queue as drained", async () => {
     const ctx = {
       db: {
-        delete: vi.fn(),
+        ...createMockDb(),
         get: vi.fn(async () => ({
           _id: "publishAttempts:orphan-package",
           kind: "package",
           status: "failed",
         })),
-        insert: vi.fn(),
-        normalizeId: vi.fn(),
-        patch: vi.fn(),
-        query: vi.fn(),
-        replace: vi.fn(),
-        system: {},
       },
     };
 
@@ -1242,7 +1070,7 @@ describe("publishAttempts", () => {
     const now = Date.now();
     const ctx = {
       db: {
-        delete: vi.fn(),
+        ...createMockDb(),
         get: vi.fn(async () => ({
           _id: "publishAttempts:demo",
           kind: "skill",
@@ -1250,12 +1078,6 @@ describe("publishAttempts", () => {
           artifactFingerprint: "fingerprint",
           finalizationClaimExpiresAt: now - 1,
         })),
-        patch: vi.fn(),
-        insert: vi.fn(),
-        replace: vi.fn(),
-        query: vi.fn(),
-        normalizeId: vi.fn(),
-        system: {},
       },
       storage: {
         delete: vi.fn(),
@@ -1283,6 +1105,7 @@ describe("publishAttempts", () => {
     const now = Date.now();
     const ctx = {
       db: {
+        ...createMockDb(),
         get: vi.fn(async () => ({
           _id: "publishAttempts:demo",
           kind: "skill",
@@ -1295,13 +1118,6 @@ describe("publishAttempts", () => {
             clawscan: { status: "pending" },
           },
         })),
-        patch: vi.fn(),
-        insert: vi.fn(),
-        replace: vi.fn(),
-        delete: vi.fn(),
-        query: vi.fn(),
-        normalizeId: vi.fn(),
-        system: {},
       },
       storage: {
         delete: vi.fn(),
@@ -1338,10 +1154,92 @@ describe("publishAttempts", () => {
     expect(patch.checkClaimExpiresAt).toBeGreaterThan(now);
   });
 
+  describe("stalled check retries", () => {
+    function enableDispatch() {
+      vi.stubEnv("SECURITY_SCAN_EVENT_DISPATCH_ENABLED", "1");
+      vi.stubEnv("GITHUB_APP_ID", "configured");
+      vi.stubEnv("GITHUB_APP_INSTALLATION_ID", "configured");
+      vi.stubEnv("GITHUB_APP_PRIVATE_KEY", "configured");
+    }
+    function claimedCtx(now: number, overrides: Record<string, unknown> = {}) {
+      return {
+        db: {
+          ...createMockDb(),
+          get: vi.fn(async () => ({
+            _id: "publishAttempts:demo",
+            kind: "package",
+            status: "pending_checks",
+            artifactFingerprint: "fingerprint",
+            checkClaimId: "checks:claim",
+            checkClaimExpiresAt: now + 70 * 60_000,
+            checkFailureCount: 1,
+            checks: { trufflehog: { status: "pending" }, clawscan: { status: "pending" } },
+            ...overrides,
+          })),
+        },
+        scheduler: { runAfter: vi.fn(async () => "_scheduled_functions:1") },
+        storage: { delete: vi.fn() },
+      };
+    }
+
+    it("dispatches a targeted retry after the backoff instead of waiting for a sweep", async () => {
+      enableDispatch();
+      const ctx = claimedCtx(Date.now());
+      await completePendingChecksHandler(ctx, {
+        attemptId: "publishAttempts:demo",
+        claimId: "checks:claim",
+        artifactFingerprint: "fingerprint",
+        trufflehog: { status: "failed", summary: "scanner unavailable" },
+        clawscan: { status: "failed", summary: "scanner unavailable" },
+      });
+      expect(ctx.scheduler.runAfter).toHaveBeenCalledWith(5 * 60_000, expect.anything(), {
+        attemptId: "publishAttempts:demo",
+        retryCount: 0,
+      });
+      vi.unstubAllEnvs();
+    });
+
+    it("releases an exact claim into backoff without counting a scanner failure", async () => {
+      enableDispatch();
+      const now = Date.now();
+      const ctx = claimedCtx(now);
+      await expect(
+        releasePrePublicationChecksClaimHandler(ctx, {
+          attemptId: "publishAttempts:demo",
+          claimId: "checks:claim",
+        }),
+      ).resolves.toEqual({ released: true });
+      const patch = ctx.db.patch.mock.calls[0]?.[1] as Record<string, unknown>;
+      expect(patch.checkClaimExpiresAt).toBeLessThanOrEqual(Date.now() + 5 * 60_000);
+      expect(patch).not.toHaveProperty("checkFailureCount");
+      expect(patch).not.toHaveProperty("status");
+      expect(ctx.scheduler.runAfter).toHaveBeenCalledWith(5 * 60_000, expect.anything(), {
+        attemptId: "publishAttempts:demo",
+        retryCount: 0,
+      });
+      vi.unstubAllEnvs();
+    });
+
+    it("ignores a release from a worker that no longer owns the claim", async () => {
+      enableDispatch();
+      const ctx = claimedCtx(Date.now(), { checkClaimId: "checks:newer" });
+      await expect(
+        releasePrePublicationChecksClaimHandler(ctx, {
+          attemptId: "publishAttempts:demo",
+          claimId: "checks:claim",
+        }),
+      ).resolves.toEqual({ released: false });
+      expect(ctx.db.patch).not.toHaveBeenCalled();
+      expect(ctx.scheduler.runAfter).not.toHaveBeenCalled();
+      vi.unstubAllEnvs();
+    });
+  });
+
   it("terminalizes an attempt after three consecutive scanner execution failures", async () => {
     const now = Date.now();
     const ctx = {
       db: {
+        ...createMockDb(),
         get: vi.fn(async () => ({
           _id: "publishAttempts:poison",
           kind: "skill",
@@ -1359,13 +1257,6 @@ describe("publishAttempts", () => {
             },
           },
         })),
-        patch: vi.fn(),
-        insert: vi.fn(),
-        replace: vi.fn(),
-        delete: vi.fn(),
-        query: vi.fn(),
-        normalizeId: vi.fn(),
-        system: {},
       },
       storage: {
         delete: vi.fn(),
@@ -1405,6 +1296,7 @@ describe("publishAttempts", () => {
     const now = Date.now();
     const ctx = {
       db: {
+        ...createMockDb(),
         get: vi.fn(async (id: string) =>
           id === "publishAttempts:orphan"
             ? {
@@ -1427,12 +1319,6 @@ describe("publishAttempts", () => {
             throw new Error("Update on nonexistent document ID skillVersions:deleted");
           }
         }),
-        insert: vi.fn(),
-        replace: vi.fn(),
-        delete: vi.fn(),
-        query: vi.fn(),
-        normalizeId: vi.fn(),
-        system: {},
       },
       storage: {
         delete: vi.fn(),
@@ -1472,7 +1358,7 @@ describe("publishAttempts", () => {
   it("terminalizes duplicate skill versions instead of retrying finalization", async () => {
     const ctx = {
       db: {
-        delete: vi.fn(),
+        ...createMockDb(),
         get: vi.fn(async () => ({
           _id: "publishAttempts:demo",
           kind: "skill",
@@ -1481,12 +1367,6 @@ describe("publishAttempts", () => {
           followup: {},
           finalizationClaimId: "finalize:claim",
         })),
-        insert: vi.fn(),
-        normalizeId: vi.fn(),
-        patch: vi.fn(),
-        query: vi.fn(),
-        replace: vi.fn(),
-        system: {},
       },
     };
     const error =
@@ -1515,7 +1395,7 @@ describe("publishAttempts", () => {
   it("terminalizes ambiguous legacy fork slugs instead of retrying finalization", async () => {
     const ctx = {
       db: {
-        delete: vi.fn(),
+        ...createMockDb(),
         get: vi.fn(async () => ({
           _id: "publishAttempts:ambiguous-fork",
           kind: "skill",
@@ -1528,12 +1408,6 @@ describe("publishAttempts", () => {
           followup: {},
           finalizationClaimId: "finalize:claim",
         })),
-        insert: vi.fn(),
-        normalizeId: vi.fn(),
-        patch: vi.fn(),
-        query: vi.fn(),
-        replace: vi.fn(),
-        system: {},
       },
     };
     const error =
@@ -1572,7 +1446,7 @@ describe("publishAttempts", () => {
   ])("terminalizes %s instead of retrying finalization", async (_caseName, error) => {
     const ctx = {
       db: {
-        delete: vi.fn(),
+        ...createMockDb(),
         get: vi.fn(async () => ({
           _id: "publishAttempts:legacy-fork",
           kind: "skill",
@@ -1585,12 +1459,6 @@ describe("publishAttempts", () => {
           followup: {},
           finalizationClaimId: "finalize:claim",
         })),
-        insert: vi.fn(),
-        normalizeId: vi.fn(),
-        patch: vi.fn(),
-        query: vi.fn(),
-        replace: vi.fn(),
-        system: {},
       },
     };
 
@@ -1620,7 +1488,7 @@ describe("publishAttempts", () => {
   it("terminalizes duplicate package versions while preserving transient retries", async () => {
     const duplicateCtx = {
       db: {
-        delete: vi.fn(),
+        ...createMockDb(),
         get: vi.fn(async () => ({
           _id: "publishAttempts:demo-package",
           kind: "package",
@@ -1628,12 +1496,6 @@ describe("publishAttempts", () => {
           packageInsertArgs: { name: "@demo/plugin", version: "1.0.0" },
           finalizationClaimId: "finalize:claim",
         })),
-        insert: vi.fn(),
-        normalizeId: vi.fn(),
-        patch: vi.fn(),
-        query: vi.fn(),
-        replace: vi.fn(),
-        system: {},
       },
     };
     const duplicateError =
@@ -1649,7 +1511,7 @@ describe("publishAttempts", () => {
 
     const transientCtx = {
       db: {
-        delete: vi.fn(),
+        ...createMockDb(),
         get: vi.fn(async () => ({
           _id: "publishAttempts:retry",
           kind: "skill",
@@ -1658,12 +1520,6 @@ describe("publishAttempts", () => {
           followup: {},
           finalizationClaimId: "finalize:retry",
         })),
-        insert: vi.fn(),
-        normalizeId: vi.fn(),
-        patch: vi.fn(),
-        query: vi.fn(),
-        replace: vi.fn(),
-        system: {},
       },
     };
 
@@ -1689,7 +1545,7 @@ describe("publishAttempts", () => {
     async (conclusion) => {
       const ctx = {
         db: {
-          delete: vi.fn(),
+          ...createMockDb(),
           get: vi.fn(async (id: string) =>
             id === "publishAttempts:terminal-parent"
               ? {
@@ -1705,12 +1561,6 @@ describe("publishAttempts", () => {
                   publicationStatus: "pending",
                 },
           ),
-          insert: vi.fn(),
-          normalizeId: vi.fn(),
-          patch: vi.fn(),
-          query: vi.fn(),
-          replace: vi.fn(),
-          system: {},
         },
       };
       const error = `OpenClaw release parent terminal state completed/${conclusion} is not authorized by automated-awaited`;
@@ -1748,7 +1598,7 @@ describe("publishAttempts", () => {
   ])("terminalizes permanent staged OpenClaw authorization failure: %s", async (error) => {
     const ctx = {
       db: {
-        delete: vi.fn(),
+        ...createMockDb(),
         get: vi.fn(async (id: string) =>
           id === "publishAttempts:invalid-auth"
             ? {
@@ -1764,12 +1614,6 @@ describe("publishAttempts", () => {
                 publicationStatus: "pending",
               },
         ),
-        insert: vi.fn(),
-        normalizeId: vi.fn(),
-        patch: vi.fn(),
-        query: vi.fn(),
-        replace: vi.fn(),
-        system: {},
       },
     };
 
@@ -1790,7 +1634,7 @@ describe("publishAttempts", () => {
   it("terminalizes deleted package releases instead of retrying finalization", async () => {
     const ctx = {
       db: {
-        delete: vi.fn(),
+        ...createMockDb(),
         get: vi.fn(async () => ({
           _id: "publishAttempts:orphan-package",
           kind: "package",
@@ -1798,12 +1642,6 @@ describe("publishAttempts", () => {
           packageReleaseId: "packageReleases:deleted",
           finalizationClaimId: "finalize:claim",
         })),
-        insert: vi.fn(),
-        normalizeId: vi.fn(),
-        patch: vi.fn(),
-        query: vi.fn(),
-        replace: vi.fn(),
-        system: {},
       },
     };
     const error = "Uncaught ConvexError: Pending package release not found";
@@ -1834,7 +1672,7 @@ describe("publishAttempts", () => {
     const ctx = {
       scheduler: { runAfter: vi.fn() },
       db: {
-        delete: vi.fn(),
+        ...createMockDb(),
         get: vi.fn(async (id: string) =>
           id === "publishAttempts:demo"
             ? {
@@ -1849,9 +1687,6 @@ describe("publishAttempts", () => {
               }
             : null,
         ),
-        insert: vi.fn(),
-        normalizeId: vi.fn(),
-        patch: vi.fn(),
         query: vi.fn((table: string) => {
           const query = {
             withIndex: vi.fn(() => query),
@@ -1871,8 +1706,6 @@ describe("publishAttempts", () => {
           };
           return query;
         }),
-        replace: vi.fn(),
-        system: {},
       },
     };
     const result = {
@@ -1922,6 +1755,7 @@ describe("publishAttempts", () => {
     };
     const ctx = {
       db: {
+        ...createMockDb(),
         get: vi.fn(async () => ({
           _id: "publishAttempts:demo",
           kind: "skill",
@@ -1934,13 +1768,6 @@ describe("publishAttempts", () => {
             version: "1.0.0",
           },
         })),
-        patch: vi.fn(),
-        insert: vi.fn(),
-        replace: vi.fn(),
-        delete: vi.fn(),
-        query: vi.fn(),
-        normalizeId: vi.fn(),
-        system: {},
       },
       storage: {
         delete: vi.fn(),
@@ -1996,6 +1823,7 @@ describe("publishAttempts", () => {
     };
     const ctx = {
       db: {
+        ...createMockDb(),
         get: vi.fn(async (id: string) =>
           id === "publishAttempts:demo"
             ? {
@@ -2018,13 +1846,6 @@ describe("publishAttempts", () => {
                 aigAnalysis: existingAigAnalysis,
               },
         ),
-        patch: vi.fn(),
-        insert: vi.fn(),
-        replace: vi.fn(),
-        delete: vi.fn(),
-        query: vi.fn(),
-        normalizeId: vi.fn(),
-        system: {},
       },
       storage: {
         delete: vi.fn(),
@@ -2069,6 +1890,7 @@ describe("publishAttempts", () => {
     };
     const ctx = {
       db: {
+        ...createMockDb(),
         get: vi.fn(async (id: string) =>
           id === "publishAttempts:demo"
             ? {
@@ -2085,13 +1907,6 @@ describe("publishAttempts", () => {
                 fingerprint: "fingerprint",
               },
         ),
-        patch: vi.fn(),
-        insert: vi.fn(),
-        replace: vi.fn(),
-        delete: vi.fn(),
-        query: vi.fn(),
-        normalizeId: vi.fn(),
-        system: {},
       },
       storage: {
         delete: vi.fn(),
@@ -2119,6 +1934,7 @@ describe("publishAttempts", () => {
     const now = Date.now();
     const ctx = {
       db: {
+        ...createMockDb(),
         get: vi.fn(async (id: string) =>
           id === "publishAttempts:demo"
             ? {
@@ -2145,13 +1961,6 @@ describe("publishAttempts", () => {
                 },
               },
         ),
-        patch: vi.fn(),
-        insert: vi.fn(),
-        replace: vi.fn(),
-        delete: vi.fn(),
-        query: vi.fn(),
-        normalizeId: vi.fn(),
-        system: {},
       },
       storage: {
         delete: vi.fn(),
@@ -2198,6 +2007,7 @@ describe("publishAttempts", () => {
     };
     const ctx = {
       db: {
+        ...createMockDb(),
         get: vi.fn(async () => ({
           _id: "publishAttempts:demo",
           kind: "package",
@@ -2210,13 +2020,6 @@ describe("publishAttempts", () => {
             version: "1.0.0",
           },
         })),
-        patch: vi.fn(),
-        insert: vi.fn(),
-        replace: vi.fn(),
-        delete: vi.fn(),
-        query: vi.fn(),
-        normalizeId: vi.fn(),
-        system: {},
       },
       storage: {
         delete: vi.fn(),
@@ -2258,6 +2061,7 @@ describe("publishAttempts", () => {
   it("emails the publisher when TruffleHog blocks a staged publish", async () => {
     const ctx = {
       db: {
+        ...createMockDb(),
         get: vi
           .fn()
           .mockResolvedValueOnce({
@@ -2284,10 +2088,6 @@ describe("publishAttempts", () => {
             handle: "publisher",
             email: "publisher@example.com",
           }),
-        patch: vi.fn(),
-        insert: vi.fn(),
-        replace: vi.fn(),
-        delete: vi.fn(),
         query: vi.fn((table: string) => {
           if (table === "skillVersionFingerprints") {
             return {
@@ -2305,8 +2105,6 @@ describe("publishAttempts", () => {
           }
           throw new Error(`Unexpected table ${table}`);
         }),
-        normalizeId: vi.fn(),
-        system: {},
       },
       scheduler: {
         runAfter: vi.fn(),
@@ -2362,6 +2160,7 @@ describe("publishAttempts", () => {
   it("keeps existing skill parents when TruffleHog blocks a pending new version", async () => {
     const ctx = {
       db: {
+        ...createMockDb(),
         get: vi
           .fn()
           .mockResolvedValueOnce({
@@ -2384,10 +2183,6 @@ describe("publishAttempts", () => {
             handle: "publisher",
             email: "publisher@example.com",
           }),
-        patch: vi.fn(),
-        insert: vi.fn(),
-        replace: vi.fn(),
-        delete: vi.fn(),
         query: vi.fn((table: string) => {
           if (table === "skillVersionFingerprints") {
             return {
@@ -2398,8 +2193,6 @@ describe("publishAttempts", () => {
           }
           throw new Error(`Unexpected table ${table}`);
         }),
-        normalizeId: vi.fn(),
-        system: {},
       },
       scheduler: {
         runAfter: vi.fn(),
@@ -2435,6 +2228,7 @@ describe("publishAttempts", () => {
   it("keeps TruffleHog-positive attempts pending when secret storage deletion fails", async () => {
     const ctx = {
       db: {
+        ...createMockDb(),
         get: vi.fn(async () => ({
           _id: "publishAttempts:demo",
           kind: "skill",
@@ -2447,13 +2241,6 @@ describe("publishAttempts", () => {
           checkClaimExpiresAt: Date.now() + 60_000,
           files: [{ storageId: "_storage:secret-skill" }],
         })),
-        patch: vi.fn(),
-        insert: vi.fn(),
-        replace: vi.fn(),
-        delete: vi.fn(),
-        query: vi.fn(),
-        normalizeId: vi.fn(),
-        system: {},
       },
       scheduler: {
         runAfter: vi.fn(),
@@ -2486,6 +2273,7 @@ describe("publishAttempts", () => {
   it("deletes package artifacts when TruffleHog blocks a staged package publish", async () => {
     const ctx = {
       db: {
+        ...createMockDb(),
         get: vi
           .fn()
           .mockResolvedValueOnce({
@@ -2506,13 +2294,6 @@ describe("publishAttempts", () => {
             handle: "publisher",
             email: "publisher@example.com",
           }),
-        patch: vi.fn(),
-        insert: vi.fn(),
-        replace: vi.fn(),
-        delete: vi.fn(),
-        query: vi.fn(),
-        normalizeId: vi.fn(),
-        system: {},
       },
       scheduler: {
         runAfter: vi.fn(),

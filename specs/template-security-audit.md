@@ -36,15 +36,26 @@ execution is an operational failure, never an invented malicious verdict.
 Suspicious findings retain the existing publication behavior; malicious blocks.
 Secret scanning, claim/lease/fingerprint checks and Docker cleanup remain gates.
 
-## Qualified host producer and scanner tools
+## Candidate host producer and scanner tools
 
-Both workers bind Template dispatch to merged ClawScan source
-`56bf1d9e3bd5247a0622acef8699dc69a10f2938` ([ClawScan #155](https://github.com/openclaw/clawscan/pull/155)),
-source tree `92d8daba5c181560b4a73e71557b8d54e67e62b9`.
-Its ordinary skill/plugin profiles are unchanged. The native scanner-tools tree
-`ddfec1285eaf19beb3043e9e5ad043a0d274cb53` is identical to the previously
-qualified image
+Both workers select the same [SkillSpector 2.13.7 source and image](plugin-qualified-runtime.md#skillspector-2137-binding). Neither changes the Template profile or permits a mutable image tag.
+
+The previous ClawScan 0.4.0 binding used merged source
+`9bc83753a6f1af7ff077917262190ada0152891b` ([ClawScan #223](https://github.com/openclaw/clawscan/pull/223)),
+source tree `c08631fa26a49ac711b828a4ead389ded92b2fa5`, runtime tree
+`9f1aa0ad7bba119153550651bb74c1ab4576808a`, and immutable image
+`ghcr.io/openclaw/clawscan-runtime@sha256:c7723e88a47f4ff61530a7f3140b0c72f51293ab8514435c7c3aeb518a8000b1`.
+Version-tag image publication, real host installation and both workers'
+source/binary admission are verified without provider calls. The final tag image
+also passed its separate offline consumer runtime checks. Its fixed Template later passed native consumer
+qualification on Test; that proof is specific to the 0.4.0 binding. See `plugin-qualified-runtime.md`.
+
+The previous binding was source `56bf1d9e3bd5247a0622acef8699dc69a10f2938`
+([ClawScan #155](https://github.com/openclaw/clawscan/pull/155)), source tree
+`92d8daba5c181560b4a73e71557b8d54e67e62b9`, runtime tree
+`ddfec1285eaf19beb3043e9e5ad043a0d274cb53`, and image
 `ghcr.io/openclaw/clawscan-runtime@sha256:d494938b84a9f0da40504f611eec472d4637c755b5cef87b123daf8a2014545c`.
+That earlier source and its measured evidence remain historical records.
 
 ClawHub runs the installed **host Go binary**, which embeds/selects the built-in
 Template profile and dispatches AIG/Codex commands inside the scanner-tools
@@ -102,9 +113,14 @@ for the exact-SHA Deploy Test integration gate. The default `mode=publication`
 still requires one existing exact pending canary attempt and proves finalization.
 No attempt is created, inferred, or selected as a fallback.
 
-Both modes require main, the fixed Test deployment `academic-chihuahua-392`,
-`CLAWHUB_ENV=test`, and its deployed backend SHA equal to `GITHUB_SHA`. The
-qualification step receives only existing model API credentials, never the
+Both modes require `openclaw/clawhub` and GitHub's protected-ref metadata.
+Publication remains restricted to `main`; nonpublishing qualification accepts
+only `main` or `next`. Both require the fixed Test deployment
+`academic-chihuahua-392`, `CLAWHUB_ENV=test`, and its deployed backend SHA equal
+to `GITHUB_SHA`. Checkout uses that workflow commit, with no alternate ref input.
+Branch protection does not imply an enforced review: review the exact integration
+patch before merging to `next`, because that push automatically deploys Test.
+The qualification step receives only existing model API credentials, never the
 Convex deploy key or worker token. Target verification uses the Test deploy key
 in its separate read-only step. There are no new permissions, tokens, arbitrary
 source/command/path inputs, registry/database/upload/queue/moderation writes,
@@ -161,11 +177,22 @@ suspicious or malicious result remains a completed native verdict but fails this
 known benign fixture check; it does not change normal publication policy. No
 operational failure becomes clean, and no retry seeks a preferred verdict.
 
-After Deploy Test succeeds for the exact new main SHA, an authorized operator runs:
+After exact-SHA CI and Deploy Test succeed for the reviewed `next` integration,
+an authorized operator runs the command below. Recheck the current `next` SHA
+before dispatch and verify the workflow's `head_sha` afterward. Test deploys
+from `next` (see `specs/deploy.md`); the backend SHA check fails closed if Test
+has moved. A `main` dispatch remains valid only when Test serves that same SHA.
+
+When qualifying a separate main PR, compare the actual scanner source, fixture,
+installer and setup inputs, schema build inputs, package manifests and frozen
+lockfile with the qualified integration. Record both worker SHAs and any reviewed
+differences. Matching pins alone do not prove equivalent consumer execution.
+Keep unrelated `next` changes on `next`; this gate does not authorize production
+promotion or merging `next` into `main`.
 
 ```sh
-gh workflow run test-template-canary-prepublication.yml \
-  --repo openclaw/clawhub --ref main -f mode=qualification
+ghx workflow run test-template-canary-prepublication.yml \
+  --repo openclaw/clawhub --ref next -f mode=qualification
 ```
 
 The final log JSON uses `schemaVersion=clawhub-template-native-qualification-v1`:
@@ -173,7 +200,7 @@ The final log JSON uses `schemaVersion=clawhub-template-native-qualification-v1`
 - `mode=nonpublishing`; `status=passed|failed`; `failure` is null or a bounded
   stage enum (configuration, deadline, runtime, fixture, secrets, native_execution,
   native_evidence, unexpected_verdict, artifact_changed, cleanup, docker_cleanup).
-- `workerRevision` identifies the checked-out main SHA. `source` and `image`
+- `workerRevision` identifies the checked-out workflow SHA. `source` and `image`
   give the reviewed pins above; `profile=clawhub-template` and
   `targetKind=template` declare the required lane, not success on their own.
 - `sourceAndBinaryVerified`, `secretGate=clean`,
@@ -198,3 +225,45 @@ Record the workflow URL, run SHA and receipt with the exact-SHA Deploy Test resu
 Do not describe this mechanical proof as full-registry finalization or broad
 scanner accuracy. Unit tests use explicitly synthetic responses and are not the
 live qualification run. Production rollout remains a separate authorized action.
+
+## Public audit UI identity
+
+Template details link to the canonical publisher Template security-audit subpage,
+with the displayed release pinned in the optional version query. Detail and audit
+share scoped-first/unscoped-owner-matched lookup, reject other families/owners,
+and never substitute a different release for an exact-version read. Anonymous
+reads need no manage context. Missing packages/releases, no published release,
+rate limiting and registry errors remain distinct. Exact-release reads opt into
+error propagation in the shared package API helper: only a genuine HTTP 404 is
+missing; HTTP 429 retains rate-limit metadata, and server/network/parse failures
+reach the existing retry UI. Legacy best-effort callers keep their null fallback.
+The audit route opts out of parent nesting so it neither renders nor loads the
+latest detail view during historical navigation, reload or deep links.
+
+The package security API's `securityAuditUrl` must address this same Template
+subpage, because OpenClaw opens that URL verbatim from its Template detail view.
+A scoped name supplies the publisher; an unscoped Template uses its owner's
+handle. The plugin audit address is only a fallback when no owner resolves.
+
+The sidebar no longer repeats the Declared contents metadata block. Current
+version, install readiness, manifest warnings and provenance-aware inventory
+remain intact; artifact identity belongs on the audit detail.
+
+Reuse the shared audit summary/page/findings. Only show stored Template scanner
+reports, never a synthetic absent SkillSpector card or skill-only T01–T09 clean
+checklist. Current Template scans use native AIG MCP plus an evidence-only judge;
+legacy stored AIG/SkillSpector reports remain visible as recorded. The public
+projection currently records scanner version but not driver/profile identity:
+do not infer MCP from the Template family or version number. Show that limitation
+rather than relabel historical evidence. Preserve raw rule IDs (including dynamic
+and supplemental IDs), severity, location/range, message, remediation and stored
+scanner provenance separately from the final judge verdict. Missing, pending or
+failed evidence is not a clean scan. This read-only route grants no new rescan or
+export permission.
+
+Local browser evidence can use the guarded internal
+`devTemplateAuditFixtures:seed` action. It creates an unscoped Music Manager
+fixture under ameliomansour with a clean latest release and a historical release
+with MCP/supplemental findings. Both scanner reports and judge verdicts are
+explicitly simulated; the fixture is not live scanner-quality evidence. The
+fixture refuses non-local dev-auth contexts and is not part of ordinary seeding.

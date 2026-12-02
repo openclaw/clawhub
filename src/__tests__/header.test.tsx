@@ -3,6 +3,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { AriaAttributes, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createEmptySearchResult } from "./helpers/unifiedSearch";
 
 type HeaderAuthStatus = {
   isAuthenticated: boolean;
@@ -18,7 +19,7 @@ const { profileHandleMock, signInMock, useUnifiedSearchMock } = vi.hoisted(() =>
 }));
 
 const defaultUnifiedSearchResult = {
-  results: [],
+  ...createEmptySearchResult(),
   skillResults: [
     {
       type: "skill",
@@ -85,10 +86,6 @@ const defaultUnifiedSearchResult = {
   skillCount: 1,
   pluginCount: 1,
   creatorCount: 1,
-  skillHasMore: false,
-  pluginHasMore: false,
-  creatorHasMore: false,
-  isSearching: false,
 };
 
 vi.mock("@tanstack/react-router", () => ({
@@ -255,6 +252,36 @@ describe("Header", () => {
     signInMock.mockResolvedValue({ signingIn: true });
   });
 
+  it("fills the sticky header only while the page is scrolled down", () => {
+    const scrollY = vi.spyOn(window, "scrollY", "get");
+    try {
+      scrollY.mockReturnValue(0);
+      render(<Header />);
+      const header = screen.getByRole("banner");
+      expect(header.hasAttribute("data-scrolled")).toBe(false);
+
+      scrollY.mockReturnValue(1);
+      fireEvent.scroll(window);
+      expect(header.getAttribute("data-scrolled")).toBe("true");
+
+      scrollY.mockReturnValue(0);
+      fireEvent.scroll(window);
+      expect(header.hasAttribute("data-scrolled")).toBe(false);
+    } finally {
+      scrollY.mockRestore();
+    }
+  });
+
+  it("reads the existing scroll position when mounted", () => {
+    const scrollY = vi.spyOn(window, "scrollY", "get").mockReturnValue(200);
+    try {
+      render(<Header />);
+      expect(screen.getByRole("banner").getAttribute("data-scrolled")).toBe("true");
+    } finally {
+      scrollY.mockRestore();
+    }
+  });
+
   it("renders calm text-only content links in the top navbar", () => {
     setModeMock.mockClear();
 
@@ -284,7 +311,9 @@ describe("Header", () => {
     expect(screen.queryByText("About")).toBeNull();
     expect(screen.queryByText("Dashboard")).toBeNull();
     expect(screen.queryByText("Manage")).toBeNull();
-    expect(screen.getByPlaceholderText("Search skills, plugins, and creators")).toBeTruthy();
+    expect(
+      screen.getByPlaceholderText("Search skills, plugins, templates, and creators"),
+    ).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
 
@@ -406,7 +435,7 @@ describe("Header", () => {
 
     render(<Header />);
 
-    const input = screen.getByPlaceholderText("Search skills, plugins, and creators");
+    const input = screen.getByPlaceholderText("Search skills, plugins, templates, and creators");
     fireEvent.change(input, { target: { value: "weather" } });
     fireEvent.submit(screen.getByRole("search", { name: "Site search" }));
 
@@ -419,16 +448,17 @@ describe("Header", () => {
   it("opens the empty typeahead state from the global search shortcut", () => {
     render(<Header />);
 
-    const input = screen.getByPlaceholderText("Search skills, plugins, and creators");
+    const input = screen.getByPlaceholderText("Search skills, plugins, templates, and creators");
     fireEvent.keyDown(window, { key: "k", metaKey: true });
 
     expect(document.activeElement).toBe(input);
     expect(input.getAttribute("aria-expanded")).toBe("true");
     expect(screen.queryByRole("tablist", { name: "Result type" })).toBeNull();
-    expect(screen.getByText("Start typing to search skills, plugins, and creators")).toBeTruthy();
+    expect(
+      screen.getByText("Start typing to search skills, plugins, templates, and creators"),
+    ).toBeTruthy();
     expect(useUnifiedSearchMock).toHaveBeenLastCalledWith(
       "",
-      "all",
       expect.objectContaining({ enabled: false }),
     );
   });
@@ -436,7 +466,7 @@ describe("Header", () => {
   it("preserves caret navigation and moves through the unified results with vertical arrows", () => {
     render(<Header />);
 
-    const input = screen.getByPlaceholderText("Search skills, plugins, and creators");
+    const input = screen.getByPlaceholderText("Search skills, plugins, templates, and creators");
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "weather plugin" } });
 
@@ -454,7 +484,7 @@ describe("Header", () => {
 
     render(<Header />);
 
-    const input = screen.getByPlaceholderText("Search skills, plugins, and creators");
+    const input = screen.getByPlaceholderText("Search skills, plugins, templates, and creators");
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "weather" } });
 
@@ -482,7 +512,7 @@ describe("Header", () => {
     expect(creatorRowText).toContain("@local");
     expect(creatorRowText).not.toContain("/ Org");
     expect(skillGroup.querySelector("svg.lucide-wrench")).not.toBeNull();
-    expect(pluginGroup.querySelector("svg.lucide-message-circle")).not.toBeNull();
+    expect(pluginGroup.querySelector("svg.marketplace-icon-glyph.lucide-plug")).not.toBeNull();
     expect(creatorGroup.querySelector("svg.lucide-building-2")).not.toBeNull();
     expect(typeahead.querySelector("svg.lucide-package")).toBeNull();
     expect(screen.queryByRole("tablist", { name: "Result type" })).toBeNull();
@@ -507,10 +537,135 @@ describe("Header", () => {
     });
   });
 
+  it("shows a plugin's bundled artwork in typeahead rows and keeps the plug for plugins without art", () => {
+    const hostedIcon = `/api/v1/skill-icons/${"a".repeat(64)}`;
+    const [weatherPlugin] = defaultUnifiedSearchResult.pluginResults;
+    useUnifiedSearchMock.mockReturnValue({
+      ...defaultUnifiedSearchResult,
+      pluginResults: [
+        {
+          ...weatherPlugin,
+          plugin: {
+            ...weatherPlugin.plugin,
+            name: "art-plugin",
+            displayName: "Art Plugin",
+            icon: hostedIcon,
+          },
+        },
+        weatherPlugin,
+      ],
+    });
+    render(<Header />);
+    const input = screen.getByPlaceholderText("Search skills, plugins, templates, and creators");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "weather" } });
+
+    const artRow = screen.getByText("Art Plugin").closest(".navbar-search-typeahead-row");
+    expect(artRow?.querySelector("img.marketplace-icon-image")?.getAttribute("src")).toBe(
+      hostedIcon,
+    );
+    expect(artRow?.querySelector("svg.lucide-plug")).toBeNull();
+    const plainRow = screen.getByText("Weather Plugin").closest(".navbar-search-typeahead-row");
+    expect(plainRow?.querySelector("img")).toBeNull();
+    expect(plainRow?.querySelector("svg.marketplace-icon-glyph.lucide-plug")).not.toBeNull();
+  });
+
+  it("lists Template suggestions after skills and opens the Template or its results", () => {
+    navigateMock.mockReset();
+    const hostedIcon = `/api/v1/skill-icons/${"b".repeat(64)}`;
+    useUnifiedSearchMock.mockReturnValue({
+      ...defaultUnifiedSearchResult,
+      templateResults: [
+        {
+          type: "template",
+          template: {
+            name: "@maker/release-brief",
+            displayName: "Release Brief",
+            family: "template",
+            channel: "community",
+            isOfficial: false,
+            ownerHandle: "maker",
+            ownerOfficial: true,
+            icon: hostedIcon,
+            createdAt: 1,
+            updatedAt: 2,
+          },
+        },
+        {
+          type: "template",
+          template: {
+            name: "plain-template",
+            displayName: "Plain Template",
+            family: "template",
+            channel: "community",
+            isOfficial: false,
+            ownerHandle: "local",
+            createdAt: 1,
+            updatedAt: 2,
+          },
+        },
+      ],
+      templateCount: 2,
+    });
+    render(<Header />);
+    const input = screen.getByPlaceholderText("Search skills, plugins, templates, and creators");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "brief" } });
+
+    const typeahead = screen.getByRole("listbox");
+    expect(
+      within(typeahead)
+        .getAllByRole("group")
+        .map((group) => group.getAttribute("aria-labelledby")),
+    ).toEqual([
+      "navbar-search-typeahead-plugins-heading",
+      "navbar-search-typeahead-skills-heading",
+      "navbar-search-typeahead-templates-heading",
+      "navbar-search-typeahead-creators-heading",
+    ]);
+    const templateGroup = within(typeahead).getByRole("group", { name: "Templates" });
+    const artRow = within(templateGroup).getByRole("option", { name: /Release Brief/ });
+    expect(artRow.textContent).toContain("@maker / release-brief");
+    expect(artRow.querySelector(".official-badge")).not.toBeNull();
+    expect(artRow.querySelector(".marketplace-icon-template img")?.getAttribute("src")).toBe(
+      hostedIcon,
+    );
+    const plainRow = within(templateGroup).getByRole("option", { name: /Plain Template/ });
+    expect(plainRow.textContent).toContain("@local / plain-template");
+    expect(plainRow.querySelector("img")).toBeNull();
+    expect(plainRow.querySelector(".marketplace-icon-template svg")).not.toBeNull();
+
+    fireEvent.click(artRow);
+    expect(navigateMock).toHaveBeenCalledWith({ to: "/maker/templates/release-brief" });
+
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "brief" } });
+    fireEvent.click(screen.getByRole("option", { name: 'See template results for "brief"' }));
+    expect(navigateMock).toHaveBeenLastCalledWith({
+      to: "/search",
+      search: { q: "brief", type: "templates" },
+    });
+  });
+
+  it("reports an unavailable Template catalog beside the other suggestions", () => {
+    useUnifiedSearchMock.mockReturnValue({
+      ...defaultUnifiedSearchResult,
+      templateSearchError: true,
+    });
+    render(<Header />);
+    const input = screen.getByPlaceholderText("Search skills, plugins, templates, and creators");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "weather" } });
+
+    expect(screen.getByRole("alert").textContent).toContain("Unable to search templates");
+    expect(screen.getByRole("option", { name: /Weather Plugin/ })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Templates" })).toBeNull();
+  });
+
   it("indicates that more suggestions are pending beside ready matches", () => {
     useUnifiedSearchMock.mockReturnValue({ ...defaultUnifiedSearchResult, isSearching: true });
     const { rerender } = render(<Header />);
-    const input = screen.getByPlaceholderText("Search skills, plugins, and creators");
+    const input = screen.getByPlaceholderText("Search skills, plugins, templates, and creators");
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "weather" } });
     expect(screen.getByRole("option", { name: /Weather Skill/i })).toBeTruthy();
@@ -518,6 +673,131 @@ describe("Header", () => {
     useUnifiedSearchMock.mockReturnValue(defaultUnifiedSearchResult);
     rerender(<Header />);
     expect(screen.queryByRole("status", { name: "Searching" })).toBeNull();
+  });
+
+  it.each(["desktop", "mobile"])(
+    "traverses every suggestion and footer in order with wraparound (%s)",
+    (surface) => {
+      render(<Header />);
+      if (surface === "mobile") fireEvent.click(screen.getByRole("button", { name: "Search" }));
+      const input = screen
+        .getAllByPlaceholderText("Search skills, plugins, templates, and creators")
+        .at(-1)!;
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value: "weather" } });
+      const rows = screen.getAllByRole("option");
+      expect(rows.map((row) => row.textContent)).toEqual([
+        expect.stringContaining("Weather Plugin"),
+        'See plugin results for "weather"',
+        expect.stringContaining("Weather Skill"),
+        'See skill results for "weather"',
+        expect.stringContaining("Local Creator"),
+        'See creator results for "weather"',
+      ]);
+      expect(input.getAttribute("aria-activedescendant")).toBe(rows[0].id);
+      for (const row of rows.slice(1)) {
+        fireEvent.keyDown(input, { key: "ArrowDown" });
+        expect(input.getAttribute("aria-activedescendant")).toBe(row.id);
+        expect(row.getAttribute("aria-selected")).toBe("true");
+      }
+      fireEvent.keyDown(input, { key: "ArrowDown" });
+      expect(input.getAttribute("aria-activedescendant")).toBe(rows[0].id);
+      fireEvent.keyDown(input, { key: "ArrowUp" });
+      expect(input.getAttribute("aria-activedescendant")).toBe(rows.at(-1)!.id);
+    },
+  );
+
+  it.each(["desktop", "mobile"])(
+    "keeps creator selection aligned when the skill group is empty (%s)",
+    (surface) => {
+      useUnifiedSearchMock.mockReturnValue({ ...defaultUnifiedSearchResult, skillResults: [] });
+      render(<Header />);
+      if (surface === "mobile") fireEvent.click(screen.getByRole("button", { name: "Search" }));
+      const input = screen
+        .getAllByPlaceholderText("Search skills, plugins, templates, and creators")
+        .at(-1)!;
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value: "weather" } });
+      expect(
+        screen
+          .getAllByRole("group")
+          .filter((group) => group.className === "navbar-search-typeahead-section")
+          .map((group) => group.getAttribute("aria-labelledby")),
+      ).toEqual([
+        "navbar-search-typeahead-plugins-heading",
+        "navbar-search-typeahead-creators-heading",
+      ]);
+      fireEvent.keyDown(input, { key: "ArrowDown" });
+      fireEvent.keyDown(input, { key: "ArrowDown" });
+      const creator = screen.getByRole("option", { name: /Local Creator/ });
+      expect(input.getAttribute("aria-activedescendant")).toBe(creator.id);
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(navigateMock).toHaveBeenLastCalledWith({ to: "/local" });
+    },
+  );
+
+  it.each(["desktop", "mobile"])(
+    "drops a hovered snapshot when the query changes (%s)",
+    (surface) => {
+      useUnifiedSearchMock.mockReturnValue({
+        ...defaultUnifiedSearchResult,
+        pluginResults: [],
+        creatorResults: [],
+        isSearching: true,
+      });
+      const { rerender } = render(<Header />);
+      if (surface === "mobile") fireEvent.click(screen.getByRole("button", { name: "Search" }));
+      const input = screen
+        .getAllByPlaceholderText("Search skills, plugins, templates, and creators")
+        .at(-1)!;
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value: "weather" } });
+      fireEvent.mouseEnter(screen.getByRole("option", { name: /Weather Skill/ }));
+      useUnifiedSearchMock.mockReturnValue(defaultUnifiedSearchResult);
+      rerender(<Header />);
+      expect(screen.queryByRole("option", { name: /Weather Plugin/ })).toBeNull();
+
+      fireEvent.change(input, { target: { value: "replacement" } });
+
+      expect(screen.getByRole("option", { name: /Weather Plugin/ })).toBeTruthy();
+      expect(
+        screen.getByRole("option", { name: 'See plugin results for "replacement"' }),
+      ).toBeTruthy();
+      expect(screen.queryByRole("option", { name: 'See skill results for "weather"' })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Update results" })).toBeNull();
+      expect(input.getAttribute("aria-activedescendant")).toBe(screen.getAllByRole("option")[0].id);
+    },
+  );
+
+  it("carries the held suggestion snapshot from desktop into mobile search", () => {
+    useUnifiedSearchMock.mockReturnValue({
+      ...defaultUnifiedSearchResult,
+      pluginResults: [],
+      creatorResults: [],
+      isSearching: true,
+    });
+    const { rerender } = render(<Header />);
+    const desktopInput = screen.getByPlaceholderText(
+      "Search skills, plugins, templates, and creators",
+    );
+    fireEvent.focus(desktopInput);
+    fireEvent.change(desktopInput, { target: { value: "weather" } });
+    fireEvent.mouseEnter(screen.getByRole("option", { name: /Weather Skill/ }));
+    const activeId = desktopInput.getAttribute("aria-activedescendant");
+    useUnifiedSearchMock.mockReturnValue(defaultUnifiedSearchResult);
+    rerender(<Header />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+
+    const mobileInput = screen
+      .getAllByPlaceholderText("Search skills, plugins, templates, and creators")
+      .at(-1)!;
+    expect(mobileInput.getAttribute("aria-activedescendant")).toBe(activeId);
+    expect(screen.getAllByRole("listbox")).toHaveLength(1);
+    expect(screen.queryByRole("option", { name: /Weather Plugin/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Update results" }));
+    expect(screen.getByRole("option", { name: /Weather Plugin/ })).toBeTruthy();
+    expect(document.activeElement).toBe(mobileInput);
   });
 
   it.each(["keyboard", "pointer"])(
@@ -530,7 +810,7 @@ describe("Header", () => {
         isSearching: true,
       });
       const { rerender } = render(<Header />);
-      const input = screen.getByPlaceholderText("Search skills, plugins, and creators");
+      const input = screen.getByPlaceholderText("Search skills, plugins, templates, and creators");
       fireEvent.focus(input);
       fireEvent.change(input, { target: { value: "weather" } });
       if (method === "keyboard") {
@@ -567,7 +847,7 @@ describe("Header", () => {
       isSearching: true,
     });
     const { rerender } = render(<Header />);
-    const input = screen.getByPlaceholderText("Search skills, plugins, and creators");
+    const input = screen.getByPlaceholderText("Search skills, plugins, templates, and creators");
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "weather" } });
     fireEvent.mouseEnter(screen.getByRole("option", { name: /Local Creator/i }));
@@ -590,7 +870,7 @@ describe("Header", () => {
     };
     useUnifiedSearchMock.mockReturnValue(partial);
     const { rerender } = render(<Header />);
-    const input = screen.getByPlaceholderText("Search skills, plugins, and creators");
+    const input = screen.getByPlaceholderText("Search skills, plugins, templates, and creators");
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "weather" } });
     fireEvent.mouseEnter(screen.getByRole("option", { name: /Local Creator/i }));
@@ -637,7 +917,7 @@ describe("Header", () => {
 
     render(<Header />);
 
-    const input = screen.getByPlaceholderText("Search skills, plugins, and creators");
+    const input = screen.getByPlaceholderText("Search skills, plugins, templates, and creators");
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "html" } });
     const option = screen.getByRole("option", { name: /HTML Artifact Chooser/i });
@@ -654,7 +934,7 @@ describe("Header", () => {
 
     render(<Header />);
 
-    const input = screen.getByPlaceholderText("Search skills, plugins, and creators");
+    const input = screen.getByPlaceholderText("Search skills, plugins, templates, and creators");
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "weather" } });
     fireEvent.click(screen.getByRole("option", { name: /Local Creator/i }));
@@ -686,13 +966,37 @@ describe("Header", () => {
         ],
       });
       render(<Header />);
-      const input = screen.getByPlaceholderText("Search skills, plugins, and creators");
+      const input = screen.getByPlaceholderText("Search skills, plugins, templates, and creators");
       fireEvent.focus(input);
       fireEvent.change(input, { target: { value: "weather" } });
       const group = screen.getByRole("group", { name: "Plugins" });
       expect(within(group).queryByLabelText("Official") !== null).toBe(ownerOfficial);
     },
   );
+
+  it("keeps explicit package endorsements in typeahead without an Official owner", () => {
+    const skill = defaultUnifiedSearchResult.skillResults[0];
+    const plugin = defaultUnifiedSearchResult.pluginResults[0];
+    useUnifiedSearchMock.mockReturnValue({
+      ...defaultUnifiedSearchResult,
+      skillResults: [
+        {
+          ...skill,
+          skill: { ...skill.skill, badges: { official: { at: 1, byUserId: "users:staff" } } },
+        },
+      ],
+      pluginResults: [
+        { ...plugin, plugin: { ...plugin.plugin, ownerHandle: null, isOfficial: true } },
+      ],
+    });
+    render(<Header />);
+    const input = screen.getByPlaceholderText("Search skills, plugins, templates, and creators");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "weather" } });
+    for (const name of ["Skills", "Plugins"]) {
+      expect(within(screen.getByRole("group", { name })).getByLabelText("Official")).toBeTruthy();
+    }
+  });
 
   it("omits scoped package prefixes from plugin typeahead metadata", () => {
     useUnifiedSearchMock.mockReturnValue({
@@ -712,7 +1016,7 @@ describe("Header", () => {
 
     render(<Header />);
 
-    const input = screen.getByPlaceholderText("Search skills, plugins, and creators");
+    const input = screen.getByPlaceholderText("Search skills, plugins, templates, and creators");
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "firecrawl" } });
 
@@ -745,7 +1049,7 @@ describe("Header", () => {
 
     render(<Header />);
 
-    const input = screen.getByPlaceholderText("Search skills, plugins, and creators");
+    const input = screen.getByPlaceholderText("Search skills, plugins, templates, and creators");
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "weather" } });
     fireEvent.click(screen.getByRole("option", { name: /Weather Skill/i }));
@@ -762,27 +1066,17 @@ describe("Header", () => {
   });
 
   it("shows a single no-results state without section footers", () => {
-    useUnifiedSearchMock.mockReturnValue({
-      results: [],
-      skillResults: [],
-      pluginResults: [],
-      creatorResults: [],
-      skillCount: 0,
-      pluginCount: 0,
-      creatorCount: 0,
-      skillHasMore: false,
-      pluginHasMore: false,
-      creatorHasMore: false,
-      isSearching: false,
-    });
+    useUnifiedSearchMock.mockReturnValue(createEmptySearchResult());
 
     render(<Header />);
 
-    const input = screen.getByPlaceholderText("Search skills, plugins, and creators");
+    const input = screen.getByPlaceholderText("Search skills, plugins, templates, and creators");
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "zzzz" } });
 
-    expect(screen.getByText('No skills, plugins, or creators found for "zzzz"')).toBeTruthy();
+    expect(
+      screen.getByText('No skills, plugins, templates, or creators found for "zzzz"'),
+    ).toBeTruthy();
     expect(screen.queryByRole("tablist", { name: "Result type" })).toBeNull();
     expect(screen.queryByText('See skill results for "zzzz"')).toBeNull();
     expect(screen.queryByText('See plugin results for "zzzz"')).toBeNull();
@@ -895,7 +1189,7 @@ describe("Header", () => {
 
     render(<Header />);
 
-    const input = screen.getByPlaceholderText("Search skills, plugins, and creators");
+    const input = screen.getByPlaceholderText("Search skills, plugins, templates, and creators");
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "weather" } });
 

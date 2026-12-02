@@ -1,15 +1,23 @@
-# Plugin publisher badges
+# Official package badges and catalog filters
 
-The blue Official badge on plugin search results, list rows, and cards follows
-skill identity: show it when the package is official **or its publisher is
-official**. Publisher identity and package endorsement remain independent.
+A public artifact from an active Official organization is Official in the
+catalog, regardless of when it was published or whether staff Featured it. An
+explicit Official skill badge or existing Official package endorsement still
+counts even when the owner is not an Official organization. Resolve ownership
+from the artifact's current publisher, never its uploader, org memberships,
+package scope, display name, or uploaded metadata.
 
-Public package catalog items expose `ownerOfficial` separately from `isOfficial`
-and `channel`. Resolve it from the current owner and `officialPublishers` at
-projection time, for both package and digest-backed listing paths. Do not promote
-a package, alter official-only filters/ranking, or require a package/digest
-backfill when a publisher badge is granted or revoked. Existing clients may omit
-the additive field; existing package-level badges remain supported.
+Apply the rule to homepage rows (including Featured), public search, browse,
+publisher catalogs, and detail pages, for native skills, code and bundle plugins,
+and Templates. Official-only catalog filters must include inherited as well as
+explicit endorsements and exclude neither on subsequent pages. A publisher's
+own badge remains a separate identity signal; preserve existing publisher badge
+presentation, including for individually verified personal publishers.
 
-Use the existing OfficialBadge component. Do not special-case publisher handles
-or fetch publisher profiles independently from each browser row.
+On public catalog reads, `isOfficial` is the effective artifact endorsement;
+`ownerOfficial` (or `owner.official`) is the publisher's identity check. Never
+write the effective value back to the stored endorsement or derive `channel`
+from it. Resolve publisher status on the server, not from each browser row. Use the existing
+OfficialBadge component. Featured membership, publication channels, security
+checks, install policy, OIDC trust, and publisher verification are independent
+of catalog badge/filter eligibility.

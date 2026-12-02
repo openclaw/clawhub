@@ -27,14 +27,19 @@ It does not schedule from a time kept in React state: a page opened before the
 code was typed would then count from the older time and leave the buttons on
 past expiry. The browser clock is compared with the server's `expiresAt` as is.
 A browser clock that runs ahead turns the buttons off early, and one that runs
-behind leaves them on until `approve` or `deny` rejects the code. The page has
-no server time to correct this with, and `describePending` cannot supply one.
+behind leaves them on until `approve` or `deny` rejects the code. That
+rejection shows the same recovery line as a locally expired code: run
+`clawhub login` again and type the new code. The pending query can still say
+pending, because the rejected mutation does not keep the expiry write. The
+page has no server time to correct this with, and `describePending` cannot
+supply one.
 
 Expired, used, and unknown codes each say what to do next: retype a mistyped
 code, or run `clawhub login` again for a new one. After this page approves or
 denies a code, the row leaves `pending` and `describePending` reports it as
-used. The page then shows only the result of that decision, not the used-code
-message.
+used. The code field locks when that decision starts, and the label and start
+time stay the ones for that code. A rejected attempt unlocks the field. The
+page then shows only the result of that decision, not the used-code message.
 
 A requested scope other than `read write` is rejected. Device login does not
 issue a narrower token. The minted `apiTokens` row is the same full token a
@@ -78,6 +83,13 @@ identity or artifact provenance. GitHub OAuth requests `read:org` and uses the
 access token only during the OAuth callback to fetch the signed-in user's active
 organization memberships. ClawHub stores the resulting immutable GitHub
 organization ids and current logins, but never stores the provider access token.
+
+Refreshing memberships from settings is a GitHub reauthentication. Once code
+redemption has replaced the browser session, a late token refresh from the
+previous session must not overwrite or clear that replacement in storage. The
+returning tab and a fresh tab must resolve the same user and the requested
+publisher from that user's current memberships. Refresh does not itself link
+an organization; the user selects a verified membership and saves it.
 
 Changing an organization publisher's GitHub link requires both ClawHub
 owner/admin access and a fresh server-side GitHub membership snapshot for the

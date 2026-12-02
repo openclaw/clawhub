@@ -1,7 +1,7 @@
 import {
   getDeclaredPluginCategoriesFromManifest,
   isCurrentPluginCategoryAssignment,
-} from "clawhub-schema";
+} from "clawhub-schema/pluginCategories";
 import { paginationOptsValidator } from "convex/server";
 import { convexToJson, ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
@@ -9,11 +9,10 @@ import type { Doc } from "./_generated/dataModel";
 import { internalAction, internalQuery, type ActionCtx, type QueryCtx } from "./_generated/server";
 import { internalMutation } from "./functions";
 import bundledInventory from "./lib/bundledPluginCategoryAssignments.json";
-import { sha256Hex } from "./lib/clawpack";
+import { sha256Hex } from "./lib/hash";
 import {
   derivePluginManifestSummary,
   maybeParseJson,
-  readStorageText,
   REAL_BUNDLE_MANIFESTS,
 } from "./lib/packageRegistry";
 import {
@@ -31,6 +30,7 @@ import {
   validateCategoryCorrections,
   validateCategoryPackageNames,
 } from "./lib/pluginCategoryReview";
+import { readStorageText } from "./lib/storageText";
 import { pluginManifestSummaryValidator } from "./schema";
 
 const bundledAssignments = new Map(

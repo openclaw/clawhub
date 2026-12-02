@@ -5,6 +5,7 @@ import {
   MAX_PUBLIC_LIST_PAGE_SIZE,
   MAX_PUBLIC_LIST_FILTER_SCAN_DOCUMENTS,
   canViewerReadPackage,
+  createPackageListReadCache,
   digestMatchesSearchFilters,
   getPackageByNormalizedName,
   toPublicPackageListItem,
@@ -40,21 +41,27 @@ export async function listCuratedPluginCategoryPage(
   ctx: DbReaderCtx,
   args: CuratedCategoryArgs,
 ): Promise<PublicPackageListPage> {
-  const scope = JSON.stringify([
-    args.category,
-    args.family,
-    args.channel,
-    args.isOfficial,
-    args.topic,
-    args.excludedScanStatuses,
-    args.englishOnly ?? false,
-  ]);
-  let state: CuratedCategoryCursor = { scope, pinOffset: 0 };
+  const scopeFor = (englishOnly: boolean) =>
+    JSON.stringify([
+      args.category,
+      args.family,
+      args.channel,
+      args.isOfficial,
+      args.topic,
+      args.excludedScanStatuses,
+      englishOnly,
+    ]);
+  // Existing cursors already bind the language mode along with the category and filters.
+  const previewScope = scopeFor(true);
+  let state: CuratedCategoryCursor = {
+    scope: args.englishOnly ? previewScope : scopeFor(false),
+    pinOffset: 0,
+  };
   if (args.paginationOpts.cursor) {
     try {
       const value = JSON.parse(decodeURIComponent(atob(args.paginationOpts.cursor)));
       if (
-        value.scope !== scope ||
+        (value.scope !== state.scope && value.scope !== previewScope) ||
         !Number.isSafeInteger(value.pinOffset) ||
         value.pinOffset < 0 ||
         (value.downloads !== undefined &&
@@ -74,19 +81,23 @@ export async function listCuratedPluginCategoryPage(
     1,
     Math.min(args.paginationOpts.numItems, MAX_PUBLIC_LIST_PAGE_SIZE),
   );
+  const englishOnly = state.scope === previewScope;
   const pins = getPluginDiscoveryPins(args.category);
   const pinNames = new Set(pins);
   const page: PackageDigestLike[] = [];
   const membershipCache = new Map<string, Promise<boolean>>();
+  const readCache = createPackageListReadCache();
   const eligible = async (digest: PackageDigestLike) =>
     (digest.family === "code-plugin" || digest.family === "bundle-plugin") &&
-    digestMatchesSearchFilters(digest, args) &&
-    (!args.englishOnly || isEnglishPluginListing(digest)) &&
+    (await digestMatchesSearchFilters(ctx, digest, args, readCache)) &&
+    (!englishOnly || isEnglishPluginListing(digest)) &&
     (await canViewerReadPackage(ctx, digest, undefined, membershipCache));
   // Finish ordered selection before loading independent publisher and stat data.
   // Promise.all preserves that order while overlapping the bounded card reads.
   const result = async (isDone: boolean): Promise<PublicPackageListPage> => ({
-    page: await Promise.all(page.map((digest) => toPublicPackageListItem(ctx, digest))),
+    page: await Promise.all(
+      page.map((digest) => toPublicPackageListItem(ctx, digest, undefined, readCache)),
+    ),
     isDone,
     continueCursor: isDone ? "" : btoa(encodeURIComponent(JSON.stringify(state))),
   });
@@ -148,18 +159,4 @@ export async function listCuratedPluginCategoryPage(
     }
   }
   return result(false);
-}
-
-export async function listPluginOverviewCategory(
-  ctx: DbReaderCtx,
-  args: { category: PluginCategorySlug; numItems: number },
-) {
-  if (args.category === "other") return [];
-  return (
-    await listCuratedPluginCategoryPage(ctx, {
-      category: args.category,
-      englishOnly: true,
-      paginationOpts: { cursor: null, numItems: args.numItems },
-    })
-  ).page;
 }

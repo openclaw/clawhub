@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { requireAuthToken } from "../../../clawhub/src/cli/authToken.js";
+import { writeJsonIfRequested } from "../../../clawhub/src/cli/output.js";
 import { getRegistry } from "../../../clawhub/src/cli/registry.js";
 import type { GlobalOpts } from "../../../clawhub/src/cli/types.js";
 import { fail } from "../../../clawhub/src/cli/ui.js";
@@ -160,7 +161,7 @@ export async function cmdSearchInsights(
         console.log("No eligible Featured candidates in available evidence.");
       for (const candidate of lineup.proposed) {
         console.log(
-          `${candidate.change === "retain" ? "Retain" : "Add"} ${candidate.displayName}${candidate.emerging ? " · Recently published with observed installs" : ""} · ${candidate.selectionBasis} · category ${candidate.category ?? "uncategorized"}`,
+          `${candidate.change === "retain" ? "Retain" : "Add"} ${candidate.displayName}${candidate.emerging ? " · Recently published with ranking evidence" : ""} · ${candidate.selectionBasis} · category ${candidate.category ?? "uncategorized"}`,
         );
         console.log(`  ${candidate.reason}`);
         if (candidate.summary) console.log(`  ${candidate.summary}`);
@@ -177,8 +178,11 @@ export async function cmdSearchInsights(
         } else console.log("  No search evidence in the inspected queries.");
         if (candidate.adoption) {
           const evidence = candidate.adoption;
+          const downloads = evidence.source === "package-daily-downloads";
+          const count30d = downloads ? evidence.downloads30d : evidence.installs30d;
+          const count7d = downloads ? evidence.downloads7d : evidence.installs7d;
           console.log(
-            `  ${evidence.source} #${evidence.rank}: ${evidence.installs30d} installs in 30 completed UTC days, ${evidence.installs7d} in the final 7 days; ${time(evidence.periodStart)} to ${time(evidence.periodEnd)}.`,
+            `  ${evidence.source} #${evidence.rank}: ${count30d} ${downloads ? "metered ClawHub downloads" : "installs"} in 30 completed UTC days, ${count7d} in the final 7 days; ${time(evidence.periodStart)} to ${time(evidence.periodEnd)}.`,
           );
           console.log(
             `  Snapshot ${evidence.snapshotId}, generated ${time(evidence.generatedAt)}, ranking ${evidence.rankingVersion}.`,
@@ -195,10 +199,7 @@ export async function cmdSearchInsights(
     return report;
   }
   const report = result.report;
-  if (options.json) {
-    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-    return report;
-  }
+  if (writeJsonIfRequested(options.json, report)) return report;
   console.log(
     `Search demand · ${report.artifactKind} · ${report.scope ?? "all scopes"} · completed UTC days before ${new Date(report.window.endDay).toISOString()} · ${report.source ?? "both sources"}`,
   );

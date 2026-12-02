@@ -1,11 +1,13 @@
 import { useMutation, useQuery } from "convex/react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import {
   FEATURED_EDITORIAL_SLOTS,
   type EditorialSelection,
 } from "../../../convex/lib/featuredSelections";
+import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
+import { getUserFacingConvexError } from "../../lib/convexError";
 import { insightTime as date } from "./insightTime";
 
 export function FeaturedEditorial({
@@ -23,6 +25,14 @@ export function FeaturedEditorial({
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const saveErrorRef = useRef<HTMLDivElement>(null);
+  const saveControlsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!error) return;
+    // Reveal the retry controls as well as restoring focus after a rejected save.
+    saveControlsRef.current?.scrollIntoView?.({ block: "nearest" });
+    saveErrorRef.current?.focus({ preventScroll: true });
+  }, [error]);
   if (!state) return <p role="status">Loading saved Featured selections…</p>;
   const published = state.published;
   const editing = artifactKind === "plugin" && draft !== null;
@@ -60,9 +70,7 @@ export function FeaturedEditorial({
         "Editorial choices saved. Refresh the recommendation report to use this revision. Public Featured has not changed.",
       );
     } catch (failure) {
-      setError(
-        failure instanceof Error ? failure.message : "Editorial choices could not be saved.",
-      );
+      setError(getUserFacingConvexError(failure, "Try saving again."));
     } finally {
       setSaving(false);
     }
@@ -104,7 +112,7 @@ export function FeaturedEditorial({
       ) : null}
       {artifactKind === "plugin" ? (
         <p>
-          Eight editorial slots stay reserved, followed by eight distinct install-ranked plugins.
+          Eight editorial slots stay reserved, followed by eight distinct download-ranked plugins.
           Saving choices does not publish them.
         </p>
       ) : (
@@ -123,10 +131,16 @@ export function FeaturedEditorial({
             {published.items.map((item) => (
               <li key={item.id}>
                 <strong>{item.id}</strong> · {item.version} ·{" "}
-                {item.selectionBasis === "editorial" ? "Editorial" : "Recorded installs"}
-                {item.installs30d === undefined
-                  ? null
-                  : ` · ${item.installs30d.toLocaleString()} installs / 30 days · ${item.installs7d?.toLocaleString() ?? "Unknown"} / final 7 days`}
+                {item.selectionBasis === "editorial"
+                  ? "Editorial"
+                  : item.downloads30d !== undefined
+                    ? "Metered ClawHub downloads"
+                    : "Recorded installs"}
+                {item.downloads30d !== undefined
+                  ? ` · ${item.downloads30d.toLocaleString()} downloads / 30 days · ${item.downloads7d?.toLocaleString() ?? "Unknown"} / final 7 days`
+                  : item.installs30d === undefined
+                    ? null
+                    : ` · ${item.installs30d.toLocaleString()} installs / 30 days · ${item.installs7d?.toLocaleString() ?? "Unknown"} / final 7 days`}
                 <p>{item.reason}</p>
               </li>
             ))}
@@ -221,7 +235,14 @@ export function FeaturedEditorial({
               </li>
             ))}
           </ol>
-          <div className="featured-editorial-actions">
+          <div ref={saveControlsRef} className="featured-editorial-actions">
+            {error ? (
+              <Alert ref={saveErrorRef} tabIndex={-1} variant="destructive">
+                <AlertDescription>
+                  <strong>Could not save editorial choices.</strong> {error}
+                </AlertDescription>
+              </Alert>
+            ) : null}
             {draft.items.length < FEATURED_EDITORIAL_SLOTS ? (
               <Button
                 type="button"
@@ -286,7 +307,6 @@ export function FeaturedEditorial({
           </ol>
         </details>
       ) : null}
-      {error ? <p role="alert">{error}</p> : null}
       {message ? <p role="status">{message}</p> : null}
     </section>
   );

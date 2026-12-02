@@ -1,18 +1,33 @@
-# Activated image-only plugin consumer runtime
+# ClawScan consumer runtime
 
-Status: this PR activates the scanner-report-only Codex EvidenceOnly profile in
-the default source pin and both security-worker workflows. Merging does not itself
-perform the separate parent-owned exact-SHA Deploy Test → production rollout or
-30-minute monitoring. No historical rewrite, bulk requeue or data migration.
+## SkillSpector 2.13.7 binding
 
-## Current qualified binding
+The default host source for both workers is `d5c03ade5570e18d656be01a176f4fab595b3def` ([ClawScan #225](https://github.com/openclaw/clawscan/pull/225)), with source tree `ec9f95360c6de96d25fc2ea9745e4486e236d0a7` and runtime tree `b2a30606b8e045254a197690a453efaf676e2b1b`. Plugins and Templates use the matching immutable tools image `ghcr.io/openclaw/clawscan-runtime@sha256:72c4c360b8761d190a60d873528c9e72748cc5a32b907e8dd51d30e7ca37ab53`. The [native publication](https://github.com/openclaw/clawscan/actions/runs/46527933418/attempts/2) produced both platform proofs in the same attempt. These are producer checks, not a stored production scan.
 
-- Merged ClawScan source: 80d11a34a97a9181213c806fc3013123360f9012 (producer #152).
-- Source tree: dae6e848e052bb95f60da4af98efbe579f64c0bc.
-- Runtime tree: ddfec1285eaf19beb3043e9e5ad043a0d274cb53.
-- Immutable image: ghcr.io/openclaw/clawscan-runtime@sha256:d494938b84a9f0da40504f611eec472d4637c755b5cef87b123daf8a2014545c.
+SkillSpector leaves budget-only gaps visible as partial inspection without scoring those gaps as HIGH findings. Content-related failures and failed artifact inventory retain their findings. No historical scan is rewritten.
+
+On macOS arm64 with Python 3.12.14, the actual default installers passed 24 judge, 212 SkillSpector and 259 AIG controls. The immutable image passed the offline MCP CLI and Codex version check. Both worker lanes admitted the clean source and VCS-bound binary for plugin and Template dispatch. The installed SkillSpector reported 2.13.7: the upstream three-reference fixture stayed partial with zero budget-only HIGH findings, and retained one HIGH with a content-related parse limit. These local checks used no live provider.
+
+## Historical 0.4.0 binding and qualification
+
+Status at that revision: the fixed Template passed native consumer qualification on Test with the
+ClawScan 0.4.0 source and immutable runtime. Production promotion remains separate.
+This proof does not authorize production rollout, historical rewrite, bulk requeue
+or data migration.
+
+### Previous qualified binding
+
+- Merged ClawScan source: 9bc83753a6f1af7ff077917262190ada0152891b ([PR #223](https://github.com/openclaw/clawscan/pull/223)).
+- Source tree: c08631fa26a49ac711b828a4ead389ded92b2fa5.
+- Runtime tree: 9f1aa0ad7bba119153550651bb74c1ab4576808a.
+- Immutable image: ghcr.io/openclaw/clawscan-runtime@sha256:c7723e88a47f4ff61530a7f3140b0c72f51293ab8514435c7c3aeb518a8000b1.
 - Native amd64/arm64 publication and installed CLI qualification:
-  https://github.com/openclaw/clawscan/actions/runs/42292655384.
+  https://github.com/openclaw/clawscan/actions/runs/45565644265.
+
+This is the verified v0.4.0 tag image for the exact release source. Its retained
+manifest and independent registry readback bind both native platforms and their
+provenance to that source. Filesystem layers differ from the earlier main build;
+the tag image passed its own consumer runtime checks below.
 
 Plugins run one whole-artifact AIG MCP audit in that immutable Docker image.
 Skills use SkillSpector plus AIG; the shared judge reads scanner reports only.
@@ -24,18 +39,18 @@ source/image binding remain fail-closed. Historical readers remain supported.
 ## Executable installation / qualification
 
 Use a disposable isolated runner with RUNNER_TEMP, GITHUB_ENV and GITHUB_PATH
-set as in Actions. Both optional-source and default installation now select the
-same approved merged source (source56 is no longer accepted):
+set as in Actions. At this historical revision both optional-source and default installation selected the
+same qualified source:
 
 ```sh
-sh scripts/security/install-clawscan.sh 80d11a34a97a9181213c806fc3013123360f9012
+sh scripts/security/install-clawscan.sh 9bc83753a6f1af7ff077917262190ada0152891b
 # Apply CLAWSCAN_SOURCE_DIR and PATH emitted through the Actions files before
 # invoking the scanner installer; keep that retained source checkout clean.
 sh scripts/security/install-clawscan-scanners.sh aig-mcp \
-  80d11a34a97a9181213c806fc3013123360f9012
+  9bc83753a6f1af7ff077917262190ada0152891b
 
 docker run --rm --pull never --network none --entrypoint /bin/sh \
-  ghcr.io/openclaw/clawscan-runtime@sha256:d494938b84a9f0da40504f611eec472d4637c755b5cef87b123daf8a2014545c \
+  ghcr.io/openclaw/clawscan-runtime@sha256:c7723e88a47f4ff61530a7f3140b0c72f51293ab8514435c7c3aeb518a8000b1 \
   -ec 'aig-mcp-scan --help >/dev/null; codex --help >/dev/null'
 ```
 
@@ -58,7 +73,90 @@ lease tokens, old reports or Endor evidence enter this caller context. Skills
 retain their existing context behavior. The producer inserts that explicit caller
 context into its evidence-only prompt, rather than reading outer metadata.json.
 
-## Current evidence and limits
+## Qualification evidence and limits
+
+Both native image builds and the complete manifest publication passed for the
+release. Independent registry readback verified the immutable index bytes,
+both platform manifests/configs and the exact source revision. The retained
+manifest artifact agrees with that readback and both native smoke proofs.
+
+The real installer passed against the same host source and earlier main-build
+image `sha256:5036a4a3d62175f85092c20736cba96c89ecc45b9ddf74e8ba7a0462d8b396ed`
+on an isolated Ubuntu 24.04 amd64 Testbox with Python
+3.12.16 and Go 1.27.3: 24 historical judge tests, 212 SkillSpector tests and 259
+AIG adapter tests. The immutable image passed its network-disabled MCP CLI and
+Codex version checks. Both worker lanes accepted the real clean source and its
+VCS-bound host binary for plugin and Template dispatch. Testbox workflow:
+https://github.com/openclaw/clawhub/actions/runs/45563945160.
+
+An initial relocated Python setup loaded the host's older shared library in
+clean subprocesses; the failed AIG checks passed after installing the same
+verified Python distribution at its standard Actions prefix. No source or test
+expectation changed for that runner repair.
+
+These installer and admission checks made no provider calls. The separate native
+Template qualification below provides the provider-backed consumer proof.
+
+The final tag image was separately pulled by immutable digest on a fresh Ubuntu
+24.04 amd64 Testbox. Its source/version labels, MCP CLI, AIG MCP 0.2.0 and Codex
+0.164.0 passed with container networking disabled. The root image reports
+SkillSpector 2.12.0 and OpenAI SDK 2.54.0; those image packages do not replace the
+separately locked host scanner environments. Testbox workflow:
+https://github.com/openclaw/clawhub/actions/runs/45566877707.
+
+### Native Template qualification
+
+The fixed, nonpublishing Template passed on protected `next` at
+`5c3f4d023e61c353108fd55baa7618c72cf2cd6f` on November 26, 2026:
+https://github.com/openclaw/clawhub/actions/runs/45797945124.
+The workflow verified that Test served this exact revision after successful
+[CI](https://github.com/openclaw/clawhub/actions/runs/45796634441) and
+[Deploy Test](https://github.com/openclaw/clawhub/actions/runs/45796634335) runs.
+The publication step was skipped. The native scanners and judge used real provider
+calls with the source, image, profile and fixture selected by the workflow.
+
+The bounded receipt records:
+
+- `schemaVersion=clawhub-template-native-qualification-v1`,
+  `mode=nonpublishing`, `status=passed` and `failure=null`.
+- `workerRevision=5c3f4d023e61c353108fd55baa7618c72cf2cd6f`, with the
+  source and immutable image in the qualified binding above.
+- `profile=clawhub-template`, `targetKind=template`,
+  `sourceAndBinaryVerified=true`, `secretGate=clean`,
+  `nativeEvidence=completed` and `verdict=benign`.
+- `fixtureSha256=dbddf643c90ef169d2518f46709092206d3ff95c08bd6357c29392e92d8ab012`,
+  equal to the independently hashed committed fixture, and `fixtureUnchanged=true`.
+- `artifactSha256=896a2fbe1ca70b477526542889d748209dcbcb6cd5af70f16a3fcf23fac85f64`.
+- `workspaceRemoved=true`. Cleanup used `method=scoped_privileged` after
+  `initialError=EACCES`, with `finalError=null`.
+
+The reviewed main candidate at `03271bd6f0c9c307cb8e0e131bdb85699053757b`
+matches all 208 selected scanner, schema, fixture, setup and runtime-closure files
+in the qualified Test revision. Their aggregate SHA256 is
+`29d91bf5eec53a77f62c2f8897eecb5bc24398e7bb40ca4f24aeb453fd13ea2f`.
+The selection excludes only `scripts/security/package-publish-workflow.test.ts`
+and `scripts/security/skill-publish-workflow.test.ts`, which the qualification does
+not execute. It includes scanner installers, locks, fixtures and all schema inputs.
+The aggregate hashes sorted rows of relative path, NUL, file SHA256 and newline.
+
+Main alone includes the UI font `@fontsource-variable/instrument-sans@5.3.0`.
+After removing exactly that manifest declaration, root lock declaration and
+dependency-free lock node, the complete manifest and all 1,045 remaining lock nodes
+match. The font has no reference in the qualified input set. Canonically sorted
+JSON hashes are `0fa13d18b734e512dec496c561b806488aac603783a68d52ec1dbdb1bcc317cb`
+for the manifest and `16dd3a7e1b443d0ed1912699200bf9c1b1cb6f5e3698a9e177177610e2d9de17`
+for the lock. Independent review verified this bounded difference.
+
+This proof covers one fixed Template and the native consumer contract. It does not
+establish corpus accuracy, full-registry publication or production execution.
+The [Test integration](https://github.com/openclaw/clawhub/pull/4970) preserved
+the existing Connections commits on `next`. No production deployment occurred.
+
+### Historical provider qualification
+
+The following evidence belongs to the earlier producer
+80d11a34a97a9181213c806fc3013123360f9012 and image
+d494938b84a9f0da40504f611eec472d4637c755b5cef87b123daf8a2014545c.
 
 Actual clean merged-source installer and 24 isolated compatibility tests passed.
 Real exact-image inert skill and plugin runs completed their native scanners,
@@ -69,6 +167,21 @@ Do not generalize that proof to corpus accuracy, all tool-capability absence, or
 production execution. The local native Convex authority fixture separately proves
 allowed Endor-only writes and rejection of stale/retired/substituted authority;
 only its Endor subprocess transport is simulated. Production was untouched.
+
+## Scan workspace cleanup
+
+Deleting a Codex scan workspace must never change the job's result or error.
+When the workspace is not preserved for container custody, the worker deletes
+it on a best-effort basis. Docker sandboxes leave root-owned files in the bind
+mount, so the delete can fail (EACCES on Linux). On Linux, Bun 1.4.4 leaves
+only the undeletable subtree. On macOS it can stop early and leave more,
+including the extracted artifact.
+The worker logs `security_scan_workspace_cleanup_failed` with the errno code and
+keeps going. Leftover workspaces can pile up until the runner is torn down. That
+is accepted on hosted runners, which are discarded after each run. Local runs
+(`CLAWHUB_ALLOW_LOCAL_CODEX_SCAN=1`) leave them in the temp dir. Removing them
+for real would need the scoped privileged helper used by
+`template-qualification-workspace.ts`.
 
 ## Historical preparation record (superseded)
 
@@ -201,7 +314,11 @@ verdict.
 
 Prepublication does not swallow this error as ordinary scan failure; it retains
 workspace custody, emits workerMustStop, and stops after already-active batch
-work settles. Manual scan workers similarly stop, including when recording the
+work settles. Before stopping it releases its exact check claim into the
+five-minute retry backoff, without counting a scanner failure, and the backend
+dispatches a targeted worker for the attempt, so custody of one host never holds
+the attempt for the full lease. Retryable scanner failures likewise dispatch a
+targeted retry after the backoff rather than waiting for the scheduled sweep. Manual scan workers similarly stop, including when recording the
 backend failure itself is unavailable. Legacy/nonqualified command paths are
 unchanged. Real process-supervisor tests and executable mocked-daemon tests
 cover multiple/late containers, ownership mismatches, daemon/removal failures,

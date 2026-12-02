@@ -2,6 +2,15 @@ import type { TableNames } from "../_generated/dataModel";
 
 export const RETENTION_STANDARD_BATCH_SIZE = 500;
 
+const RETENTION_MAX_BATCH_SIZE = 1_000;
+
+export function normalizeRetentionBatchSize(batchSize: number | undefined) {
+  const requested = Number.isFinite(batchSize)
+    ? Math.floor(batchSize ?? RETENTION_STANDARD_BATCH_SIZE)
+    : RETENTION_STANDARD_BATCH_SIZE;
+  return Math.max(1, Math.min(requested, RETENTION_MAX_BATCH_SIZE));
+}
+
 type BaseRetentionPolicy = {
   reason: string;
 };
@@ -179,6 +188,12 @@ export const RETENTION_POLICIES = {
   skillSlugAliases: permanent("Historical slug routing aliases."),
   packages: permanent("Canonical package records."),
   packageReleases: permanent("Canonical package release records."),
+  publishFinalizationCursors: ephemeral("Discardable progress for bounded ready-queue discovery.", {
+    expirationField: "expirationTime",
+    expirationIndex: "by_expiration_time",
+    prune: "retention.pruneExpiredPublishFinalizationCursorsInternal",
+    retention: "Removed when the sweep wraps, or after 24 hours without progress.",
+  }),
   publishAttempts: ephemeral(
     "Private staged publish workflow state expires unless later retained by moderation policy.",
     {
@@ -258,12 +273,22 @@ export const RETENTION_POLICIES = {
     prune: "usage-time validation plus pending retention cleanup",
     retention: "Publish token expiry.",
   }),
+  pluginPortalUploads: ephemeral("Actor-bound plugin archive staging and retry receipts.", {
+    expirationField: "expirationTime",
+    prune: "pluginPortalUploads.expire (one scheduled deletion per ticket)",
+    retention: "One hour. Only the staged input is deleted; releases own separate artifacts.",
+  }),
   packagePublishUploadTickets: ephemeral("Upload tickets expire shortly after creation.", {
     expirationField: "expiresAt",
     prune: "usage-time validation plus pending retention cleanup",
     retention: "Upload ticket TTL.",
   }),
   packageBadges: permanent("Curated package badges."),
+  templateDisplaySnapshots: derived(
+    "Verified display metadata removed with its immutable release.",
+    "packageReleases",
+  ),
+  templateRankSequence: permanent("Never reuse previously issued public discovery ticket numbers."),
   packageSearchDigest: derived("Search projection of package state.", "packages"),
   packageTopicSearchDigest: derived("Topic search projection of package state.", "packages"),
   packagePluginCategorySearchDigest: derived(

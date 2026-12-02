@@ -1,3 +1,12 @@
+import type {
+  PackageSkillSpectorIssue as SkillSpectorIssue,
+  PackageSkillSpectorAnalysis as SkillSpectorAnalysis,
+  PackageAigFinding as AigFinding,
+  PackageAigAnalysis as AigAnalysis,
+} from "clawhub-schema";
+
+export type { SkillSpectorAnalysis, AigFinding, AigAnalysis };
+
 import { mkdirSync, readFileSync } from "node:fs";
 import { appendFile, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -22,6 +31,7 @@ import {
   runWorkerCommand,
   type WorkerCommandTermination,
 } from "../lib/runWorkerCommand";
+import { numberFrom, optionalNumberFrom, requireEnv } from "../lib/scriptConfig";
 import { createWorkerLogger } from "../lib/workerLogger";
 import {
   maskGitHubActionsSecret,
@@ -77,7 +87,11 @@ import {
   type SecurityScanJobHealth,
   type SecurityScanQueueHealth,
 } from "./security-scan-worker-summary";
-import { configuredClawScanJudgeModel, securityScannerEnvironment } from "./securityModelPolicy";
+import {
+  configuredClawScanJudgeModel,
+  securityScannerEnvironment,
+  workerScannerEnvironment,
+} from "./securityModelPolicy";
 import {
   isAdjudicableSkillSpectorResult,
   isUsableSkillSpectorCompleteBundleChild,
@@ -124,57 +138,6 @@ export type StoredLlmAnalysis = {
   findings?: string;
   // Legacy configured identity; Decisions uses its validated provider-returned model.
   model?: string;
-  checkedAt: number;
-};
-
-type SkillSpectorIssue = {
-  issueId: string;
-  category?: string;
-  pattern?: string;
-  severity: string;
-  confidence?: number;
-  file?: string;
-  startLine?: number;
-  endLine?: number;
-  explanation: string;
-  remediation?: string;
-  finding?: string;
-  codeSnippet?: string;
-};
-
-export type SkillSpectorAnalysis = {
-  status: string;
-  inspectionStatus?: "completed" | "partial";
-  score?: number;
-  severity?: string;
-  recommendation?: string;
-  issueCount: number;
-  issues: SkillSpectorIssue[];
-  scannerVersion?: string;
-  summary?: string;
-  error?: string;
-  checkedAt: number;
-};
-
-export type AigFinding = {
-  ruleId: string;
-  level: string;
-  message: string;
-  title?: string;
-  description?: string;
-  file?: string;
-  startLine?: number;
-  endLine?: number;
-  remediation?: string;
-};
-
-export type AigAnalysis = {
-  status: string;
-  issueCount: number;
-  findings: AigFinding[];
-  scannerVersion?: string;
-  summary?: string;
-  error?: string;
   checkedAt: number;
 };
 
@@ -379,14 +342,6 @@ function parseArgs() {
     const index = args.indexOf(name);
     return index === -1 ? undefined : args[index + 1];
   };
-  const numberFrom = (value: string | undefined, fallback: number) => {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-  };
-  const optionalNumberFrom = (value: string | undefined) => {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
-  };
   const laneValue = get("--lane") ?? process.env.CODEX_SECURITY_SCAN_LANE;
   const lane: "priority" | "shared" | "catalog" =
     laneValue === "priority" || laneValue === "catalog" ? laneValue : "shared";
@@ -416,12 +371,6 @@ function parseArgs() {
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function requireEnv(name: string) {
-  const value = process.env[name]?.trim();
-  if (!value) throw new Error(`${name} is required`);
-  return value;
 }
 
 function safeDiagnosticPathSegment(value: string) {
@@ -1004,7 +953,7 @@ function codexEnv(workspace: string) {
     const value = process.env[key];
     if (value !== undefined) env[key] = value;
   }
-  Object.assign(env, securityScannerEnvironment(process.env));
+  Object.assign(env, workerScannerEnvironment(process.env));
   const codexHome = resolveCodexWorkerHome(process.env, LOCAL_CODEX_HOME);
   if (codexHome) {
     mkdirSync(codexHome, { recursive: true });
@@ -2554,12 +2503,21 @@ export async function resolveClawScanTarget(workspace: string, job: ClaimedJob) 
   if (job.job.targetKind === "packageRelease") {
     const pkg = job.target.package as Record<string, unknown> | undefined;
     if (pkg?.family === "template" || pkg?.family === "claw") return root;
-    // Scan jobs contain already-admitted immutable artifacts. Older bundles may
-    // carry multiple harness manifests or only the native envelope. Preserve
-    // their prior selection order; strict new-publish admission lives separately
-    // in selectPluginManifest. Selecting a manifest still scans the full root.
     if (pkg?.family === "bundle-plugin") {
-      const marker = PLUGIN_BUNDLE_MANIFESTS.find((_, index) => present[index + 2]);
+      const available = PLUGIN_BUNDLE_MANIFESTS.filter((_, index) => present[index + 2]);
+      const admitted = job.target.release?.bundleManifestFormat;
+      if (admitted !== undefined) {
+        const selected = available[0]; // OpenClaw host precedence, independent of archive order.
+        if (!selected || selected.format !== admitted) {
+          throw new Error("Bundle scan manifest does not match its admitted format");
+        }
+        return `${root}/${selected.path}`;
+      }
+      // Unversioned historical jobs retain their original Codex/Claude/Cursor
+      // selection and native-envelope fallback. All paths still scan the full root.
+      const marker = (["codex", "claude", "cursor"] as const)
+        .map((format) => available.find((entry) => entry.format === format))
+        .find((entry) => entry !== undefined);
       if (marker) return `${root}/${marker.path}`;
       if (present[1]) return `${root}/openclaw.plugin.json`;
       throw new Error("Bundle scan requires a supported manifest or legacy native envelope");
@@ -2873,8 +2831,27 @@ export async function processJob(
         "preserving scan workspace because container removal was not confirmed",
       );
     } else {
-      await rm(workspace, { recursive: true, force: true });
+      await removeScanWorkspace(workspace, job.job._id);
     }
+  }
+}
+
+// Cleanup must never replace processJob's result or error. Docker sandboxes
+// leave root-owned files in the bind mount, so this can fail; hosted runners
+// are discarded after the run, so the leftover is logged and accepted.
+async function removeScanWorkspace(workspace: string, jobId: string) {
+  try {
+    await rm(workspace, { recursive: true, force: true });
+  } catch (error) {
+    const code = error instanceof Error && "code" in error ? error.code : undefined;
+    logger.warn(
+      {
+        event: "security_scan_workspace_cleanup_failed",
+        jobId,
+        code: typeof code === "string" ? code : "unknown",
+      },
+      "security scan workspace cleanup failed; leaving it in place",
+    );
   }
 }
 
@@ -2934,7 +2911,6 @@ export async function runContinuouslyRefilledWorkerPool<TJob>(options: {
         ({ claimedCount, jobs } = await options.claimJobs(remainingJobs));
       } catch (error) {
         totalClaimFailures += 1;
-        totalFailed += 1;
         consecutiveClaimFailures += 1;
         const retry =
           !workerMustStop &&
@@ -2944,6 +2920,10 @@ export async function runContinuouslyRefilledWorkerPool<TJob>(options: {
         const retryDelayMs = retry
           ? 1000 * 2 ** (consecutiveClaimFailures - 1) + Math.floor(Math.random() * 500)
           : null;
+        // Only a claim failure that ends claiming fails the worker. A transient
+        // error recovered by retry stays visible in totalClaimFailures, but must
+        // not set a non-zero exit code on a shard whose scans all completed.
+        if (!retry) totalFailed += 1;
         queueDrained = !retry;
         const message = error instanceof Error ? error.message : String(error);
         logger.error(

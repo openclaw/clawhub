@@ -1,16 +1,14 @@
-import { Resvg } from "@resvg/resvg-wasm";
 import { defineEventHandler, getQuery, getRequestHost, setHeader } from "h3";
 import { fetchImageDataUrl, fetchPublisherProfileImageDataUrl } from "../../og/fetchImageDataUrl";
 import { fetchSkillOgMeta } from "../../og/fetchSkillOgMeta";
 import { resolveOgDownloadsDisplay } from "../../og/formatOgStats";
 import {
   ensureResvgWasm,
-  FONT_MONO,
-  FONT_SANS,
   getFontBuffers,
   getMarkDataUrl,
   getWatermarkDataUrl,
 } from "../../og/ogAssets";
+import { cleanString, getApiBase } from "../../og/ogRequest";
 import { pngResponse } from "../../og/pngResponse";
 import { buildOgDownloadsStat } from "../../og/registryOgSvg";
 import { buildSkillOgSvg } from "../../og/skillOgSvg";
@@ -27,22 +25,6 @@ type OgQuery = {
   avatar?: string;
   v?: string;
 };
-
-function cleanString(value: unknown) {
-  if (typeof value !== "string") return "";
-  return value.trim();
-}
-
-function getApiBase(eventHost: string | null) {
-  const direct = process.env.VITE_CONVEX_SITE_URL?.trim();
-  if (direct) return direct;
-
-  const site = process.env.SITE_URL?.trim() || process.env.VITE_SITE_URL?.trim();
-  if (site) return site;
-
-  if (eventHost) return `https://${eventHost}`;
-  return "https://clawhub.ai";
-}
 
 export default defineEventHandler(async (event) => {
   const query = getQuery(event) as OgQuery;
@@ -114,16 +96,5 @@ export default defineEventHandler(async (event) => {
     ],
   });
 
-  const resvg = new Resvg(svg, {
-    fitTo: { mode: "width", value: 1200 },
-    font: {
-      fontBuffers,
-      defaultFontFamily: FONT_SANS,
-      sansSerifFamily: FONT_SANS,
-      monospaceFamily: FONT_MONO,
-    },
-  });
-  const png = resvg.render().asPng();
-  resvg.free();
-  return pngResponse(png, cacheKey);
+  return pngResponse(svg, fontBuffers, cacheKey, { mode: "width", value: 1200 });
 });

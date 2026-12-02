@@ -1,21 +1,37 @@
 /* @vitest-environment jsdom */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Management } from "./management";
+import { Management, Route } from "./management";
 
 const useQueryMock = vi.fn();
 const usePaginatedQueryMock = vi.fn();
 const useMutationMock = vi.fn();
 const useActionMock = vi.fn();
+const convexClientMock = { query: vi.fn() };
 const navigateMock = vi.fn();
-let searchState: Record<string, string | undefined> = {};
+const useAuthStatusMock = vi.fn();
+const signInMock = vi.fn();
+let searchState: Record<string, unknown> = {};
 let authUser: { _id: string; handle: string; role: "admin" | "moderator" | "user" } = {
   _id: "users:admin",
   handle: "admin",
   role: "admin",
 };
+
+function makeEmptyPublisherAbuseDashboard(overrides: Record<string, unknown> = {}) {
+  return {
+    latestRun: null,
+    // The backend returns per-tab queues so one label cannot be hidden by
+    // the capped combined list.
+    pendingItems: [],
+    pendingPotentialBanCandidateItems: [],
+    pendingReviewItems: [],
+    recentResolvedItems: [],
+    ...overrides,
+  };
+}
 
 function makePublisherAbuseItem({
   handle = "spammy-pub",
@@ -214,7 +230,16 @@ function linkHref(to: string, search: unknown) {
   return query ? `${to}?${query}` : to;
 }
 
+function validateManagementSearch(search: Record<string, unknown>) {
+  return (
+    Route as unknown as {
+      validateSearch: (search: Record<string, unknown>) => Record<string, string | undefined>;
+    }
+  ).validateSearch(search);
+}
+
 vi.mock("convex/react", () => ({
+  useConvex: () => convexClientMock,
   useAction: (...args: unknown[]) => useActionMock(...args),
   usePaginatedQuery: (...args: unknown[]) => usePaginatedQueryMock(...args),
   useQuery: (...args: unknown[]) => useQueryMock(...args),
@@ -227,7 +252,9 @@ vi.mock("@tanstack/react-router", () => ({
     useSearch: () => searchState,
   }),
   Link: ({
+    "aria-current": current,
     children,
+    onClick,
     search,
     to,
   }: {
@@ -235,16 +262,27 @@ vi.mock("@tanstack/react-router", () => ({
     to: string;
     params?: Record<string, string>;
     search?: unknown;
-  }) => <a href={linkHref(to, search)}>{children}</a>,
+  } & Pick<ComponentProps<"a">, "aria-current" | "onClick">) => (
+    <a
+      aria-current={current}
+      href={linkHref(to, search)}
+      onClick={(event) => {
+        onClick?.(event);
+        event.preventDefault();
+      }}
+    >
+      {children}
+    </a>
+  ),
   useNavigate: () => navigateMock,
 }));
 
 vi.mock("../lib/useAuthStatus", () => ({
-  useAuthStatus: () => ({
-    me: authUser,
-    isAuthenticated: true,
-    isLoading: false,
-  }),
+  useAuthStatus: () => useAuthStatusMock(),
+}));
+
+vi.mock("@convex-dev/auth/react", () => ({
+  useAuthActions: () => ({ signIn: signInMock }),
 }));
 
 describe("Management", () => {
@@ -254,6 +292,12 @@ describe("Management", () => {
     useMutationMock.mockReset();
     useActionMock.mockReset();
     navigateMock.mockReset();
+    useAuthStatusMock.mockReset().mockImplementation(() => ({
+      me: authUser,
+      isAuthenticated: true,
+      isLoading: false,
+    }));
+    signInMock.mockReset().mockResolvedValue({ signingIn: true });
     searchState = {};
     authUser = {
       _id: "users:admin",
@@ -274,17 +318,42 @@ describe("Management", () => {
       if (name === "skills:listReportedSkills") return [];
       if (name === "skills:listDuplicateCandidates") return [];
       if (name === "publisherAbuse:listReviewDashboard") {
-        return {
-          latestRun: null,
-          pendingItems: [],
-          pendingPotentialBanCandidateItems: [],
-          pendingReviewItems: [],
-          recentResolvedItems: [],
-        };
+        return makeEmptyPublisherAbuseDashboard();
       }
       if (name === "users:list") return { items: [], total: 0 };
       return undefined;
     });
+  });
+
+  it("offers GitHub sign-in with a return to the current management URL to signed-out visitors", () => {
+    useAuthStatusMock.mockReturnValue({ me: null, isAuthenticated: false, isLoading: false });
+    const previousUrl = window.location.href;
+    window.history.replaceState(null, "", "/management?view=users");
+
+    try {
+      render(<Management />);
+
+      expect(screen.getByRole("heading", { name: "Sign in to access management" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
+      expect(signInMock).toHaveBeenCalledWith("github", { redirectTo: "/management?view=users" });
+      expect(screen.queryByRole("navigation", { name: "Management sections" })).toBeNull();
+    } finally {
+      window.history.replaceState(null, "", previousUrl);
+    }
+  });
+
+  it("offers signed-in non-staff users a way back without loading staff data", () => {
+    authUser = { _id: "users:reader", handle: "reader", role: "user" };
+    searchState = { view: "users", skill: "owned-skill", plugin: "owned-plugin" };
+
+    render(<Management />);
+
+    expect(screen.getByRole("heading", { name: "Management is for ClawHub staff" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Back to ClawHub" }).getAttribute("href")).toBe("/");
+    expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Management sections" })).toBeNull();
+    expect(useQueryMock.mock.calls.every(([, args]) => args === "skip")).toBe(true);
+    expect(usePaginatedQueryMock.mock.calls.every(([, args]) => args === "skip")).toBe(true);
   });
 
   it("renders the publisher abuse review dashboard for staff", () => {
@@ -319,13 +388,7 @@ describe("Management", () => {
       if (name === "skills:listReportedSkills") return [];
       if (name === "skills:listDuplicateCandidates") return [];
       if (name === "publisherAbuse:listReviewDashboard") {
-        return {
-          latestRun: null,
-          pendingItems: [],
-          pendingPotentialBanCandidateItems: [],
-          pendingReviewItems: [],
-          recentResolvedItems: [resolvedItem],
-        };
+        return makeEmptyPublisherAbuseDashboard({ recentResolvedItems: [resolvedItem] });
       }
       if (name === "publisherAbuse:getReviewNominationDetail") {
         return { item: resolvedItem, scoreHistory: [] };
@@ -988,6 +1051,16 @@ describe("Management", () => {
     expect(screen.queryByText("Loading publisher abuse nominations…")).toBeNull();
   });
 
+  it("shows the empty Potential ban queue without a horizontally scrolling table", () => {
+    render(<Management />);
+
+    const panel = within(screen.getByRole("tabpanel", { name: /Potential ban/ }));
+    expect(panel.getByText("Queue clear")).toBeTruthy();
+    expect(panel.getByText("No publishers in this view from the latest scoring run.")).toBeTruthy();
+    expect(panel.getByText("Showing 0 of 0 nominations")).toBeTruthy();
+    expect(panel.queryByRole("table")).toBeNull();
+  });
+
   it("uses Signal-first loading placeholders on the Signals tab", () => {
     searchState = { view: "abuse", tab: "signals" };
     usePaginatedQueryMock.mockImplementation((query, args) => ({
@@ -1361,6 +1434,189 @@ describe("Management", () => {
     );
   });
 
+  it.each([
+    ["downloads", "Template downloads"],
+    ["search-insights", "Search intelligence"],
+    ["overview", "Overview"],
+    ["abuse", "Publisher abuse"],
+    ["reports", "Content reports"],
+    ["users", "Users"],
+    ["publishers", "Publishers"],
+    ["skills", "Skills"],
+    ["plugins", "Plugins"],
+    ["promotions", "Promotions"],
+    ["duplicates", "Duplicate candidates"],
+    ["recent", "Recent pushes"],
+    ["audit", "Audit log"],
+    ["system", "System"],
+    ["settings", "Settings"],
+  ])("preserves the %s URL and breadcrumb label", async (view, label) => {
+    if (view === "downloads") convexClientMock.query.mockResolvedValue(null);
+    if (view === "search-insights") {
+      useMutationMock.mockReturnValue(
+        vi.fn().mockResolvedValue({ reportId: "report:1", status: "pending" }),
+      );
+    }
+    const url = new URL(`/management?view=${view}`, "https://example.invalid");
+    searchState = validateManagementSearch(Object.fromEntries(url.searchParams));
+    expect(searchState).toEqual({ view });
+
+    const { container } = render(<Management />);
+
+    await waitFor(() =>
+      expect(container.querySelector(".management-breadcrumb strong")?.textContent).toBe(label),
+    );
+    const link = container.querySelector(`a[href="/management?view=${view}"]`);
+    if (link) expect(link.querySelector("span")?.textContent).toBe(label);
+  });
+
+  it.each(["constructor", "__proto__", "toString", "Skills", " skills", "skills ", "missing", ""])(
+    "omits the unsupported view %j from validated search",
+    (view) => {
+      const url = new URL("/management", "https://example.invalid");
+      url.searchParams.set("view", view);
+      expect(validateManagementSearch(Object.fromEntries(url.searchParams))).toEqual({});
+    },
+  );
+
+  it.each([undefined, null, 1, {}, ["skills"]])("rejects a non-string view %j", (view) => {
+    expect(validateManagementSearch({ view })).toEqual({});
+  });
+
+  it.each(
+    [
+      "constructor",
+      "__proto__",
+      "toString",
+      "Skills",
+      " skills",
+      "skills ",
+      "missing",
+      "",
+      undefined,
+      null,
+      1,
+      {},
+      ["skills"],
+    ].map((view) => [view]),
+  )("shows the default view when raw search retains %j", (view) => {
+    const rawSearch = { view };
+    searchState = { ...rawSearch, ...validateManagementSearch(rawSearch) };
+
+    const { container } = render(<Management />);
+
+    expect(container.querySelector(".management-breadcrumb strong")?.textContent).toBe(
+      "Publisher abuse",
+    );
+    expect(screen.getByRole("heading", { name: "Publisher abuse review" })).toBeTruthy();
+  });
+
+  it.each([
+    [{ view: "reports", skill: "owned-skill", plugin: "example-plugin" }, "Skills"],
+    [{ skill: " owned-skill " }, "Skills"],
+    [{ view: "reports", plugin: "example-plugin" }, "Plugins"],
+    [{ view: "reports", skill: " ", plugin: "example-plugin" }, "Plugins"],
+    [{ view: "reports", skill: " ", plugin: " " }, "Content reports"],
+    [{ view: "constructor", skill: "owned-skill", plugin: "example-plugin" }, "Skills"],
+    [{ view: "constructor", plugin: "example-plugin" }, "Plugins"],
+  ])("preserves selected item precedence for %j", (search, label) => {
+    searchState = { ...search, ...validateManagementSearch(search) };
+
+    const { container } = render(<Management />);
+
+    expect(container.querySelector(".management-breadcrumb strong")?.textContent).toBe(label);
+  });
+
+  it.each(["admin", "moderator"] as const)("keeps %s navigation order and groups", (role) => {
+    authUser = { ...authUser, role };
+    render(<Management />);
+    const nav = screen.getByRole("navigation", { name: "Management sections" });
+    fireEvent.click(
+      within(nav).getByRole("button", { name: "Management section Publisher abuse" }),
+    );
+    const expectedViews = ["abuse", "reports", "duplicates", "recent"];
+    if (role === "admin") expectedViews.push("downloads");
+    expectedViews.push("search-insights");
+    if (role === "admin") expectedViews.push("users");
+    expectedViews.push("skills", "plugins");
+    if (role === "admin") expectedViews.push("promotions");
+    expect(Array.from(nav.querySelectorAll("a"), (link) => link.getAttribute("href"))).toEqual(
+      expectedViews.map((view) => `/management?view=${view}`),
+    );
+    expect(
+      Array.from(
+        nav.querySelectorAll(".management-sidebar-section-title"),
+        (group) => group.textContent,
+      ),
+    ).toEqual(["Review", "Queues", "Staff tools"]);
+  });
+
+  it("uses the resolved deep-link section and restores focus when the picker closes", () => {
+    searchState = { view: "reports", plugin: "example-plugin" };
+    render(<Management />);
+    const nav = within(screen.getByRole("navigation", { name: "Management sections" }));
+    const picker = nav.getByRole("button", { name: "Management section Plugins" });
+    const plugins = nav.getByRole("link", { name: "Plugins" });
+    const reports = nav.getByRole("link", { name: "Content reports" });
+
+    expect(picker.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      document.getElementById(picker.getAttribute("aria-controls") ?? "")?.contains(plugins),
+    ).toBe(true);
+    expect(plugins.getAttribute("aria-current")).toBe("page");
+    expect(reports.hasAttribute("aria-current")).toBe(false);
+    expect(reports.getAttribute("href")).toBe("/management?view=reports");
+
+    fireEvent.click(picker);
+    expect(picker.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(reports, { ctrlKey: true });
+    expect(picker.getAttribute("aria-expanded")).toBe("true");
+    reports.focus();
+    fireEvent.keyDown(reports, { key: "Escape" });
+    expect(picker.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(picker);
+
+    fireEvent.click(picker);
+    plugins.focus();
+    fireEvent.click(plugins);
+    expect(picker.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(picker);
+  });
+
+  it.each([undefined, 0, 2])("keeps queue badge visibility for count %j", (count) => {
+    const originalQuery = useQueryMock.getMockImplementation();
+    useQueryMock.mockImplementation((query, args) => {
+      if (args === "skip") return undefined;
+      const name = getFunctionName(query);
+      if (name === "publisherAbuse:listReviewDashboard") {
+        return count === undefined
+          ? undefined
+          : makeEmptyPublisherAbuseDashboard({
+              pendingPotentialBanCandidateItems: Array.from({ length: count }, (_, index) =>
+                makePublisherAbuseItem({ id: String(index + 1) }),
+              ),
+            });
+      }
+      if (
+        [
+          "skills:listReportedSkills",
+          "skills:listDuplicateCandidates",
+          "skills:listRecentVersions",
+        ].includes(name)
+      ) {
+        return count === undefined ? undefined : Array.from({ length: count }, () => ({}));
+      }
+      return originalQuery?.(query, args);
+    });
+    render(<Management />);
+    const nav = screen.getByRole("navigation", { name: "Management sections" });
+    for (const view of ["abuse", "reports", "duplicates", "recent"]) {
+      expect(nav.querySelector(`a[href="/management?view=${view}"] small`)?.textContent).toBe(
+        count ? String(count) : undefined,
+      );
+    }
+  });
+
   it("links admins to Template download analytics", () => {
     render(<Management />);
     expect(screen.getByRole("link", { name: "Template downloads" }).getAttribute("href")).toBe(
@@ -1425,13 +1681,7 @@ describe("Management", () => {
       if (name === "skills:listReportedSkills") return [];
       if (name === "skills:listDuplicateCandidates") return [];
       if (name === "publisherAbuse:listReviewDashboard") {
-        return {
-          latestRun: null,
-          pendingItems: [],
-          pendingPotentialBanCandidateItems: [],
-          pendingReviewItems: [],
-          recentResolvedItems: [],
-        };
+        return makeEmptyPublisherAbuseDashboard();
       }
       if (name === "publisherAbuse:getPublisherAbuseAutobanSetting") {
         return {
@@ -1481,13 +1731,7 @@ describe("Management", () => {
       if (name === "skills:listReportedSkills") return [];
       if (name === "skills:listDuplicateCandidates") return [];
       if (name === "publisherAbuse:listReviewDashboard") {
-        return {
-          latestRun: null,
-          pendingItems: [],
-          pendingPotentialBanCandidateItems: [],
-          pendingReviewItems: [],
-          recentResolvedItems: [],
-        };
+        return makeEmptyPublisherAbuseDashboard();
       }
       if (name === "publisherAbuse:getPublisherAbuseAutobanSetting") {
         return {
@@ -1509,6 +1753,83 @@ describe("Management", () => {
     expect(setAutobanEnabled).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])("labels the plugin curation action for featured=%s", (featured) => {
+    searchState = { view: "plugins", plugin: "example-plugin" };
+    const setBatch = vi.fn().mockResolvedValue(undefined);
+    useMutationMock.mockImplementation((ref) =>
+      getFunctionName(ref) === "packages:setBatch" ? setBatch : vi.fn(),
+    );
+    useQueryMock.mockImplementation((ref, args) =>
+      args !== "skip" && getFunctionName(ref) === "packages:getByNameForStaff"
+        ? {
+            package: {
+              _id: "packages:example",
+              name: "example-plugin",
+              displayName: "Example",
+              family: "code-plugin",
+              channel: "community",
+              updatedAt: 1,
+            },
+            owner: { handle: "composio", kind: "org", official: true },
+            highlighted: featured ? { at: 1 } : null,
+          }
+        : undefined,
+    );
+    render(<Management />);
+    expect(screen.getByText(featured ? /^Featured \d/ : "Not featured")).toBeTruthy();
+    expect(screen.getByText("Official", { exact: true })).toBeTruthy();
+    expect(screen.getByText("community", { exact: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: featured ? "Unfeature" : "Feature" }));
+    expect(setBatch).toHaveBeenCalledWith({
+      packageId: "packages:example",
+      batch: featured ? undefined : "highlighted",
+    });
+  });
+
+  it("labels the skill lookup and submits a trimmed slug from Manage", () => {
+    searchState = { view: "skills" };
+
+    render(<Management />);
+
+    const lookup = screen.getByRole("searchbox", { name: "Skill" });
+    fireEvent.change(lookup, { target: { value: "  owned-skill  " } });
+    fireEvent.click(screen.getByRole("button", { name: /^Manage$/ }));
+
+    expect(navigateMock).toHaveBeenCalledExactlyOnceWith({
+      to: "/management",
+      search: { view: "skills", skill: "owned-skill", plugin: undefined },
+    });
+  });
+
+  it("does not navigate when submitting a blank skill lookup", () => {
+    searchState = { view: "skills" };
+
+    render(<Management />);
+
+    const lookup = screen.getByRole("searchbox", { name: "Skill" });
+    const manage = screen.getByRole("button", { name: /^Manage$/ });
+    fireEvent.change(lookup, { target: { value: "   " } });
+    expect(manage).toHaveProperty("disabled", true);
+    expect(manage).toHaveProperty("type", "submit");
+    const form = lookup.closest("form");
+    if (!form) throw new Error("Expected the skill lookup to belong to a form");
+    expect(fireEvent.submit(form)).toBe(false);
+
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it("leaves Enter during IME composition to the browser", () => {
+    searchState = { view: "skills" };
+
+    render(<Management />);
+
+    const lookup = screen.getByPlaceholderText("skill-slug");
+    fireEvent.change(lookup, { target: { value: "owned-skill" } });
+    expect(fireEvent.keyDown(lookup, { key: "Enter", isComposing: true })).toBe(true);
+
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
   it("keeps owner search available in the skill tools view", async () => {
     searchState = { view: "skills", skill: "owned-skill" };
     const currentOwner = makeManagementUser("users:owner", "owner");
@@ -1522,13 +1843,7 @@ describe("Management", () => {
       if (name === "skills:listReportedSkills") return [];
       if (name === "skills:listDuplicateCandidates") return [];
       if (name === "publisherAbuse:listReviewDashboard") {
-        return {
-          latestRun: null,
-          pendingItems: [],
-          pendingPotentialBanCandidateItems: [],
-          pendingReviewItems: [],
-          recentResolvedItems: [],
-        };
+        return makeEmptyPublisherAbuseDashboard();
       }
       if (name === "users:list") {
         return args &&
@@ -1583,7 +1898,7 @@ describe("Management", () => {
       if (name === "skills:listReportedSkills") return [];
       if (name === "skills:listDuplicateCandidates") return [];
       if (name === "publisherAbuse:listReviewDashboard") {
-        return {
+        return makeEmptyPublisherAbuseDashboard({
           latestRun: {
             status: "completed",
             startedAt: 1715000000000,
@@ -1594,13 +1909,8 @@ describe("Management", () => {
             reviewCount: 0,
             potentialBanCandidateCount: 1,
           },
-          // The backend returns per-tab queues so one label cannot be hidden by
-          // the capped combined list.
-          pendingItems: [],
           pendingPotentialBanCandidateItems: [item, secondItem],
-          pendingReviewItems: [],
-          recentResolvedItems: [],
-        };
+        });
       }
       if (name === "publisherAbuse:getReviewNominationDetail") {
         return {
@@ -1664,13 +1974,9 @@ describe("Management", () => {
       if (name === "skills:listReportedSkills") return [];
       if (name === "skills:listDuplicateCandidates") return [];
       if (name === "publisherAbuse:listReviewDashboard") {
-        return {
-          latestRun: null,
-          pendingItems: [],
+        return makeEmptyPublisherAbuseDashboard({
           pendingPotentialBanCandidateItems: [item, secondItem],
-          pendingReviewItems: [],
-          recentResolvedItems: [],
-        };
+        });
       }
       if (name === "publisherAbuse:getReviewNominationDetail") {
         const nominationId =
@@ -1720,13 +2026,7 @@ describe("Management", () => {
       if (name === "skills:listReportedSkills") return [];
       if (name === "skills:listDuplicateCandidates") return [];
       if (name === "publisherAbuse:listReviewDashboard") {
-        return {
-          latestRun: null,
-          pendingItems: [],
-          pendingPotentialBanCandidateItems: [],
-          pendingReviewItems: [reviewItem],
-          recentResolvedItems: [],
-        };
+        return makeEmptyPublisherAbuseDashboard({ pendingReviewItems: [reviewItem] });
       }
       if (name === "users:list") return { items: [], total: 0 };
       return undefined;
@@ -1835,13 +2135,9 @@ describe("Management", () => {
       if (name === "skills:listReportedSkills") return [];
       if (name === "skills:listDuplicateCandidates") return [];
       if (name === "publisherAbuse:listReviewDashboard") {
-        return {
-          latestRun: null,
-          pendingItems: [],
+        return makeEmptyPublisherAbuseDashboard({
           pendingPotentialBanCandidateItems: [item, legacyItem],
-          pendingReviewItems: [],
-          recentResolvedItems: [],
-        };
+        });
       }
       if (name === "users:list") return { items: [], total: 0 };
       return undefined;
@@ -1883,13 +2179,7 @@ describe("Management", () => {
       if (name === "skills:listReportedSkills") return [];
       if (name === "skills:listDuplicateCandidates") return [];
       if (name === "publisherAbuse:listReviewDashboard") {
-        return {
-          latestRun: null,
-          pendingItems: [],
-          pendingPotentialBanCandidateItems: [item],
-          pendingReviewItems: [],
-          recentResolvedItems: [],
-        };
+        return makeEmptyPublisherAbuseDashboard({ pendingPotentialBanCandidateItems: [item] });
       }
       if (name === "users:list") return { items: [], total: 0 };
       return undefined;
@@ -1938,13 +2228,7 @@ describe("Management", () => {
       if (name === "skills:listReportedSkills") return [];
       if (name === "skills:listDuplicateCandidates") return [];
       if (name === "publisherAbuse:listReviewDashboard") {
-        return {
-          latestRun: null,
-          pendingItems: [],
-          pendingPotentialBanCandidateItems: [item],
-          pendingReviewItems: [],
-          recentResolvedItems: [],
-        };
+        return makeEmptyPublisherAbuseDashboard({ pendingPotentialBanCandidateItems: [item] });
       }
       if (name === "users:list") return { items: [], total: 0 };
       return undefined;
@@ -1991,13 +2275,7 @@ describe("Management", () => {
       if (name === "skills:listReportedSkills") return [];
       if (name === "skills:listDuplicateCandidates") return [];
       if (name === "publisherAbuse:listReviewDashboard") {
-        return {
-          latestRun: null,
-          pendingItems: [],
-          pendingPotentialBanCandidateItems: [item],
-          pendingReviewItems: [],
-          recentResolvedItems: [],
-        };
+        return makeEmptyPublisherAbuseDashboard({ pendingPotentialBanCandidateItems: [item] });
       }
       if (name === "users:list") return { items: [], total: 0 };
       return undefined;

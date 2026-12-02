@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
-  buildPluginCanonicalHrefForRequestedPath,
+  buildLegacyPluginRedirectHref,
   buildPluginDetailHref,
   buildPluginSecurityAuditHref,
   displayPluginPackageName,
@@ -40,24 +40,17 @@ describe("plugin routes", () => {
     );
   });
 
-  it("preserves security audit intent when canonicalizing unowned plugin paths", () => {
-    expect(
-      buildPluginCanonicalHrefForRequestedPath(
-        "/plugins/demo-plugin/security-audit",
-        "demo-plugin",
-        "demo-plugin",
-        { ownerHandle: "acme" },
-      ),
-    ).toBe("/acme/plugins/demo-plugin/security-audit");
-    expect(
-      buildPluginCanonicalHrefForRequestedPath(
-        "/plugins/demo-plugin/security/virustotal",
-        "demo-plugin",
-        "demo-plugin",
-        { ownerHandle: "acme" },
-      ),
-    ).toBe("/acme/plugins/demo-plugin/security-audit");
-  });
+  it.each(["security-audit", "security/virustotal"])(
+    "preserves audit search through %s redirects",
+    (suffix) => {
+      expect(
+        buildLegacyPluginRedirectHref("/acme/plugins/demo-plugin", {
+          pathname: "/plugins/demo-plugin/" + suffix,
+          searchStr: "?version=1.2.3%2Bbuild&view=detail",
+        }),
+      ).toBe("/acme/plugins/demo-plugin/security-audit?version=1.2.3%2Bbuild&view=detail");
+    },
+  );
 
   it("parses scoped package names and scoped routes", () => {
     expect(parseScopedPackageName("@openclaw/codex")).toEqual({

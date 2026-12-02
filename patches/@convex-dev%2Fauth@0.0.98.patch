@@ -1,0 +1,46 @@
+diff --git a/dist/react/client.js b/dist/react/client.js
+index 818636ce0729004ac3c61e45b491f8b53695046a..6469b544d474fb42974738193048447202b5c5eb 100644
+--- a/dist/react/client.js
++++ b/dist/react/client.js
+@@ -127,10 +127,15 @@ export function AuthProvider({ client, serverState, onChange, shouldHandleCode,
+     }, [client]);
+     const verifyCodeAndSetToken = useCallback(async (args) => {
+         const { tokens } = await verifyCode(args);
++        // A concurrent sign-in or sign-out may replace this session while
++        // refresh is in flight. Don't write an obsolete response to storage.
++        if ("refreshToken" in args && (await storageGet(REFRESH_TOKEN_STORAGE_KEY)) !== args.refreshToken) {
++            return token.current !== null;
++        }
+         logVerbose(`retrieved tokens, is null: ${tokens === null}`);
+         await setToken({ shouldStore: true, tokens: tokens ?? null });
+         return tokens !== null;
+-    }, [client, setToken]);
++    }, [verifyCode, storageGet, setToken]);
+     const signIn = useCallback(async (provider, args) => {
+         const params = args instanceof FormData
+             ? Array.from(args.entries()).reduce((acc, [key, value]) => {
+diff --git a/src/react/client.tsx b/src/react/client.tsx
+index 81a869f7bf301687483b4504fd05f481000ce4d1..85bebce1dae1f22a53432983c0f5a34e1a1437f2 100644
+--- a/src/react/client.tsx
++++ b/src/react/client.tsx
+@@ -213,11 +213,19 @@ export function AuthProvider({
+       args: { code: string; verifier?: string } | { refreshToken: string },
+     ) => {
+       const { tokens } = await verifyCode(args);
++      // A concurrent sign-in or sign-out may replace this session while
++      // refresh is in flight. Don't write an obsolete response to storage.
++      if (
++        "refreshToken" in args &&
++        (await storageGet(REFRESH_TOKEN_STORAGE_KEY)) !== args.refreshToken
++      ) {
++        return token.current !== null;
++      }
+       logVerbose(`retrieved tokens, is null: ${tokens === null}`);
+       await setToken({ shouldStore: true, tokens: tokens ?? null });
+       return tokens !== null;
+     },
+-    [client, setToken],
++    [verifyCode, storageGet, setToken],
+   );
+ 
+   const signIn = useCallback(

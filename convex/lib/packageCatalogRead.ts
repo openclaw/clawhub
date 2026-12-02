@@ -8,8 +8,8 @@ import { getPackageScopeOwnerMismatch } from "clawhub-schema/packageNames";
 import { v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
-import { isOfficialPublisher, toPublicPublisherWithOfficial } from "./officialPublishers";
-import { extractPackageDigestFields } from "./packageSearchDigest";
+import { isOfficialPublisher } from "./officialPublishers";
+import { extractPackageDigestFields } from "./packageSearchDigestProjection";
 import { isPackageBlockedFromPublic } from "./packageSecurity";
 import { toPublicPublisher } from "./public";
 import { canAccessPublisherOwnerScope, getOwnerPublisher } from "./publishers";
@@ -176,7 +176,8 @@ export function digestMatchesFilters(
   return true;
 }
 
-export function digestMatchesSearchFilters(
+export async function digestMatchesSearchFilters(
+  ctx: DbReaderCtx,
   digest: PackageDigestLike,
   args: {
     family?: PackageFamily;
@@ -188,14 +189,15 @@ export function digestMatchesSearchFilters(
     createdAfter?: number;
     excludedScanStatuses?: PackageListScanStatus[];
   },
+  cache?: PackageListReadCache,
 ) {
   if (args.family && digest.family !== args.family) return false;
   if (args.families?.length && !args.families.includes(digest.family)) return false;
   if (args.channel && digest.channel !== args.channel) return false;
-  if (typeof args.isOfficial === "boolean" && digest.isOfficial !== args.isOfficial) {
-    return false;
-  }
-  return digestMatchesFilters(digest, args);
+  return (
+    digestMatchesFilters(digest, args) &&
+    (await matchesCatalogOfficial(ctx, digest, args.isOfficial, cache))
+  );
 }
 
 function defaultPackageStats(): Doc<"packages">["stats"] {
@@ -215,6 +217,57 @@ type PackageListReadCache = {
   officialPublishers: Map<Id<"publishers">, Promise<boolean>>;
 };
 
+export function createPackageListReadCache(): PackageListReadCache {
+  return { publishers: new Map(), officialPublishers: new Map() };
+}
+
+function readPackagePublisher(
+  ctx: DbReaderCtx,
+  id: Id<"publishers">,
+  cache?: PackageListReadCache,
+) {
+  const publisher = cache?.publishers.get(id) ?? ctx.db.get(id);
+  cache?.publishers.set(id, publisher);
+  return publisher;
+}
+
+function readPublisherOfficial(
+  ctx: DbReaderCtx,
+  publisher: Doc<"publishers"> | null,
+  cache?: PackageListReadCache,
+) {
+  if (!publisher || publisher.deletedAt !== undefined || publisher.deactivatedAt !== undefined)
+    return Promise.resolve(false);
+  const status =
+    cache?.officialPublishers.get(publisher._id) ?? isOfficialPublisher(ctx, publisher);
+  cache?.officialPublishers.set(publisher._id, status);
+  return status;
+}
+
+// Publication and ranking use the stored endorsement. Public catalog membership
+// additionally follows the current organization, never the personal publisher.
+export function inheritsOrganizationBadge(
+  pkg: Pick<PackageDigestLike, "ownerPublisherId">,
+  publisher: Pick<Doc<"publishers">, "_id" | "kind"> | null,
+  ownerOfficial: boolean,
+) {
+  return publisher?.kind === "org" && publisher._id === pkg.ownerPublisherId && ownerOfficial;
+}
+
+export async function matchesCatalogOfficial(
+  ctx: DbReaderCtx,
+  pkg: Pick<PackageDigestLike, "isOfficial" | "ownerPublisherId">,
+  expected: boolean | undefined,
+  cache?: PackageListReadCache,
+) {
+  if (expected === undefined) return true;
+  if (pkg.isOfficial || !pkg.ownerPublisherId) return pkg.isOfficial === expected;
+  const publisher = await readPackagePublisher(ctx, pkg.ownerPublisherId, cache);
+  const inherited =
+    publisher?.kind === "org" && (await readPublisherOfficial(ctx, publisher, cache));
+  return inherited === expected;
+}
+
 export async function toPublicPackageListItem(
   ctx: DbReaderCtx,
   digest: PackageDigestLike,
@@ -226,29 +279,20 @@ export async function toPublicPackageListItem(
   // These reads are independent. Cache only inside this query so badge and
   // publisher changes remain visible on the next catalog request.
   const statsPromise = resolvePackageListStats(ctx, digest);
-  let publisherPromise = digest.ownerPublisherId
-    ? cache?.publishers.get(digest.ownerPublisherId)
-    : undefined;
-  if (!publisherPromise) {
-    publisherPromise = digest.ownerPublisherId
-      ? ctx.db.get(digest.ownerPublisherId)
-      : getOwnerPublisher(ctx, digest);
-    if (digest.ownerPublisherId) cache?.publishers.set(digest.ownerPublisherId, publisherPromise);
-  }
-  const publisher = await publisherPromise;
-  let officialPromise = publisher ? cache?.officialPublishers.get(publisher._id) : undefined;
-  if (!officialPromise) {
-    officialPromise = isOfficialPublisher(ctx, publisher);
-    if (publisher) cache?.officialPublishers.set(publisher._id, officialPromise);
-  }
-  const [stats, ownerOfficial] = await Promise.all([statsPromise, officialPromise]);
+  const publisher = digest.ownerPublisherId
+    ? await readPackagePublisher(ctx, digest.ownerPublisherId, cache)
+    : await getOwnerPublisher(ctx, digest);
+  const [stats, ownerOfficial] = await Promise.all([
+    statsPromise,
+    readPublisherOfficial(ctx, publisher, cache),
+  ]);
   return {
     name: digest.name,
     displayName: digest.displayName,
     family: toPublicPackageFamily(digest.family),
     runtimeId: digest.runtimeId ?? null,
     channel: digest.channel,
-    isOfficial: digest.isOfficial,
+    isOfficial: digest.isOfficial || inheritsOrganizationBadge(digest, publisher, ownerOfficial),
     summary: digest.summary ?? null,
     icon: digest.icon ?? null,
     ownerHandle: digest.ownerHandle || null,
@@ -272,7 +316,8 @@ export async function getPackageByNormalizedName(ctx: DbReaderCtx, normalizedNam
     .unique()) as Doc<"packages"> | null;
 }
 
-export function packageMatchesListFilters(
+export async function packageMatchesListFilters(
+  ctx: DbReaderCtx,
   pkg: Doc<"packages">,
   args: {
     family?: PackageFamily;
@@ -283,6 +328,7 @@ export function packageMatchesListFilters(
     topic?: string;
     excludedScanStatuses?: PackageListScanStatus[];
   },
+  cache?: PackageListReadCache,
 ) {
   if (pkg.softDeletedAt || !pkg.latestVersionSummary?.version) return false;
   if (pkg.channel === "private" && args.channel !== "private") return false;
@@ -291,41 +337,42 @@ export function packageMatchesListFilters(
   if (args.family && pkg.family !== args.family) return false;
   if (args.families?.length && !args.families.includes(pkg.family)) return false;
   if (args.channel && pkg.channel !== args.channel) return false;
-  if (typeof args.isOfficial === "boolean" && pkg.isOfficial !== args.isOfficial) return false;
   if (args.category) {
     if (!(pkg.categories ?? []).includes(args.category)) return false;
   }
   if (args.topic && !getCatalogTopicSlugs(pkg.topics).includes(args.topic)) return false;
-  return true;
+  return await matchesCatalogOfficial(ctx, pkg, args.isOfficial, cache);
 }
 
 export async function toPublicPackageListItemFromPackage(
   ctx: DbReaderCtx,
   pkg: Doc<"packages">,
+  cache?: PackageListReadCache,
 ): Promise<PublicPackageListItem> {
   const catalogMetadata =
     pkg.family === "code-plugin" || pkg.family === "bundle-plugin"
       ? extractPackageDigestFields(pkg)
       : pkg;
-  const owner = await toPublicPublisherWithOfficial(
-    ctx,
-    await getOwnerPublisher(ctx, {
-      ownerPublisherId: pkg.ownerPublisherId,
-      ownerUserId: pkg.ownerUserId,
-    }),
-  );
+  const publisher = pkg.ownerPublisherId
+    ? await readPackagePublisher(ctx, pkg.ownerPublisherId, cache)
+    : null;
+  const owner =
+    publisher && publisher.deletedAt === undefined && publisher.deactivatedAt === undefined
+      ? publisher
+      : await getOwnerPublisher(ctx, { ownerUserId: pkg.ownerUserId });
+  const ownerOfficial = await readPublisherOfficial(ctx, owner, cache);
   return {
     name: pkg.name,
     displayName: pkg.displayName,
     family: toPublicPackageFamily(pkg.family),
     runtimeId: pkg.runtimeId ?? null,
     channel: pkg.channel,
-    isOfficial: pkg.isOfficial,
+    isOfficial: pkg.isOfficial || inheritsOrganizationBadge(pkg, owner, ownerOfficial),
     summary: pkg.summary ?? null,
     icon: pkg.icon ?? null,
     ownerHandle: owner?.handle ?? null,
     ownerImage: owner?.image ?? null,
-    ownerOfficial: owner?.official === true,
+    ownerOfficial,
     createdAt: pkg.createdAt,
     updatedAt: pkg.updatedAt,
     latestVersion: pkg.latestVersionSummary?.version ?? null,

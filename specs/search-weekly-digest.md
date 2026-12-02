@@ -6,11 +6,9 @@ message. Neither side changes official provenance, Featured curation, or Trendin
 
 ## Schedule and scope
 
-`searchWeeklyDigest.tickInternal` runs at the top of each UTC hour. Its Pacific
-calendar gate releases the completed UTC week on Monday at 09:00 America/Los_Angeles,
-including DST. Repeated Monday ticks are harmless; an atomic week claim prevents
-overlapping deliveries. Later ticks recover existing due failures, not historical
-weeks that were never collected. Preview/disabled-cron deployments register no job.
+ClawHub no longer schedules the weekly plugin and skill search digest. No new
+weeks are generated or sent to Hermit automatically. The daily retention job
+still expires old digest records; search analytics and on-demand reports are unchanged.
 
 The producer starts one bounded aggregation batch and retries if continuation is
 needed. It reads the shared recommendation owner and canonical aggregate API

@@ -1,11 +1,12 @@
 import { useAuthActions } from "@convex-dev/auth/react";
 import { createFileRoute, Link, notFound, redirect } from "@tanstack/react-router";
 import { normalizeCatalogTopic } from "clawhub-schema/catalogMetadata";
+import { ConvexHttpClient } from "convex/browser";
 import { usePaginatedQuery, useQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import {
   ArrowRight,
   ArrowUpRight,
-  Bookmark,
   Building2,
   Download,
   Flag,
@@ -18,6 +19,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { toast } from "sonner";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
+import { GitHubIcon } from "../../components/BrandIcons";
 import {
   BrowseActions,
   BrowseControls,
@@ -52,16 +54,16 @@ import { formatCompactStat } from "../../lib/numberFormat";
 import { buildPublisherMeta, buildSocialMetaHead } from "../../lib/og";
 import { buildPublisherProfileHref, isLegacyPublisherProfileHandle } from "../../lib/ownerRoute";
 import type { PackageListItem } from "../../lib/packageApi";
-import { packageNameFromPublisherPluginRoute } from "../../lib/pluginRoutes";
+import { buildPluginDetailHref, packageNameFromPublisherPluginRoute } from "../../lib/pluginRoutes";
 import type {
-  PublicPublisher,
   PublicPublisherCatalogDisplay,
   PublicPublisherCatalogItem,
   PublicPublisherProfileItem,
-  PublicSkill,
+  SkillListItemData,
 } from "../../lib/publicUser";
 import { readPublicDownloadCount } from "../../lib/publicUser";
 import { isAdmin } from "../../lib/roles";
+import { getRequiredRuntimeEnv } from "../../lib/runtimeEnv";
 import { useAuthStatus } from "../../lib/useAuthStatus";
 
 export const Route = createFileRoute("/user/$handle")({
@@ -73,13 +75,13 @@ export const Route = createFileRoute("/user/$handle")({
       replace: true,
     });
   },
-  loader: async ({ params }) => {
+  loader: async ({ params, abortController }) => {
     const { convexHttp } = await import("../../convex/client");
     const publisher = (await convexHttp.query(api.publishers.getProfileByHandle, {
       handle: params.handle,
     })) as PublicPublisherProfileItem | null;
     if (!publisher) throw notFound();
-    return { publisher };
+    return loadPublisherProfileData(publisher, abortController.signal);
   },
   head: ({ params, loaderData }) => {
     const publisher = loaderData?.publisher;
@@ -98,22 +100,8 @@ export const Route = createFileRoute("/user/$handle")({
   component: PublisherProfile,
 });
 
-type PublisherMemberResult = {
-  publisher: PublicPublisher | null;
-  members: Array<{
-    role: "owner" | "admin" | "publisher";
-    user: {
-      _id: string;
-      handle: string | null;
-      displayName: string | null;
-      image: string | null;
-      official: boolean;
-    };
-  }>;
-};
-
-type ProfileCatalogTab = "skills" | "plugins" | "stars";
-type ProfileCatalogSort = "downloads" | "recent" | "stars";
+type ProfileCatalogTab = "skills" | "plugins" | "templates" | "stars";
+type ProfileCatalogSort = "downloads" | "recent";
 
 const VISIBLE_ORG_CHIPS = 2;
 const VISIBLE_MEMBER_STACK = 8;
@@ -124,20 +112,64 @@ const DEFAULT_PUBLISHER_BIO = "Publisher on Clawhub.";
 const PROFILE_CATALOG_SORT_OPTIONS = [
   { value: "downloads", label: "Most downloaded" },
   { value: "recent", label: "Recent" },
-  { value: "stars", label: "Bookmarks" },
 ] as const;
 
-const DEFAULT_PROFILE_CATALOG_SORT: ProfileCatalogSort = "downloads";
+const DEFAULT_PROFILE_CATALOG_SORT = "downloads";
+const CATALOG_PAGE_SIZE = 12;
+const CATALOG_SEED_TIMEOUT_MS = 750;
+const PUBLISHED_KIND = { skills: "skill", plugins: "plugin", templates: "template" } as const;
+
+type InitialCatalog = { tab: keyof typeof PUBLISHED_KIND; items: PublicPublisherCatalogItem[] };
+
+export async function loadPublisherProfileData(
+  publisher: PublicPublisherProfileItem,
+  navigationSignal: AbortSignal,
+) {
+  const tab = resolveDefaultCatalogTab(publisher);
+  let initialCatalog: InitialCatalog | null = null;
+  try {
+    // Render only the public first page in HTML. Viewer-specific queries stay on the client.
+    const signal = AbortSignal.any([
+      navigationSignal,
+      AbortSignal.timeout(CATALOG_SEED_TIMEOUT_MS),
+    ]);
+    const client = new ConvexHttpClient(getRequiredRuntimeEnv("VITE_CONVEX_URL"), {
+      fetch: (input, init) => fetch(input, { ...init, signal, credentials: "omit" }),
+    });
+    const { page, isDone } = await client.query(api.publishers.listPublishedPage, {
+      handle: publisher.handle,
+      kind: PUBLISHED_KIND[tab],
+      sort: DEFAULT_PROFILE_CATALOG_SORT,
+      paginationOpts: { cursor: null, numItems: CATALOG_PAGE_SIZE },
+    });
+    // An indexed page can be empty after visibility filtering even when more rows remain.
+    if (page.length || isDone) initialCatalog = { tab, items: page };
+  } catch {
+    navigationSignal.throwIfAborted();
+    // A failed or slow optional read must not prevent the profile from rendering.
+  }
+  return { publisher, initialCatalog };
+}
 
 function formatCatalogTabCount(value: number) {
   return formatBrowseCount(value) ?? formatCompactStat(value);
 }
 
+/** Templates are stored as packages; older backends report them in `packages` only. */
+function readPluginCount(publisher: Pick<PublicPublisherProfileItem, "stats">) {
+  return publisher.stats.plugins ?? publisher.stats.packages;
+}
+
+function hasTemplatesTab(publisher: Pick<PublicPublisherProfileItem, "stats">) {
+  return publisher.stats.templates !== undefined;
+}
+
 export function resolveDefaultCatalogTab(
   publisher: Pick<PublicPublisherProfileItem, "stats">,
-): Extract<ProfileCatalogTab, "skills" | "plugins"> {
+): Extract<ProfileCatalogTab, "skills" | "plugins" | "templates"> {
   if (publisher.stats.skills > 0) return "skills";
-  if (publisher.stats.packages > 0) return "plugins";
+  if (readPluginCount(publisher) > 0) return "plugins";
+  if ((publisher.stats.templates ?? 0) > 0) return "templates";
   return "skills";
 }
 
@@ -155,9 +187,16 @@ function buildCatalogTabOptions(publisher: PublicPublisherProfileItem) {
     {
       value: "plugins",
       label: "Plugins",
-      count: formatCatalogTabCount(publisher.stats.packages),
+      count: formatCatalogTabCount(readPluginCount(publisher)),
     },
   ];
+  if (publisher.stats.templates !== undefined) {
+    options.push({
+      value: "templates",
+      label: "Templates",
+      count: formatCatalogTabCount(publisher.stats.templates),
+    });
+  }
   if (publisher.kind === "user") {
     options.push({
       value: "stars",
@@ -169,14 +208,6 @@ function buildCatalogTabOptions(publisher: PublicPublisherProfileItem) {
     });
   }
   return options;
-}
-
-function GitHubIcon({ size = 14 }: { size?: number }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" width={size} height={size} aria-hidden="true">
-      <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.1.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18.92-.26 1.9-.38 2.88-.39.98 0 1.96.13 2.88.39 2.19-1.49 3.15-1.18 3.15-1.18.63 1.58.24 2.75.12 3.04.74.8 1.18 1.83 1.18 3.08 0 4.42-2.69 5.39-5.25 5.67.42.36.78 1.07.78 2.15 0 1.55-.01 2.8-.01 3.18 0 .31.21.67.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z" />
-    </svg>
-  );
 }
 
 function PublisherProfileBio({ bio }: { bio: string }) {
@@ -231,7 +262,9 @@ function PublisherProfileBio({ bio }: { bio: string }) {
   );
 }
 
-type PublisherMemberEntry = PublisherMemberResult["members"][number];
+type PublisherMemberEntry = NonNullable<
+  FunctionReturnType<typeof api.publishers.listMembers>
+>["members"][number];
 
 type PublisherStatCard = {
   key: string;
@@ -249,12 +282,6 @@ export function buildPublisherStatCards(
       value: formatCompactStat(publisher.stats.downloads),
       label: "downloads",
       icon: Download,
-    },
-    {
-      key: "stars",
-      value: formatCompactStat(publisher.stats.stars),
-      label: "bookmarks",
-      icon: Bookmark,
     },
   ];
 }
@@ -288,23 +315,27 @@ function PublisherProfileMemberMenuRow({
   const name = entry.user.displayName ?? entry.user.handle ?? "User";
 
   return (
-    <Link
-      to="/user/$handle"
-      params={{ handle: entry.user.handle ?? publisherHandle }}
-      className="publisher-profile-member-menu-row"
-    >
-      <MarketplaceIcon kind="user" label={name} imageUrl={entry.user.image} size="xs" />
-      <span
-        className={`publisher-profile-member-menu-copy${showRole ? "" : " publisher-profile-member-menu-copy-single"}`}
+    <DropdownMenuItem asChild>
+      <Link
+        to="/user/$handle"
+        params={{ handle: entry.user.handle ?? publisherHandle }}
+        className="publisher-profile-member-menu-row"
       >
-        <span className="publisher-profile-member-menu-name">
-          {name}
-          {entry.user.official ? <OfficialBadge /> : null}
+        <MarketplaceIcon kind="user" label={name} imageUrl={entry.user.image} size="xs" />
+        <span
+          className={`publisher-profile-member-menu-copy${showRole ? "" : " publisher-profile-member-menu-copy-single"}`}
+        >
+          <span className="publisher-profile-member-menu-name">
+            {name}
+            {entry.user.official ? <OfficialBadge /> : null}
+          </span>
+          {showRole ? (
+            <span className="publisher-profile-member-menu-role">{entry.role}</span>
+          ) : null}
         </span>
-        {showRole ? <span className="publisher-profile-member-menu-role">{entry.role}</span> : null}
-      </span>
-      <ArrowRight size={14} aria-hidden="true" className="publisher-profile-member-menu-arrow" />
-    </Link>
+        <ArrowRight size={14} aria-hidden="true" className="publisher-profile-member-menu-arrow" />
+      </Link>
+    </DropdownMenuItem>
   );
 }
 
@@ -356,13 +387,12 @@ function PublisherProfileMembers({
       >
         <div className="publisher-profile-members-menu-list">
           {members.map((entry) => (
-            <DropdownMenuItem key={`${entry.user._id}:${entry.role}`} asChild>
-              <PublisherProfileMemberMenuRow
-                entry={entry}
-                publisherHandle={publisherHandle}
-                showRole={showMemberRoles}
-              />
-            </DropdownMenuItem>
+            <PublisherProfileMemberMenuRow
+              key={`${entry.user._id}:${entry.role}`}
+              entry={entry}
+              publisherHandle={publisherHandle}
+              showRole={showMemberRoles}
+            />
           ))}
         </div>
       </DropdownMenuContent>
@@ -371,11 +401,14 @@ function PublisherProfileMembers({
 }
 
 function PublisherProfile() {
-  const { handle } = Route.useParams();
-  const { publisher: loaderPublisher } = Route.useLoaderData() as {
-    publisher: PublicPublisherProfileItem;
-  };
-  return <PublisherProfilePage handle={handle} loaderPublisher={loaderPublisher} />;
+  const { publisher, initialCatalog } = Route.useLoaderData();
+  return (
+    <PublisherProfilePage
+      key={publisher._id}
+      loaderPublisher={publisher}
+      initialCatalog={initialCatalog}
+    />
+  );
 }
 
 function PublisherProfileChromeActions({
@@ -471,23 +504,33 @@ function PublisherProfileChromeIdentity({ publisher }: { publisher: PublicPublis
 }
 
 export function PublisherProfilePage({
-  handle,
   loaderPublisher,
+  initialCatalog,
 }: {
-  handle: string;
   loaderPublisher: PublicPublisherProfileItem;
+  initialCatalog: InitialCatalog | null;
 }) {
+  const handle = loaderPublisher.handle;
   const { isAuthenticated, me } = useAuthStatus();
   const { signIn } = useAuthActions();
   const [catalogTab, setCatalogTab] = useState<ProfileCatalogTab>(() =>
     resolveDefaultCatalogTab(loaderPublisher),
   );
+  const queriedPublisher = useQuery(api.publishers.getProfileByHandle, { handle }) as
+    | PublicPublisherProfileItem
+    | null
+    | undefined;
+  const publisher = queriedPublisher === undefined ? loaderPublisher : queriedPublisher;
+  // The tab list comes from the live profile, so the hash must accept the same tabs.
+  // The two can differ when the backend deploys while this page is open.
+  const templatesTabAvailable = hasTemplatesTab(publisher ?? loaderPublisher);
   useEffect(() => {
     const syncTabFromHash = () => {
       const hash = window.location.hash.slice(1);
       const tab =
         hash === "skills" ||
         hash === "plugins" ||
+        (hash === "templates" && templatesTabAvailable) ||
         (hash === "stars" && loaderPublisher.kind === "user")
           ? hash
           : resolveDefaultCatalogTab(loaderPublisher);
@@ -496,7 +539,7 @@ export function PublisherProfilePage({
     syncTabFromHash();
     window.addEventListener("hashchange", syncTabFromHash);
     return () => window.removeEventListener("hashchange", syncTabFromHash);
-  }, [handle, loaderPublisher]);
+  }, [handle, loaderPublisher, templatesTabAvailable]);
   const [catalogSort, setCatalogSort] = useState<ProfileCatalogSort>(DEFAULT_PROFILE_CATALOG_SORT);
   const [catalogSearch, setCatalogSearch] = useState("");
   const [selectedCatalogGroup, setSelectedCatalogGroup] = useState("all");
@@ -514,34 +557,27 @@ export function PublisherProfilePage({
 
   const activeCatalogSort = catalogSort === DEFAULT_PROFILE_CATALOG_SORT ? undefined : catalogSort;
 
-  const apiSort = catalogSort === "stars" ? "downloads" : catalogSort;
+  const publishedQueryArgs = useMemo(
+    () => ({
+      handle,
+      sort: catalogSort,
+      kind: catalogTab === "stars" ? ("skill" as const) : PUBLISHED_KIND[catalogTab],
+    }),
+    [handle, catalogTab, catalogSort],
+  );
 
-  const publishedQueryArgs = useMemo(() => {
-    const base = { handle, sort: apiSort as "downloads" | "recent" };
-    if (catalogTab === "plugins") return { ...base, kind: "plugin" as const };
-    return { ...base, kind: "skill" as const };
-  }, [handle, catalogTab, apiSort]);
-
-  const queriedPublisher = useQuery(api.publishers.getProfileByHandle, { handle }) as
-    | PublicPublisherProfileItem
-    | null
-    | undefined;
-  const publisher = queriedPublisher === undefined ? loaderPublisher : queriedPublisher;
   const githubHandle = publisher?.kind === "org" ? publisher.githubHandle : publisher?.handle;
 
   const publishedDisplay = useQuery(
     api.publishers.getPublishedDisplayManifest,
-    catalogTab === "skills" ? publishedQueryArgs : "skip",
+    catalogTab === "skills" ? { handle, sort: catalogSort, kind: "skill" } : "skip",
   ) as PublicPublisherCatalogDisplay | null | undefined;
 
-  const members = useQuery(api.publishers.listMembers, { publisherHandle: handle }) as
-    | PublisherMemberResult
-    | null
-    | undefined;
+  const members = useQuery(api.publishers.listMembers, { publisherHandle: handle });
 
   const myPublisherMemberships = useQuery(
     api.publishers.listMine,
-    isAuthenticated ? {} : "skip",
+    isAuthenticated ? { includePublishedItems: false } : "skip",
   ) as Array<{ publisher: { handle: string; kind: "user" | "org" }; role: string }> | undefined;
 
   const viewerCanSeeMemberRoles = useMemo(() => {
@@ -567,7 +603,7 @@ export function PublisherProfilePage({
     status: publishedStatus,
     loadMore,
   } = usePaginatedQuery(api.publishers.listPublishedPage, publishedQueryArgs, {
-    initialNumItems: 12,
+    initialNumItems: CATALOG_PAGE_SIZE,
   });
 
   const {
@@ -576,32 +612,43 @@ export function PublisherProfilePage({
     loadMore: loadMoreStarred,
   } = usePaginatedQuery(
     api.publishers.listStarredPage,
-    { handle, sort: apiSort },
+    { handle, sort: catalogSort },
     { initialNumItems: 12 },
   );
 
-  const publishedItems = (publishedResults ?? []) as PublicPublisherCatalogItem[];
+  const matchingInitialCatalog =
+    publishedStatus === "LoadingFirstPage" &&
+    initialCatalog?.tab === catalogTab &&
+    catalogSort === DEFAULT_PROFILE_CATALOG_SORT
+      ? initialCatalog
+      : null;
+  const publishedItems = (matchingInitialCatalog?.items ??
+    publishedResults ??
+    []) as PublicPublisherCatalogItem[];
   const starredItems = (starredResults ?? []) as PublicPublisherCatalogItem[];
-  const activeItems = catalogTab === "stars" ? starredItems : publishedItems;
-
-  const sortedItems = useMemo(() => {
-    if (catalogSort !== "stars") return activeItems;
-    return [...activeItems].sort(
-      (left, right) =>
-        right.stars - left.stars ||
-        readPublicDownloadCount(right) - readPublicDownloadCount(left) ||
-        right.updatedAt - left.updatedAt,
-    );
-  }, [activeItems, catalogSort]);
+  // Older catalog responses use ownerless plugin links, even on a known publisher's profile.
+  const activeItems =
+    catalogTab === "stars"
+      ? starredItems
+      : publishedItems.map((item) =>
+          item.kind === "plugin" && item.href.startsWith("/plugins/")
+            ? {
+                ...item,
+                href: buildPluginDetailHref(parsePluginCatalogRoute(item).name, {
+                  ownerHandle: handle,
+                }),
+              }
+            : item,
+        );
 
   const filteredItems = useMemo(() => {
     const query = catalogSearch.trim().toLowerCase();
-    if (!query) return sortedItems;
-    return sortedItems.filter((item) => {
+    if (!query) return activeItems;
+    return activeItems.filter((item) => {
       const haystack = `${item.displayName} ${item.summary ?? ""}`.toLowerCase();
       return haystack.includes(query);
     });
-  }, [catalogSearch, sortedItems]);
+  }, [catalogSearch, activeItems]);
 
   const activePublishedDisplay = catalogTab === "skills" ? publishedDisplay : null;
 
@@ -674,7 +721,7 @@ export function PublisherProfilePage({
                 </div>
               </div>
             </div>
-            <BrowseResultsSkeleton count={6} showColumnHead={false} variant="list" />
+            <BrowseResultsSkeleton count={6} />
           </div>
         </Container>
       </main>
@@ -700,13 +747,15 @@ export function PublisherProfilePage({
   const memberEntries = members?.members ?? [];
   const activeStatus = catalogTab === "stars" ? starredStatus : publishedStatus;
   const activeLoadMore = catalogTab === "stars" ? loadMoreStarred : loadMore;
-  const isLoadingCatalog = activeStatus === "LoadingFirstPage";
+  const isLoadingCatalog = activeStatus === "LoadingFirstPage" && !matchingInitialCatalog;
   const catalogCount =
     catalogTab === "stars"
       ? (publisher.starredCount ?? starredItems.length)
       : catalogTab === "plugins"
-        ? publisher.stats.packages
-        : publisher.stats.skills;
+        ? readPluginCount(publisher)
+        : catalogTab === "templates"
+          ? (publisher.stats.templates ?? 0)
+          : publisher.stats.skills;
   const showCatalogSearch = catalogCount >= CATALOG_SEARCH_THRESHOLD;
   const catalogTabOptions = buildCatalogTabOptions(publisher);
 
@@ -721,7 +770,6 @@ export function PublisherProfilePage({
   const hiddenOrgCount = Math.max(0, affiliations.length - VISIBLE_ORG_CHIPS);
   const showOrganizations = publisher.kind === "user" && affiliations.length > 0;
   const showMembers = publisher.kind === "org" && memberEntries.length > 0;
-  const showCatalogOfficialBadge = publisher.kind !== "org" || publisher.official !== true;
   const publisherStatCards = buildPublisherStatCards(publisher);
   const profileBio = publisher.bio?.trim() || DEFAULT_PUBLISHER_BIO;
 
@@ -894,13 +942,12 @@ export function PublisherProfilePage({
               aria-label="Publisher catalog"
             >
               {isLoadingCatalog ? (
-                <BrowseResultsSkeleton count={6} showColumnHead={false} variant="list" />
+                <BrowseResultsSkeleton count={6} />
               ) : catalogGroups.length > 1 ? (
                 <PublisherGroupedCatalog
                   groups={catalogGroups}
                   selectedGroup={selectedCatalogGroup}
                   onSelectedGroupChange={setSelectedCatalogGroup}
-                  showOfficialBadge={showCatalogOfficialBadge}
                   totalCount={catalogSearch.trim() ? undefined : catalogCount}
                   footer={
                     showCatalogLoadMore ? (
@@ -916,10 +963,7 @@ export function PublisherProfilePage({
                 />
               ) : filteredItems.length > 0 ? (
                 <>
-                  <PublisherCatalogItems
-                    items={filteredItems}
-                    showOfficialBadge={showCatalogOfficialBadge}
-                  />
+                  <PublisherCatalogItems items={filteredItems} />
                   {showCatalogLoadMore ? (
                     <div className="publisher-profile-load-more">
                       <Button type="button" onClick={() => activeLoadMore(12)}>
@@ -943,7 +987,9 @@ export function PublisherProfilePage({
                           ? "No bookmarks yet"
                           : catalogTab === "plugins"
                             ? "No published plugins yet"
-                            : "No published skills yet"
+                            : catalogTab === "templates"
+                              ? "No published templates yet"
+                              : "No published skills yet"
                   }
                   action={
                     showCatalogLoadMore
@@ -1181,32 +1227,27 @@ export function parsePluginCatalogRoute(item: PublicPublisherCatalogItem): {
   return { name: decodeURIComponent(pluginSegment) };
 }
 
-export function catalogItemToPublicSkill(item: PublicPublisherCatalogItem): PublicSkill {
+function catalogItemToSkillListItem(item: PublicPublisherCatalogItem): SkillListItemData {
   return {
-    _id: item._id as Id<"skills">,
-    _creationTime: item.updatedAt,
+    _id: item._id,
     slug: parseCatalogItemSlug(item),
     displayName: item.displayName,
     summary: item.summary ?? undefined,
     icon: item.icon ?? undefined,
-    ownerUserId: "users:unknown" as Id<"users">,
     categories: item.categories,
     inferredCategories: item.inferredCategories,
-    latestVersionId: item.latestVersionId as Id<"skillVersions"> | undefined,
-    inferredFromVersionId: item.inferredFromVersionId as Id<"skillVersions"> | undefined,
+    latestVersionId: item.latestVersionId,
+    inferredFromVersionId: item.inferredFromVersionId,
     topics: item.topics,
-    badges: item.isOfficial ? { official: { byUserId: "users:system" as Id<"users">, at: 0 } } : {},
+    badges:
+      item.isOfficial || item.ownerOfficial
+        ? { official: { byUserId: "users:system" as Id<"users">, at: 0 } }
+        : {},
     stats: {
       downloads: readPublicDownloadCount(item),
       stars: item.stars,
-      versions: 0,
-      comments: 0,
-      installs: item.installs ?? 0,
     },
-    isSuspicious: false,
-    createdAt: item.updatedAt,
     updatedAt: item.updatedAt,
-    tags: {},
   };
 }
 
@@ -1217,8 +1258,9 @@ function catalogItemToPackageListItem(item: PublicPublisherCatalogItem): Package
     ownerHandle: route.ownerHandle,
     displayName: item.displayName,
     family: "code-plugin",
-    channel: item.isOfficial ? "official" : "community",
+    channel: item.channel ?? "community",
     isOfficial: item.isOfficial,
+    ownerOfficial: item.ownerOfficial,
     summary: item.summary,
     icon: item.icon,
     createdAt: item.updatedAt,
@@ -1241,18 +1283,26 @@ export function PublishedItemCard({
   item: PublicPublisherCatalogItem;
   showOfficialBadge?: boolean;
 }) {
-  if (item.kind === "plugin") {
+  if (item.kind === "plugin" || item.kind === "template") {
     const plugin = catalogItemToPackageListItem(item);
     return (
       <PluginListItem
         item={plugin}
         variant="list"
         href={item.href}
+        itemKind={item.kind}
         showOfficialBadge={showOfficialBadge}
       />
     );
   }
 
-  const skill = catalogItemToPublicSkill(item);
-  return <SkillListItem skill={skill} href={item.href} showOfficialBadge={showOfficialBadge} />;
+  const skill = catalogItemToSkillListItem(item);
+  return (
+    <SkillListItem
+      skill={skill}
+      href={item.href}
+      showOfficialBadge={showOfficialBadge}
+      showBookmarks={false}
+    />
+  );
 }

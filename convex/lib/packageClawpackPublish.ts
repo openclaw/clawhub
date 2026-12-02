@@ -1,8 +1,10 @@
 import type { PackagePublishMetadata, ServerPackagePublishRequest } from "clawhub-schema";
+import { ConvexError } from "convex/values";
 import type { Id } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
-import { parseClawPack, sha256Hex } from "./clawpack";
-import { tryNormalizePackageName } from "./packageRegistry";
+import type { parseClawPack } from "./clawpack";
+import { sha256Hex } from "./hash";
+import { tryNormalizePackageName } from "./packageReadName";
 import {
   getClawPackSizeError,
   getPublishTotalSizeError,
@@ -101,7 +103,7 @@ async function storeClawPackFile(
 const CLAWPACK_STORE_BATCH_BYTES = 8 * 1024 * 1024;
 const CLAWPACK_STORE_BATCH_FILES = 16;
 
-async function storeClawPackFiles(
+export async function storePackageArchiveFiles(
   ctx: ActionCtx,
   entries: Array<{ path: string; bytes: Uint8Array }>,
   requestStorageIds: Set<Id<"_storage">>,
@@ -132,7 +134,7 @@ async function storeClawPackFiles(
 
 export async function readStoredPackageTarball(ctx: ActionCtx, storageId: Id<"_storage">) {
   const blob = await ctx.storage.get(storageId);
-  if (!blob) throw new Error("Package tarball upload no longer exists");
+  if (!blob) throw new ConvexError("Package tarball upload no longer exists");
   if (blob.size > MAX_CLAWPACK_BYTES) {
     throw new Error(getClawPackSizeError("uploaded ClawPack"));
   }
@@ -162,7 +164,7 @@ export async function buildPackagePublishRequestFromClawPack(
     npmUnpackedSize: parsed.unpackedSize,
     npmFileCount: parsed.fileCount,
   };
-  const files = await storeClawPackFiles(ctx, parsed.entries, requestStorageIds);
+  const files = await storePackageArchiveFiles(ctx, parsed.entries, requestStorageIds);
   return { ...metadata, files, artifact };
 }
 

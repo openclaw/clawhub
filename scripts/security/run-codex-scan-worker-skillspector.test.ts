@@ -1,18 +1,18 @@
 /* @vitest-environment node */
 import { existsSync, readFileSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import * as workerCommand from "../lib/runWorkerCommand";
+import { createTestTempDirectories } from "../lib/testTempDirectories";
 import { type ClaimedJob, runBundledSkillSpector, runClawScan } from "./run-codex-scan-worker";
 
-const workspaces: string[] = [];
+const workspaces = createTestTempDirectories("clawhub-bundled-skillspector-");
 
 afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
-  await Promise.all(workspaces.splice(0).map((path) => rm(path, { recursive: true, force: true })));
+  await workspaces.cleanup();
 });
 
 async function command(path: string, body: string) {
@@ -21,8 +21,7 @@ async function command(path: string, body: string) {
 }
 
 async function fixture(scannerBody: string, roots = ["skills/example"]) {
-  const workspace = await mkdtemp(join(tmpdir(), "clawhub-bundled-skillspector-"));
-  workspaces.push(workspace);
+  const workspace = await workspaces.create();
   for (const root of roots) {
     await mkdir(join(workspace, "artifact", root), { recursive: true });
     await writeFile(join(workspace, "artifact", root, "SKILL.md"), "# Example");
@@ -466,15 +465,26 @@ ${trapExit ? "trap 'exit 1' TERM; while true; do sleep 30; done" : "exec sleep 3
 
 it("gives successive bundled roots their own timeout within the preparation budget", async () => {
   const roots = ["skills/first", "skills/second", "skills/third"];
-  const { run, handoff } = await fixture(
-    `sleep 0.9
-${writeReport(findings)}`,
-    roots,
-  );
-  vi.stubEnv("CODEX_SECURITY_SCAN_CLAWSCAN_TIMEOUT_MS", "1500");
-  // Two waves need >= 1.8s together, but each child fits its 1.5s budget.
-  // A shared 1.5s deadline would still kill the third root.
+  const { run, handoff } = await fixture(writeReport(findings), roots);
+  const originalRun = workerCommand.runWorkerCommand;
+  const childBudgets: number[] = [];
+  let now = Date.now();
+  let advancedClock = false;
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  vi.spyOn(workerCommand, "runWorkerCommand").mockImplementation(async (command, args, options) => {
+    if (command === "skillspector") childBudgets.push(options.timeoutMs);
+    const result = await originalRun(command, args, options);
+    if (command === "skillspector" && !advancedClock) {
+      // Cross one root's budget before admitting the next wave, without
+      // making real subprocesses race a short sleep against their timeout.
+      now += 6000;
+      advancedClock = true;
+    }
+    return result;
+  });
+  vi.stubEnv("CODEX_SECURITY_SCAN_CLAWSCAN_TIMEOUT_MS", "5000");
   await expect(run()).rejects.toThrow("exited 23");
+  expect(childBudgets).toEqual([5000, 5000, 5000]);
   expect(JSON.parse(await readFile(handoff, "utf8"))).toMatchObject({
     applicable: true,
     status: "suspicious",

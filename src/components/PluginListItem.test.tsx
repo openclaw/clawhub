@@ -15,6 +15,50 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 describe("PluginListItem", () => {
+  it.each(["list", "card"] as const)(
+    "uses the packaged Template icon in %s and falls back to the Blobster, never the publisher",
+    (variant) => {
+      const icon = "/api/v1/skill-icons/" + "a".repeat(64);
+      const { container } = render(
+        <PluginListItem
+          item={{
+            ...makePlugin({ icon, ownerImage: "https://example.test/publisher.png" }),
+            family: "template",
+          }}
+          itemKind="template"
+          href="/local/templates/demo"
+          variant={variant}
+        />,
+      );
+      const image = container.querySelector(".marketplace-icon img");
+      expect(image?.getAttribute("src")).toBe(icon);
+      fireEvent.error(image!);
+      expect(container.querySelector(".marketplace-icon img")).toBeNull();
+      expect(container.querySelector(".marketplace-icon-template svg")).toBeTruthy();
+    },
+  );
+
+  it.each(["list", "card"] as const)(
+    "shows the Blobster instead of a publisher photo in Template %s rows",
+    (variant) => {
+      const { container } = render(
+        <PluginListItem
+          item={{
+            ...makePlugin({ ownerImage: "https://example.test/publisher.png" }),
+            family: "template",
+          }}
+          itemKind="template"
+          href="/local/templates/demo"
+          variant={variant}
+        />,
+      );
+      expect(container.querySelector(".marketplace-icon img")).toBeNull();
+      expect(
+        container.querySelectorAll(".marketplace-icon svg circle[fill='currentColor']"),
+      ).toHaveLength(2);
+    },
+  );
+
   it.each(["list", "card"] as const)("uses verified raster artwork in %s rows", (variant) => {
     vi.stubEnv("VITE_CONVEX_URL", "https://catalog.convex.cloud");
     const iconAssetUrl =
@@ -154,36 +198,28 @@ describe("PluginListItem", () => {
     expect(image?.getAttribute("decoding")).toBe("async");
   });
 
-  it.each(["list", "card"] as const)(
-    "uses the publisher profile image without a bundled icon in the %s variant",
-    (variant) => {
+  it.each([
+    ["list", null],
+    ["card", "https://composio.dev/favicon.ico"],
+  ] as const)(
+    "uses the standard plug rather than the publisher avatar in the %s variant without bundled artwork",
+    (variant, icon) => {
       const { container } = render(
         <PluginListItem
           item={makePlugin({
-            icon: "https://composio.dev/favicon.ico",
+            icon,
+            categories: ["models"],
             ownerImage: "https://avatars.githubusercontent.com/u/128464815?v=4",
           })}
           variant={variant}
         />,
       );
-      expect(container.querySelector("img")?.getAttribute("src")).toBe(
-        "https://avatars.githubusercontent.com/u/128464815?v=4",
-      );
+      expect(container.querySelector("img")).toBeNull();
+      expect(container.querySelector(".marketplace-icon-glyph.lucide-plug")).toBeTruthy();
     },
   );
 
-  it("falls back to the category glyph when the publisher image fails to load", () => {
-    const { container } = render(
-      <PluginListItem
-        item={makePlugin({ categories: ["models"], ownerImage: "https://example.test/broken.png" })}
-      />,
-    );
-    fireEvent.error(container.querySelector("img")!);
-    expect(container.querySelector("img")).toBeNull();
-    expect(container.querySelector(".lucide-brain")).toBeTruthy();
-  });
-
-  it("falls back to the category glyph when a bundled icon fails to load", () => {
+  it("falls back to the standard plug when a bundled icon fails to load", () => {
     render(
       <PluginListItem
         item={makePlugin({
@@ -200,7 +236,7 @@ describe("PluginListItem", () => {
 
     expect(document.querySelector(".marketplace-icon-image")).toBeNull();
     expect(
-      document.querySelector(".marketplace-icon-glyph")?.classList.contains("lucide-brain"),
+      document.querySelector(".marketplace-icon-glyph")?.classList.contains("lucide-plug"),
     ).toBe(true);
   });
 

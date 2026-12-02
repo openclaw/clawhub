@@ -1,8 +1,10 @@
+import { resolveStoredSkillCategories } from "clawhub-schema/catalogMetadata";
 import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
+import { getOfficialSkillOwner } from "./lib/badges";
 import {
   CANONICAL_TRENDING_FIRST_PAGE_SIZE,
   CANONICAL_TRENDING_LANE_LIMIT,
@@ -16,6 +18,7 @@ import {
   decodeCanonicalTrendingCursor,
   encodeCanonicalTrendingCursor,
   isFreshExternalTrendingRun,
+  nativeTrendingIdentity,
   SKILLS_SH_TRENDING_RUN_MAX_AGE_MS,
   retainCanonicalTrendingLaneCandidates,
   type CanonicalTrendingMaterializationCandidate,
@@ -29,7 +32,10 @@ import {
   getCompletedRolling24HourWindow,
   type RollingHourlyStatTotals,
 } from "./lib/skillHourlyStats";
-import { isPublicSkillsShMirrorDigest } from "./lib/skillsShMirrorPublic";
+import {
+  getMirrorBrowseCategories,
+  isPublicSkillsShMirrorDigest,
+} from "./lib/skillsShMirrorPublic";
 import { assertTestSeedAllowed } from "./lib/testSeed";
 import { isEnglishTrendingText } from "./lib/trendingLanguage";
 import { getSkillsShPublicCatalogEnabledHandler } from "./rolloutCapabilities";
@@ -1272,7 +1278,9 @@ export const getPageInternal = internalQuery({
       return { status: "invalid-cursor" as const };
     }
     const emittedBefore = decoded?.emitted ?? 0;
-    const visibleRows: Array<Doc<"canonicalTrendingItems">> = [];
+    const visibleRows: Array<
+      Doc<"canonicalTrendingItems"> & { categories?: string[]; digest?: Doc<"skillSearchDigest"> }
+    > = [];
     let nextOffset = offset;
     while (
       emittedBefore + visibleRows.length < visibleTotal &&
@@ -1290,42 +1298,63 @@ export const getPageInternal = internalQuery({
         )
         .take(batchSize);
       if (rows.length === 0) break;
-      const eligibility = await Promise.all(
+      // Reuse the live visibility read for taxonomy and publisher identity.
+      const liveRows = await Promise.all(
         rows.map(async (row) => {
-          if (!isEnglishTrendingText(row.card.displayName, row.card.summary)) return false;
+          if (!isEnglishTrendingText(row.card.displayName, row.card.summary)) return null;
           const sourceRef = row.sourceRef;
           if (sourceRef.kind === "clawhub") {
             const digest = await ctx.db
               .query("skillSearchDigest")
               .withIndex("by_skill", (q) => q.eq("skillId", sourceRef.skillId))
               .unique();
-            return Boolean(
-              digest &&
+            return digest &&
               !shouldExcludeSkillFromPublicBrowse(digest) &&
               digest.publicVersion?.status === "available" &&
-              isEnglishTrendingText(digest.displayName, digest.summary),
-            );
+              isEnglishTrendingText(digest.displayName, digest.summary)
+              ? { digest, categories: resolveStoredSkillCategories(digest) }
+              : null;
           }
-          if (!skillsShPublicCatalogEnabled) return false;
+          if (!skillsShPublicCatalogEnabled) return null;
           const digest = await ctx.db
             .query("skillsShMirrorDigests")
             .withIndex("by_external_id", (q) => q.eq("externalId", sourceRef.externalId))
             .unique();
-          return Boolean(
-            digest &&
+          return digest &&
             isPublicSkillsShMirrorDigest(digest) &&
-            isEnglishTrendingText(digest.displayName, digest.searchSummary),
-          );
+            isEnglishTrendingText(digest.displayName, digest.searchSummary)
+            ? { categories: getMirrorBrowseCategories(digest) ?? [] }
+            : null;
         }),
       );
       for (let index = 0; index < rows.length; index += 1) {
         const row = rows[index]!;
         nextOffset = row.position + 1;
-        if (eligibility[index]) visibleRows.push(row);
+        const live = liveRows[index];
+        if (live) visibleRows.push({ ...row, ...live });
         if (visibleRows.length >= args.limit) break;
       }
     }
     const emitted = emittedBefore + visibleRows.length;
+    const items = await Promise.all(
+      visibleRows.map(async (row, index) => {
+        const digest = row.digest;
+        const identity = digest
+          ? nativeTrendingIdentity(
+              digest,
+              digest.ownerHandle || String(digest.ownerPublisherId ?? digest.ownerUserId),
+              (await getOfficialSkillOwner(ctx, digest.ownerPublisherId))?.kind ?? null,
+            )
+          : null;
+        return {
+          ...row.card,
+          ...identity,
+          ...(row.categories?.length ? { categories: row.categories } : {}),
+          rank: skillsShPublicCatalogEnabled ? row.position + 1 : emittedBefore + index + 1,
+          lane: row.lane,
+        };
+      }),
+    );
     return {
       status: "ok" as const,
       page: {
@@ -1341,11 +1370,7 @@ export const getPageInternal = internalQuery({
         windowHours: snapshot.windowHours,
         rankingVersion: snapshot.rankingVersion,
         totalItems: visibleTotal,
-        items: visibleRows.map((row, index) => ({
-          ...row.card,
-          rank: skillsShPublicCatalogEnabled ? row.position + 1 : emittedBefore + index + 1,
-          lane: row.lane,
-        })),
+        items,
         nextCursor:
           emitted < visibleTotal && nextOffset < snapshot.totalItems
             ? encodeCanonicalTrendingCursor({

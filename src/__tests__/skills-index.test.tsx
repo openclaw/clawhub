@@ -325,6 +325,30 @@ describe("SkillsIndex", () => {
     expect(convexHttpMock.query).not.toHaveBeenCalled();
   });
 
+  it("keeps the Official mark on a native Trending browse row", async () => {
+    loaderDataMock = {
+      kind: "browse",
+      key: '{"numItems":20,"dir":"desc"}',
+      nextCursor: null,
+      results: [
+        {
+          trending: {
+            id: "clawhub:demo",
+            source: "clawhub",
+            canonicalUrl: "/composio/demo",
+            displayName: "Demo",
+            official: true,
+            publisher: { handle: "composio" },
+            metrics: { trending24hDownloads: 7 },
+          },
+        },
+      ],
+    };
+    render(<SkillsIndex />);
+    await act(async () => {});
+    expect(screen.getByLabelText("Official").closest("a")?.textContent).toContain("@composio");
+  });
+
   it("continues scanning when the server returns an empty filtered transport page", async () => {
     convexHttpMock.query.mockResolvedValueOnce({ page: [], hasMore: true, nextCursor: "scan-2" });
     loaderDataMock = await loadInitialSkillsData({});
@@ -568,7 +592,7 @@ describe("SkillsIndex", () => {
       expect(screen.queryByText(/\d+ loaded/)).toBeNull();
       const loadingResults = screen.getByRole("status", { name: "Loading results" });
       expect(loadingResults.querySelector(".browse-results-skeleton-icon")).toBeNull();
-      expect(loadingResults.querySelector(".browse-list-head-icon-spacer")).toBeNull();
+      expect(loadingResults.children).toHaveLength(1);
       expect(loadingResults.querySelectorAll(".skill-card-header-no-icon")).toHaveLength(0);
       expect(loadingResults.querySelectorAll(".skill-list-item-no-icon")).toHaveLength(6);
       expect(screen.queryByText("No skills found")).toBeNull();
@@ -931,7 +955,7 @@ describe("SkillsIndex", () => {
     expect(titles).toEqual(["Native Find", "Find Skills"]);
     expect(screen.getByText("skills.sh")).toBeTruthy();
     expect(document.querySelector(".marketplace-icon-skill")).toBeNull();
-    expect(document.querySelector(".browse-list-head-icon-spacer")).toBeNull();
+    expect(screen.queryByText("Downloads", { exact: true })).toBeNull();
   });
 
   it("keeps native and external results in a list for old grid links", async () => {
@@ -1372,7 +1396,7 @@ describe("SkillsIndex", () => {
 
       const loadingResults = screen.getByRole("status", { name: "Loading results" });
       expect(loadingResults.querySelector(".browse-results-skeleton-icon")).toBeNull();
-      expect(loadingResults.querySelector(".browse-list-head-icon-spacer")).toBeNull();
+      expect(loadingResults.children).toHaveLength(1);
       expect(loadingResults.querySelectorAll(".skill-card-header-no-icon")).toHaveLength(0);
       expect(loadingResults.querySelectorAll(".skill-list-item-no-icon")).toHaveLength(2);
       expect(screen.queryByText(/Loading/)).toBeNull();

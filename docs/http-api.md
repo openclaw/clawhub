@@ -185,10 +185,13 @@ Query params:
 
 - `q` (required): query string
 - `limit` (optional): integer
+- `category` (optional): restrict results to a skill category slug from `GET /api/v1/skills/-/categories`; works with default and exact search.
 - `mode` (optional): `exact` for deterministic exact-slug matches
 - `highlightedOnly` (optional): `true` to filter to highlighted skills
 - `nonSuspiciousOnly` (optional): `true` to hide suspicious (`flagged.suspicious`) skills
 - `nonSuspicious` (optional): legacy alias for `nonSuspiciousOnly`
+
+Skill results may include `categories: string[]` (canonical browse slugs). An external row without a recognized stored category omits the field.
 
 Search modes:
 
@@ -234,6 +237,14 @@ Publisher discoverability guidance:
 - Rename aliases preserve resolution for old URLs and installs that resolve through the registry, but search ranking is based on the canonical skill metadata after the rename has indexed. Existing stats stay with the skill.
 - If a skill is unexpectedly invisible, check moderation state first with `clawhub inspect @owner/slug` while logged in before changing ranking-related metadata.
 
+### `GET /api/v1/trending?kind=skills`
+
+Use this mixed-source, ranked feed for the skill discovery overview. Each `items[]` row may include `categories: string[]` using the browse slugs below. This adds no client-side detail requests: group the current page using those slugs and leave unclassified external rows ungrouped. Keep the feed order, cursor, `source`, `install`, and trust metadata unchanged. Use the category-filtered skills list for full category browsing, not a filter over one Trending page.
+
+### `GET /api/v1/skills/-/categories`
+
+Returns `{ "categories": [...] }` in the same display order as the Skills directory, including Other. Each entry has `slug`, `label`, `description`, and a Lucide `icon` key. This is the public taxonomy, not a count of available skills. Use the returned slug with list or search, for example `GET /api/v1/skills?category=research&limit=10` or `GET /api/v1/search?q=notes&category=research`.
+
 ### `GET /api/v1/skills`
 
 Query params:
@@ -241,6 +252,7 @@ Query params:
 - `limit` (optional): integer (1–200)
 - `cursor` (optional): pagination cursor for any non-`trending` sort
 - `sort` (optional): `updated` (default), `recommended` (alias: `default`), `createdAt` (alias: `newest`), `downloads`, `stars` (alias: `rating`), `name`, legacy install aliases `installsCurrent`/`installs`/`installsAllTime` map to `downloads`, `trending`
+- `category` (optional): filter by a canonical skill category; invalid slugs or combining `category` with `prefix` return `400`. Keep the category and sort fixed when following `nextCursor`. Bounded category reads may return a short or empty page with a continuation.
 - `prefix` (optional): literal skill-slug prefix; results use ascending slug order and require `sort=name` when `sort` is supplied
 - `nonSuspiciousOnly` (optional): `true` to hide suspicious (`flagged.suspicious`) skills
 - `nonSuspicious` (optional): legacy alias for `nonSuspiciousOnly`
@@ -252,6 +264,7 @@ Notes:
 - `recommended` uses engagement and recency signals.
 - `trending` ranks by installs in the last 7 days (telemetry-based).
 - `createdAt` is stable for new-skill crawls; `updated` changes when existing skills are republished.
+- Each item includes canonical browse `categories` (string slugs); older deployments may omit the field.
 - Each item is identified by the owner-qualified pair `ownerHandle/slug`; slugs are not globally unique across publishers.
 - `latestVersion` is always present. It is `null` when the skill has no public version.
 - Prefix listing is complete across pages: keep following `nextCursor` until it is `null`.
@@ -748,7 +761,8 @@ Query params:
   `/api/v1/code-plugins`, `/api/v1/bundle-plugins`, or package endpoints with
   `family=code-plugin`/`family=bundle-plugin`). Controlled categories and
   legacy v1 filter aliases are documented under `GET /api/v1/plugins`. With
-  `family=template`, use a [Template category](./templates.md) or `other`;
+  `family=template`, use a [Template category](./templates.md), `other`, or a
+  removed Template category (`personal`, `governance`, `finance`, `people`);
   unrecognized categories are rejected.
 
 Notes:
@@ -781,7 +795,8 @@ Query params:
 - `category` (optional): plugin or Template category filter. For plugins, scope
   the request to plugin packages. Controlled categories and legacy v1
   filter aliases are documented under `GET /api/v1/plugins`. With
-  `family=template`, use a [Template category](./templates.md) or `other`;
+  `family=template`, use a [Template category](./templates.md), `other`, or a
+  removed Template category (`personal`, `governance`, `finance`, `people`);
   unrecognized categories are rejected.
 
 Notes:
@@ -816,8 +831,8 @@ Query params:
   be combined with `featured` or `officialFirst`. Eligible canonical package pins
   come first, then remaining plugins by downloads descending and canonical name
   ascending, consistently across pages and both plugin families. Category browse
-  retains all listing languages. The response includes category metadata with
-  optional ordered `pinnedPackages`.
+  started without an overview `previewCursor` retains all listing languages. The
+  response includes category metadata with optional ordered `pinnedPackages`.
 
 Legacy v1 filter aliases remain accepted on read endpoints:
 
@@ -852,9 +867,14 @@ Marked items also include their zero-based `featuredRank` or `trendingRank`, so
 clients preserve each shelf's independent order after deduplicating metadata.
 Featured ranks follow newest-featured order, matching `GET /api/v1/plugins?featured=true`.
 
-The response is public and carries shared-cache headers. Use the paginated
-`GET /api/v1/plugins` endpoint for searches, category expansion, and complete
-catalog traversal.
+Request `?previewCursors=true` to include an opaque `previewCursor` on each
+category whose English shelf may have more results. Pass it as `cursor` to
+`GET /api/v1/plugins?curated=true&category=<slug>&sort=downloads&limit=100`.
+Follow any returned `nextCursor` to stay in the same public, English-only order;
+a continuation can be empty if no further eligible packages remain. Omit the
+cursor to start a complete, multilingual category browse instead.
+
+The response is public and carries shared-cache headers.
 
 ### `GET /api/v1/plugins/categories`
 
@@ -1006,9 +1026,22 @@ field to be absent when querying registries that predate it.
 Notes:
 
 - Skills and Templates can also resolve through this route in the unified catalog.
+- Package read routes also accept a Template's publisher-qualified reference:
+  `@publisher/slug` resolves an unscoped Template `slug` owned by `publisher`
+  when no package has that exact scoped name. The response keeps the stored
+  `package.name`. Plugins resolve by exact name only.
 - Template package metadata may include bounded `templateManifestSummary` and
   `templateProfilePolicyVersion: 1`. The summary exposes identity and resource
   counts, never the full manifest, prompt body, bootstrap, or profile contents.
+- The website can request `?view=template-detail`. A matching published latest
+  Template may add `templateRelease: { version, contents, llmAnalysis }` alongside
+  the unchanged `package` and `owner`. `contents` is the bounded UTF-8 preview
+  of the exact `CLAW.md` declared by that release’s validated `package.json`;
+  `llmAnalysis` is the same analysis returned by its exact-version endpoint.
+  Either may be null. Private or download-blocked content is not embedded.
+  Older servers and releases without a validated entry point omit the expansion;
+  clients can use the existing exact-version and file endpoints instead. Other
+  files are fetched explicitly, never inlined by this view.
 - Eligible community and official Templates are discoverable with `family=template`;
   their current publisher must be active and match the package scope. The separate
   Official feed has the narrower publisher policy described below.
@@ -1178,6 +1211,8 @@ Response fields:
   audit text from scanner fields.
 - `verdict` is the display verdict used by the package security-audit page, derived from ClawScan including visible agentic-risk findings. It can differ from the download-policy `trust.scanStatus`. Older registries may omit it; clients should treat that as unavailable display metadata.
 - `securityAuditUrl` links to the exact release's package security-audit page.
+  A Template release links to `/<publisher>/templates/<name>/security-audit`;
+  plugin releases link to their plugin security-audit page.
 - `package.name`, `package.displayName`, and `package.family` identify the
   resolved registry package.
 - `release.releaseId`, `release.version`, and `release.createdAt` identify the
@@ -1731,13 +1766,13 @@ Validation highlights:
   [Template packages](./templates.md) for the full manifest contract.
 - Code plugins require `openclaw.plugin.json` with their native `id`. ClawPack
   `.tgz` uploads must contain it at `package/openclaw.plugin.json`.
-- Bundle plugins require exactly one of `.codex-plugin/plugin.json`,
-  `.claude-plugin/plugin.json`, or `.cursor-plugin/plugin.json`, with a non-empty
-  `name`. Their runtime identity is OpenClaw's lowercase, hyphen-normalized name,
+- Bundle plugins require at least one supported host manifest. When several are present,
+  ClawHub selects `.codex-plugin/plugin.json`, then `.cursor-plugin/plugin.json`, then
+  `.claude-plugin/plugin.json`, matching OpenClaw. The selected manifest must have a non-empty
+  `name`. Its runtime identity is OpenClaw's lowercase, hyphen-normalized name,
   never a native envelope, upload hint, or temporary directory name. Path-like,
   control-character, or unidentifiable names are rejected. A supplied bundle
-  `format` or `id` must match the selected manifest. Multiple bundle markers and
-  unknown formats are rejected. Native package entrypoints require `code-plugin`.
+  `format` or `id` must match the selected manifest. Unknown formats are rejected. Native package entrypoints require `code-plugin`.
 - Plugin metadata files are bounded to 256 KiB and must be UTF-8 JSON objects.
   Selecting a manifest does not remove any files from security inspection.
 - Code plugins require `package.json`, source repo metadata, source commit
@@ -2075,11 +2110,16 @@ uncached results. Recommendations never publish themselves.
   the evidence period is thirty completed UTC days, end exclusive.
 
 Each publication item has `id`, `version`, `selectionBasis` (`editorial` or
-`telemetry`) and `reason`. Telemetry entries include positive `installs30d` and
-nonnegative `installs7d`, counted within that same window. Plugin order is all eight
-saved editorial reservations followed by eight telemetry selections. Skills use
-sixteen native `clawhub:<skill-id>` identities, all telemetry selections. Include
-editorial install counts too when the report provides them. Native-only skill reports
+`telemetry`) and `reason`. Automatic plugin entries include positive `downloads30d`
+and nonnegative `downloads7d` from metered ClawHub downloads (`package-daily-downloads`);
+skills keep `installs30d` and `installs7d` (`skill-daily-installs`). Both rank by the
+30-day count, then the final seven days, then stable identity. Downloads measure
+ClawHub activity, not unique users or successful installs, and exclude npm traffic.
+Plugin order is all eight saved editorial reservations followed by eight telemetry
+selections. Skills use sixteen native `clawhub:<skill-id>` identities, all telemetry
+selections. Include the matching editorial counts when the report provides them.
+Regenerate saved plugin recommendations based on installs before publishing.
+Native-only skill reports
 cannot publish while skills.sh selections are present; remove those selections first.
 
 Create the recommendation report through `POST /api/v1/search-insights/reports`

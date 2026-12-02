@@ -9,10 +9,12 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("./lib/verifiedClientIp", () => ({
   getVerifiedClientIp: async () => "203.0.113.1",
 }));
+import { createPackageSeedDefaults } from "../src/__tests__/helpers/packageSeed";
 import { api, internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
-import { compareCatalogSearchEntries } from "./httpApiV1/packagesV1";
-import { extractPackageDigestFields, upsertPackageSearchDigest } from "./lib/packageSearchDigest";
+import { compareCatalogSearchEntries } from "./lib/catalogPage";
+import { upsertPackageSearchDigest } from "./lib/packageSearchDigest";
+import { extractPackageDigestFields } from "./lib/packageSearchDigestProjection";
 import { hashToken } from "./lib/tokens";
 import { PACKAGE_TRENDING_LEADERBOARD_KIND } from "./packageLeaderboards";
 import schema from "./schema";
@@ -312,16 +314,12 @@ describe("normal plugin catalog visibility", () => {
     const { packageId, ownerUserId } = await t.run(async (ctx) => {
       const createdOwnerUserId = await ctx.db.insert("users", { handle: "version-owner" });
       const createdPackageId = await ctx.db.insert("packages", {
+        ...createPackageSeedDefaults(),
         name: "@runtime/version-pagination",
         normalizedName: "@runtime/version-pagination",
         displayName: "Version pagination",
         ownerUserId: createdOwnerUserId,
-        family: "code-plugin",
-        channel: "community",
-        isOfficial: false,
-        tags: {},
         stats: { downloads: 0, installs: 0, stars: 0, versions: 2 },
-        createdAt: 1,
         updatedAt: 3,
       });
       return { packageId: createdPackageId, ownerUserId: createdOwnerUserId };
@@ -473,18 +471,17 @@ describe("normal plugin catalog visibility", () => {
         const names = body.results
           ? body.results.map((entry: { package: { name: string } }) => entry.package.name)
           : body.items.map((entry: { name: string }) => entry.name);
-        const expected =
-          route.includes("highlightedOnly=true") || route.includes("sort=trending")
-            ? []
-            : route.includes("channel=private")
-              ? viewer === "anonymous"
-                ? []
-                : ["whatsapp-private"]
-              : route.includes("/code-plugins")
-                ? ["@openclaw/whatsapp"]
-                : route.includes("/bundle-plugins")
-                  ? ["whatsapp-bundle"]
-                  : expectedNames;
+        const expected = route.includes("sort=trending")
+          ? []
+          : route.includes("channel=private")
+            ? viewer === "anonymous"
+              ? []
+              : ["whatsapp-private"]
+            : route.includes("/code-plugins")
+              ? ["@openclaw/whatsapp"]
+              : route.includes("/bundle-plugins")
+                ? ["whatsapp-bundle"]
+                : expectedNames;
         expect(names.sort(), route).toEqual(expected);
       }
       const browser = viewer === "anonymous" ? t : t.withIdentity({ subject: ownerUserId });

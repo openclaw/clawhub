@@ -22,6 +22,7 @@ import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { strToU8, zipSync } from "fflate";
 import { afterEach, describe, expect, it } from "vitest";
+import { makeApiSkill } from "../test/apiFixtures.js";
 import { runGit } from "../test/git.js";
 
 const require = createRequire(import.meta.url);
@@ -29,6 +30,8 @@ const packageRoot = resolve(import.meta.dirname, "..");
 const repoRoot = resolve(packageRoot, "..", "..");
 const binPath = join(packageRoot, "bin", "clawdhub.js");
 const distCliPath = join(packageRoot, "dist", "cli.js");
+
+const skillPublishCommands = [{ command: ["skill", "publish"] }, { command: ["publish"] }];
 
 const tempDirs: string[] = [];
 const servers: Server[] = [];
@@ -143,6 +146,17 @@ async function startLocalRegistry(catalogItems?: unknown[]) {
     if (bodyText) recorded.body = JSON.parse(bodyText) as unknown;
     requests.push(recorded);
 
+    if (url.pathname === "/api/v1/stars/demo") {
+      if (request.method === "POST") {
+        writeJson(response, 200, { ok: true, starred: true, alreadyStarred: false });
+        return;
+      }
+      if (request.method === "DELETE") {
+        writeJson(response, 200, { ok: true, unstarred: true, alreadyUnstarred: false });
+        return;
+      }
+    }
+
     if (url.pathname === "/api/v1/packages/%40openclaw%2Fdemo-plugin/trusted-publisher") {
       if (request.method === "POST") {
         writeJson(response, 200, { trustedPublisher: trustedPublisherFixture });
@@ -168,15 +182,11 @@ async function startLocalRegistry(catalogItems?: unknown[]) {
 
     if (request.method === "GET" && url.pathname === "/api/v1/skills/demo") {
       writeJson(response, 200, {
-        skill: {
-          slug: "demo",
-          displayName: "Demo",
+        skill: makeApiSkill({
           summary: "Local fixture",
-          tags: {},
-          stats: {},
           createdAt: 1,
           updatedAt: 2,
-        },
+        }),
         latestVersion: {
           version: "1.0.0",
           createdAt: 2,
@@ -313,6 +323,7 @@ describe("built CLI artifact", () => {
       "schemaShared",
       "templateAgent",
       "templateBundled",
+      "templateManifestSummary",
       "templatePackage",
       "templatePaths",
       "templates",
@@ -345,6 +356,69 @@ describe("built CLI artifact", () => {
       `for (const url of ${JSON.stringify(imports)}) await import(url);`,
     ]);
     expect(load.status, load.stderr).toBe(0);
+
+    const { registry, requests } = await startLocalRegistry();
+    const workdir = await makeTmpDir("clawhub-artifact-stars-");
+    const configPath = await writeConfigWithToken(workdir, registry);
+    for (const scenario of [
+      { command: "star", method: "POST", message: "OK. Starred demo" },
+      { command: "unstar", method: "DELETE", message: "OK. Unstarred demo" },
+    ]) {
+      const result = await runNodeAsync(
+        [
+          join(isolatedRoot, "bin", "clawdhub.js"),
+          "--workdir",
+          workdir,
+          "--registry",
+          registry,
+          "--no-input",
+          scenario.command,
+          "@OpenClaw/Demo",
+          "--yes",
+        ],
+        { CLAWHUB_CONFIG_PATH: configPath },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toBe(`${scenario.message}\n`);
+      expect(result.stderr).toBe("");
+      expect(requests.slice(-1)).toEqual([
+        {
+          method: scenario.method,
+          path: "/api/v1/stars/demo?ownerHandle=openclaw",
+          authorization: "Bearer test-token",
+          ...(scenario.method === "POST" ? { body: {} } : {}),
+        },
+      ]);
+    }
+    expect(requests).toHaveLength(2);
+
+    const legacyUnstar = pathToFileURL(
+      join(isolatedRoot, "dist", "cli", "commands", "unstar.js"),
+    ).href;
+    const opts = {
+      workdir,
+      dir: join(workdir, "skills"),
+      site: registry,
+      registry,
+      registrySource: "cli",
+    };
+    const legacyResult = await runNodeAsync(
+      [
+        "--input-type=module",
+        "--eval",
+        `const { cmdUnstarSkill } = await import(${JSON.stringify(legacyUnstar)}); await cmdUnstarSkill(${JSON.stringify(opts)}, "@OpenClaw/Demo", { yes: true }, false);`,
+      ],
+      { CLAWHUB_CONFIG_PATH: configPath },
+    );
+    expect(legacyResult.status, legacyResult.stderr).toBe(0);
+    expect(legacyResult.stdout).toBe("OK. Unstarred demo\n");
+    expect(legacyResult.stderr).toBe("");
+    expect(requests).toHaveLength(3);
+    expect(requests[2]).toEqual({
+      method: "DELETE",
+      path: "/api/v1/stars/demo?ownerHandle=openclaw",
+      authorization: "Bearer test-token",
+    });
   });
 
   it("dispatches public trusted-publisher set and delete commands from built output", async () => {
@@ -407,15 +481,12 @@ describe("built CLI artifact", () => {
   });
 
   it("explores same-slug owners, null versions, and an older custom registry", async () => {
-    const item = {
+    const item = makeApiSkill({
       slug: "shared-fixture",
       displayName: "Fixture skill",
-      summary: null,
-      tags: {},
-      stats: {},
       createdAt: 1,
       updatedAt: 2,
-    };
+    });
     const current = await startLocalRegistry([
       {
         ...item,
@@ -472,77 +543,106 @@ describe("built CLI artifact", () => {
     expect(result.stdout.trim()).toBe(packageJson.version);
   });
 
-  it("documents automatic skill publish versions without a bump flag", () => {
-    const result = runNode([binPath, "skill", "publish", "--help"]);
+  it.each(skillPublishCommands)(
+    "documents automatic skill publish versions without a bump flag ($command)",
+    ({ command }) => {
+      const result = runNode([binPath, ...command, "--help"]);
 
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain("--version <version>");
-    expect(result.stdout).toContain("--dry-run");
-    expect(result.stdout).toContain("--json");
-    expect(result.stdout).not.toContain("--bump");
-  });
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain("--version <version>");
+      expect(result.stdout).toContain("--dry-run");
+      expect(result.stdout).toContain("--json");
+      expect(result.stdout).not.toContain("--bump");
+    },
+  );
 
-  it("resolves the next patch version in skill publish dry-run json mode", async () => {
-    const { registry, requests } = await startLocalRegistry();
-    const workdir = await makeTmpDir("clawhub-artifact-skill-publish-");
-    const skillDir = join(workdir, "changed-skill");
-    await mkdir(skillDir, { recursive: true });
-    await writeFile(join(skillDir, "SKILL.md"), "# Changed skill\n", "utf8");
+  it.each(skillPublishCommands)(
+    "resolves the next patch version in skill publish dry-run json mode ($command)",
+    async ({ command }) => {
+      const { registry, requests } = await startLocalRegistry();
+      const workdir = await makeTmpDir("clawhub-artifact-skill-publish-");
+      const skillDir = join(workdir, "changed-skill");
+      await mkdir(skillDir, { recursive: true });
+      await writeFile(join(skillDir, "SKILL.md"), "# Changed skill\n", "utf8");
 
-    const result = await runNodeAsync([
-      binPath,
-      "--workdir",
-      workdir,
-      "--registry",
-      registry,
-      "skill",
-      "publish",
-      "changed-skill",
-      "--dry-run",
-      "--json",
-    ]);
+      const result = await runNodeAsync([
+        binPath,
+        "--workdir",
+        workdir,
+        "--registry",
+        registry,
+        ...command,
+        "changed-skill",
+        "--dry-run",
+        "--json",
+      ]);
 
-    expect(result.status).toBe(0);
-    expect(result.stderr).toBe("");
-    expect(JSON.parse(result.stdout)).toMatchObject({
-      status: "would-publish",
-      slug: "changed-skill",
-      version: "1.2.4",
-      latestVersion: "1.2.3",
-    });
-    expect(requests.map((request) => request.method)).toEqual(["GET"]);
-    expect(requests[0]?.path).toMatch(/^\/api\/v1\/resolve\?slug=changed-skill&hash=/);
-  });
+      expect(result.status).toBe(0);
+      expect(result.stderr).toBe("");
+      expect(result.stdout).toBe(
+        `${JSON.stringify(
+          {
+            ok: true,
+            status: "would-publish",
+            slug: "changed-skill",
+            displayName: "Changed Skill",
+            folder: skillDir,
+            version: "1.2.4",
+            latestVersion: "1.2.3",
+            fileCount: 1,
+            fingerprint: "f5fde5e036293b04bcc2ba33a6d35ee187e18bc2691b03041c2f0139eb598945",
+          },
+          null,
+          2,
+        )}\n`,
+      );
+      expect(requests.map((request) => request.method)).toEqual(["GET"]);
+      expect(requests[0]?.path).toMatch(/^\/api\/v1\/resolve\?slug=changed-skill&hash=/);
+    },
+  );
 
-  it("defaults a new skill to 1.0.0 when the resolver returns 404", async () => {
-    const { registry } = await startLocalRegistry();
-    const workdir = await makeTmpDir("clawhub-artifact-new-skill-publish-");
-    const skillDir = join(workdir, "new-skill");
-    await mkdir(skillDir, { recursive: true });
-    await writeFile(join(skillDir, "SKILL.md"), "# New skill\n", "utf8");
+  it.each(skillPublishCommands)(
+    "defaults a new skill to 1.0.0 when the resolver returns 404 ($command)",
+    async ({ command }) => {
+      const { registry } = await startLocalRegistry();
+      const workdir = await makeTmpDir("clawhub-artifact-new-skill-publish-");
+      const skillDir = join(workdir, "new-skill");
+      await mkdir(skillDir, { recursive: true });
+      await writeFile(join(skillDir, "SKILL.md"), "# New skill\n", "utf8");
 
-    const result = await runNodeAsync([
-      binPath,
-      "--workdir",
-      workdir,
-      "--registry",
-      registry,
-      "skill",
-      "publish",
-      "new-skill",
-      "--dry-run",
-      "--json",
-    ]);
+      const result = await runNodeAsync([
+        binPath,
+        "--workdir",
+        workdir,
+        "--registry",
+        registry,
+        ...command,
+        "new-skill",
+        "--dry-run",
+        "--json",
+      ]);
 
-    expect(result.status).toBe(0);
-    expect(result.stderr).toBe("");
-    expect(JSON.parse(result.stdout)).toMatchObject({
-      status: "would-publish",
-      slug: "new-skill",
-      version: "1.0.0",
-      latestVersion: null,
-    });
-  });
+      expect(result.status).toBe(0);
+      expect(result.stderr).toBe("");
+      expect(result.stdout).toBe(
+        `${JSON.stringify(
+          {
+            ok: true,
+            status: "would-publish",
+            slug: "new-skill",
+            displayName: "New Skill",
+            folder: skillDir,
+            version: "1.0.0",
+            latestVersion: null,
+            fileCount: 1,
+            fingerprint: "0b4e27097fb1a45461556163336bbd629421383f9c6d76191825a6f44c893060",
+          },
+          null,
+          2,
+        )}\n`,
+      );
+    },
+  );
 
   it("runs help from the published bin entrypoint", async () => {
     const result = runNode([binPath, "--help"]);
@@ -650,6 +750,68 @@ describe("built CLI artifact", () => {
       "--json",
     ];
   }
+
+  it.each([false, true])(
+    "preserves OIDC failure diagnostics or publishes with an available fallback token (token=%s)",
+    async (hasToken) => {
+      const { root, pluginDir, tempRoot } = await makePackingFixture();
+      const requests: Array<{ path: string; authorization?: string }> = [];
+      const server = createServer(async (request, response) => {
+        await readRequestBody(request);
+        requests.push({ path: request.url ?? "", authorization: request.headers.authorization });
+        if (request.url === "/oidc?audience=clawhub") {
+          response.writeHead(503);
+          response.end("OIDC temporarily unavailable");
+        } else if (request.url === "/api/v1/packages") {
+          writeJson(response, 200, {
+            ok: true,
+            packageId: "pkg_1",
+            releaseId: "rel_1",
+            publicationStatus: "published",
+          });
+        } else {
+          writeJson(response, 404, { error: "unexpected request" });
+        }
+      });
+      servers.push(server);
+      await new Promise<void>((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+      const registry = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+      const configPath = join(root, "config.json");
+      await writeFile(
+        configPath,
+        JSON.stringify({ registry, ...(hasToken ? { token: "fallback-token" } : {}) }),
+      );
+      const args = packingArgs(root, pluginDir).filter((arg) => arg !== "--dry-run");
+      args[args.indexOf("--registry") + 1] = registry;
+      const result = await runNodeAsync(args, {
+        CLAWHUB_CONFIG_PATH: configPath,
+        ACTIONS_ID_TOKEN_REQUEST_URL: registry + "/oidc",
+        ACTIONS_ID_TOKEN_REQUEST_TOKEN: "synthetic-request-token",
+        TRUSTED_TOOLING_IDENTITY_JSON: "",
+        NO_PROXY: "127.0.0.1",
+        no_proxy: "127.0.0.1",
+        TMPDIR: tempRoot,
+      });
+      expect(result.signal).toBeNull();
+      expect(requests[0]?.path, result.stderr + result.stdout).toBe("/oidc?audience=clawhub");
+      if (hasToken) {
+        expect(result.status, result.stderr).toBe(0);
+        expect(JSON.parse(result.stdout).status).toBe("published");
+        expect(requests).toHaveLength(2);
+        expect(requests[1]).toEqual({
+          path: "/api/v1/packages",
+          authorization: "Bearer fallback-token",
+        });
+      } else {
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain(
+          "GitHub OIDC token request failed (503): OIDC temporarily unavailable",
+        );
+        expect(result.stderr).not.toContain("Not logged in");
+        expect(requests).toHaveLength(1);
+      }
+    },
+  );
 
   it("cleans folder-publish temporary packs when npm is missing in the real CLI process", async () => {
     const { root, pluginDir, tempRoot, emptyPath } = await makePackingFixture();
@@ -953,18 +1115,160 @@ describe("built CLI artifact", () => {
 
     expect(result.status).toBe(0);
     expect(result.stderr).toBe("");
-    const parsed = JSON.parse(result.stdout) as {
-      ok: boolean;
-      summary: { wouldPublish: number; alreadySynced: number };
-      wouldPublish: Array<{ slug: string; version: string; status: string }>;
-    };
-    expect(parsed.ok).toBe(true);
-    expect(parsed.summary).toMatchObject({ wouldPublish: 2, alreadySynced: 1 });
-    expect(parsed.wouldPublish.map((entry) => [entry.slug, entry.version, entry.status])).toEqual([
-      ["changed-skill", "1.2.4", "update"],
-      ["new-skill", "1.0.0", "new"],
-    ]);
+    expect(result.stdout).toBe(
+      `${JSON.stringify(
+        {
+          ok: true,
+          dryRun: true,
+          registry,
+          roots: [workdir, root],
+          summary: {
+            wouldPublish: 2,
+            published: 0,
+            submitted: 0,
+            alreadySynced: 1,
+            skipped: 0,
+            failed: 0,
+          },
+          wouldPublish: [
+            {
+              slug: "changed-skill",
+              displayName: "Changed Skill",
+              folder: join(root, "changed-skill"),
+              status: "update",
+              version: "1.2.4",
+              latestVersion: "1.2.3",
+              fileCount: 1,
+              fingerprint: "57c82c2242d086f6c58bba3808cb4c57238fdc602485f23b8405f03d480606f5",
+            },
+            {
+              slug: "new-skill",
+              displayName: "New Skill",
+              folder: join(root, "new-skill"),
+              status: "new",
+              version: "1.0.0",
+              latestVersion: null,
+              fileCount: 1,
+              fingerprint: "05f9244a4580ffeab845d772886c7a0b74bfd12fff748455ddc6c194918f8a37",
+            },
+          ],
+          published: [],
+          submitted: [],
+          alreadySynced: [
+            { slug: "synced-skill", folder: join(root, "synced-skill"), version: "1.0.0" },
+          ],
+          skipped: [],
+          failed: [],
+        },
+        null,
+        2,
+      )}\n`,
+    );
     expect(requests.map((request) => request.path)).not.toContain("/api/cli/telemetry/install");
+  });
+
+  it("emits one JSON document for mixed sync publication results", async () => {
+    const workdir = await makeTmpDir("clawhub-artifact-sync-results-");
+    const root = join(workdir, "skills");
+    const slugs = ["failed", "pending", "published", "synced"];
+    for (const slug of slugs) {
+      await mkdir(join(root, slug), { recursive: true });
+      await writeFile(join(root, slug, "SKILL.md"), `# ${slug}\n`, "utf8");
+    }
+    const publishedSlugs: string[] = [];
+    const server = createServer(async (request, response) => {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      const body = await readRequestBody(request);
+      if (url.pathname === "/api/v1/resolve") {
+        writeJson(response, 200, {
+          match: url.searchParams.get("slug") === "synced" ? { version: "1.0.0" } : null,
+          latestVersion: { version: "1.0.0" },
+        });
+      } else if (url.pathname === "/api/v1/skills/-/upload-url") {
+        writeJson(response, 200, { uploadUrl: `${registry}/upload`, uploadTicket: "ticket" });
+      } else if (url.pathname === "/upload") {
+        writeJson(response, 200, { storageId: "storage" });
+      } else if (url.pathname === "/api/v1/skills") {
+        const { slug } = JSON.parse(body) as { slug: string };
+        publishedSlugs.push(slug);
+        if (slug === "failed") {
+          response.writeHead(400, { "Content-Type": "text/plain" });
+          response.end("Fixture publish rejected");
+        } else {
+          writeJson(response, 200, {
+            ok: true,
+            skillId: slug,
+            versionId: `${slug}-version`,
+            publicationStatus: slug === "pending" ? "pending" : "published",
+          });
+        }
+      } else {
+        writeJson(response, 404, { error: "Unexpected fixture request" });
+      }
+    });
+    await new Promise<void>((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+    servers.push(server);
+    const registry = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const configPath = await writeConfigWithToken(workdir, registry);
+    const result = await runNodeAsync(
+      [
+        binPath,
+        "--workdir",
+        workdir,
+        "--registry",
+        registry,
+        "--no-input",
+        "sync",
+        "--all",
+        "--owner",
+        "artifact-user",
+        "--json",
+      ],
+      { CLAWHUB_CONFIG_PATH: configPath },
+    );
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe("");
+    const parsed = JSON.parse(result.stdout);
+    expect(parsed.failed).toEqual([
+      { slug: "failed", message: expect.stringContaining("Fixture publish rejected") },
+    ]);
+    expect(result.stdout).toBe(
+      `${JSON.stringify(
+        {
+          ok: false,
+          dryRun: false,
+          registry,
+          roots: [workdir, root],
+          owner: "artifact-user",
+          summary: {
+            wouldPublish: 0,
+            published: 1,
+            submitted: 1,
+            alreadySynced: 1,
+            skipped: 0,
+            failed: 1,
+          },
+          wouldPublish: [],
+          published: [{ slug: "published", folder: join(root, "published"), version: "1.0.1" }],
+          submitted: [
+            {
+              slug: "pending",
+              folder: join(root, "pending"),
+              version: "1.0.1",
+              status: "pending-publication",
+              publicationStatus: "pending",
+            },
+          ],
+          alreadySynced: [{ slug: "synced", folder: join(root, "synced"), version: "1.0.0" }],
+          skipped: [],
+          failed: parsed.failed,
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    expect(publishedSlugs).toEqual(["failed", "pending", "published"]);
   });
 
   it("reports unknown top-level commands clearly", async () => {

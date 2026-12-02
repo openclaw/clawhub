@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SearchInsightReport } from "../../../convex/lib/searchInsights";
 import { SearchInsightsPage } from "./SearchInsightsPage";
@@ -76,6 +76,15 @@ const report: SearchInsightReport = {
 };
 
 describe("SearchInsightsPage", () => {
+  it("puts the search demand table in a named keyboard scroll region", async () => {
+    getReport.mockResolvedValue(report);
+    render(<SearchInsightsPage />);
+
+    const region = await screen.findByRole("region", { name: "Search demand results" });
+    expect(region.tabIndex).toBe(0);
+    expect(within(region).getByRole("table")).toBeTruthy();
+  });
+
   it("shows adoption candidates with no search demand and clears them when a catalog load fails", async () => {
     getReport.mockResolvedValue({ ...report, totalSearches7d: 0 });
     getRecommendations
@@ -121,15 +130,15 @@ describe("SearchInsightsPage", () => {
                 change: "add",
                 selectionBasis: "telemetry",
                 slot: 8,
-                reason: "Highest recorded installs among eligible remaining plugins.",
+                reason: "Highest metered downloads among eligible remaining plugins.",
                 emerging: true,
                 support: "adoption-only",
                 search: null,
                 adoption: {
-                  source: "package-daily-installs",
+                  source: "package-daily-downloads",
                   rank: 1,
-                  installs30d: 40,
-                  installs7d: 3,
+                  downloads30d: 40,
+                  downloads7d: 3,
                   importedRows: 0,
                   importDatasetVersions: [],
                   periodStart7d: report.generatedAt - 7 * 86_400_000,
@@ -154,12 +163,13 @@ describe("SearchInsightsPage", () => {
       target: { value: "featured" },
     });
     await screen.findByRole("link", { name: "Calendar connector" });
-    expect(screen.getByText(/recorded installs \/ 30 days/)).toBeTruthy();
+    expect(screen.getByText(/metered ClawHub downloads \/ 30 days/)).toBeTruthy();
     expect(screen.getByText(/1 ready of 16 plugins/)).toBeTruthy();
     expect(screen.getByText(/7 open telemetry places. We do not pad/)).toBeTruthy();
-    expect(screen.getByText(/Slot 9 · Recorded installs/)).toBeTruthy();
+    expect(screen.getByText(/Slot 9 · Metered ClawHub downloads/)).toBeTruthy();
     expect(screen.getByText(/do not establish demand for an individual artifact/)).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Search demand results" })).toBeNull();
     fireEvent.change(screen.getByRole("combobox", { name: "Catalog" }), {
       target: { value: "skill" },
     });
@@ -285,6 +295,20 @@ describe("SearchInsightsPage", () => {
     await screen.findByRole("table");
     expect(startReport.mock.lastCall?.[0].refreshOf).toBeUndefined();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+  it("explains a scan-budget failure by its remedy instead of offering a retry", async () => {
+    getReport.mockResolvedValue(report);
+    const page = render(<SearchInsightsPage />);
+    await screen.findByText("33");
+    statuses.set("report-1", {
+      ...statuses.get("report-1"),
+      status: "failed",
+      failureCode: "report_scan_budget_exceeded",
+    });
+    page.rerender(<SearchInsightsPage />);
+    const alert = screen.getByRole("alert").textContent;
+    expect(alert).toContain("Choose a single source");
+    expect(alert).not.toContain("Refresh to retry");
   });
   it.each(["failed", "expired", "incomplete", "removed"])(
     "shows a visible %s outcome and allows a new generation",

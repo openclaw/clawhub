@@ -3,18 +3,19 @@
 import { createRequire } from "node:module";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
-import type { AnchorHTMLAttributes, ComponentType, ReactNode } from "react";
+import type { AnchorHTMLAttributes, ReactNode } from "react";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   fetchPackageDetail,
   fetchPackageFile,
-  fetchPackageReadme,
   fetchPackageVersion,
   fetchPackageVersions,
   type PackageDetailResponse,
   type PackageVersionDetail,
 } from "../lib/packageApi";
+import { loadPluginDetail, PluginDetailPage } from "../routes/plugins/$name";
+import { setViewportWidth } from "./helpers/viewport";
 
 const isRateLimitedPackageApiErrorMock = vi.fn(
   (error: unknown) =>
@@ -68,11 +69,7 @@ let loaderDataMock: PluginDetailLoaderData = {
 };
 
 vi.mock("@tanstack/react-router", () => ({
-  createFileRoute: () => (config: { loader?: unknown; head?: unknown; component?: unknown }) => ({
-    __config: config,
-    useParams: () => paramsMock,
-    useLoaderData: () => loaderDataMock,
-  }),
+  createFileRoute: () => () => ({}),
   useRouterState: ({
     select,
   }: {
@@ -125,7 +122,6 @@ vi.mock("sonner", () => ({
 vi.mock("../lib/packageApi", () => ({
   fetchPackageDetail: vi.fn(),
   fetchPackageFile: vi.fn(),
-  fetchPackageReadme: vi.fn(),
   fetchPackageVersion: vi.fn(),
   fetchPackageVersions: vi.fn(),
   isRateLimitedPackageApiError: (error: unknown) => isRateLimitedPackageApiErrorMock(error),
@@ -150,66 +146,63 @@ vi.mock("../components/MarkdownPreview", () => ({
   }) => <div>{children}</div>,
 }));
 
-async function loadRoute() {
-  return (await import("../routes/plugins/$name")).Route as unknown as {
-    __config: {
-      loader?: ({ params }: { params: { name: string } }) => Promise<PluginDetailLoaderData>;
-      component?: ComponentType;
-    };
-  };
+function DetailPage() {
+  return <PluginDetailPage name={paramsMock.name} loaderData={loaderDataMock} />;
+}
+
+function getInstallCard() {
+  return within(screen.getByRole("complementary")).getByRole("article", { name: "Install" });
+}
+
+function getPluginHeader() {
+  return within(screen.getByRole("heading", { level: 1 }).closest("header")!);
+}
+
+function getInstallMenuTrigger() {
+  return getPluginHeader().getByRole("button", { name: "More install options" });
+}
+
+function openInstallMenu() {
+  fireEvent.keyDown(getInstallMenuTrigger(), { key: "ArrowDown" });
+  return within(screen.getByRole("menu")).getByRole("menuitem", { name: "Copy CLI command" });
+}
+
+function openVersions(name: string | RegExp = /^View releases?\b/) {
+  const metadata = screen.getByRole("group", { name: "Plugin metadata" });
+  fireEvent.click(within(metadata).getByRole("button", { name }));
+  const dialog = screen.getByRole("dialog", { name: "Release details" });
+  expect(within(dialog).getByRole("tab", { name: "Versions", selected: true })).toBeTruthy();
+  return dialog;
+}
+
+function openActivity() {
+  const dialog = openVersions();
+  fireEvent.click(within(dialog).getByRole("tab", { name: "Activity" }));
+  return dialog;
+}
+
+function closeDialog() {
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /^Close/i }));
 }
 
 function openRelease(version: string) {
-  const versionPattern = new RegExp(`v${version.replaceAll(".", "\\.")}`);
-  const toggle = screen
-    .getAllByRole("button")
-    .find(
-      (button) =>
-        button.classList.contains("skill-version-release-toggle") &&
-        versionPattern.test(button.textContent ?? ""),
-    );
-  if (!toggle) {
-    throw new Error(`Version toggle for v${version} not found`);
-  }
-  fireEvent.click(toggle);
+  fireEvent.click(screen.getByRole("button", { name: `Show changelog for v${version}` }));
 }
 
 describe("plugin detail route", () => {
-  function setViewportWidth(width: number) {
-    vi.stubGlobal("matchMedia", (query: string) => {
-      const minWidth = /\(min-width:\s*(\d+)px\)/.exec(query)?.[1];
-      const maxWidth = /\(max-width:\s*(\d+)px\)/.exec(query)?.[1];
-      const matches = minWidth
-        ? width >= Number(minWidth)
-        : maxWidth
-          ? width <= Number(maxWidth)
-          : false;
-
-      return {
-        matches,
-        media: query,
-        onchange: null,
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        dispatchEvent: vi.fn(),
-      };
-    });
-  }
-
   beforeEach(() => {
     setViewportWidth(1071);
     paramsMock = { name: "demo-plugin" };
     pathnameMock = "/plugins/demo-plugin";
-    window.location.hash = "";
+    window.history.replaceState(null, "", pathnameMock);
     vi.mocked(fetchPackageDetail).mockReset();
     vi.mocked(fetchPackageFile).mockReset();
-    vi.mocked(fetchPackageReadme).mockReset();
     vi.mocked(fetchPackageVersion).mockReset();
     vi.mocked(fetchPackageVersions).mockReset();
     vi.mocked(fetchPackageVersions).mockResolvedValue(emptyVersions);
-    vi.mocked(fetchPackageFile).mockResolvedValue("# Bundled Skill");
+    vi.mocked(fetchPackageFile).mockImplementation(async (_name, path) =>
+      path === "README.md" ? null : "# Bundled Skill",
+    );
     loaderDataMock = {
       detail: {
         package: {
@@ -268,8 +261,151 @@ describe("plugin detail route", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
+
+  it("offers the desktop link and a separate keyboard-accessible install menu in the plugin header", async () => {
+    loaderDataMock.detail.package = {
+      ...loaderDataMock.detail.package!,
+      name: "@owner/scoped-plugin",
+      latestVersion: "1.0.0",
+    };
+
+    render(<DetailPage />);
+
+    const header = getPluginHeader();
+    const install = header.getByRole("link", {
+      name: "Install in OpenClaw",
+      description: "Requires OpenClaw desktop app",
+    });
+    expect(install.getAttribute("href")).toBe(
+      "openclaw://plugins/install?name=%40owner%2Fscoped-plugin",
+    );
+    expect(header.getByRole("link", { name: "OpenClaw desktop app" }).getAttribute("href")).toBe(
+      "https://openclaw.ai/install",
+    );
+    const trigger = getInstallMenuTrigger();
+    expect(install.contains(trigger)).toBe(false);
+    expect(trigger.getAttribute("aria-haspopup")).toBe("menu");
+    expect(screen.queryByRole("menu")).toBeNull();
+    trigger.focus();
+    const item = openInstallMenu();
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(item, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("keeps the README and release metadata without a duplicate install card", async () => {
+    loaderDataMock.detail.package!.latestVersion = "1.0.0";
+    loaderDataMock.readme = "Getting started with Demo";
+    render(<DetailPage />);
+
+    expect(screen.queryByRole("article", { name: "Install" })).toBeNull();
+    expect(screen.queryByText("Package details")).toBeNull();
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.getByText("Getting started with Demo")).toBeTruthy();
+    const rail = within(screen.getByRole("complementary"));
+    const metadata = within(rail.getByRole("group", { name: "Plugin metadata" }));
+    expect(metadata.getByRole("button", { name: "View release 1.0.0" }).textContent).toBe("1.0.0");
+    const dialog = openVersions("View release 1.0.0");
+    expect(within(dialog).getByRole("link", { name: "Download" }).getAttribute("href")).toBe(
+      "/api/v1/packages/demo-plugin/download?version=1.0.0",
+    );
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it.each([
+    { family: "bundle-plugin", name: "discord", href: "openclaw://plugins/install?name=discord" },
+    {
+      family: "code-plugin",
+      name: "owner/plugin",
+      href: "openclaw://plugins/install?name=owner%2Fplugin",
+    },
+  ] as const)(
+    "preserves the exact published $family name $name in the Mac link",
+    async ({ family, name, href }) => {
+      loaderDataMock.detail.package = {
+        ...loaderDataMock.detail.package!,
+        family,
+        name,
+        latestVersion: "1.0.0",
+      };
+      render(<DetailPage />);
+      expect(
+        getPluginHeader().getByRole("link", { name: "Install in OpenClaw" }).getAttribute("href"),
+      ).toBe(href);
+    },
+  );
+
+  it.each(["unpublished", "beta-only", "skill", "malicious package", "malicious release"] as const)(
+    "does not offer a Mac launch for a %s",
+    async (state) => {
+      loaderDataMock.detail.package = {
+        ...loaderDataMock.detail.package!,
+        latestVersion: state === "unpublished" || state === "beta-only" ? null : "1.0.0",
+        family: state === "skill" ? "skill" : "code-plugin",
+        scanStatus: state === "malicious package" ? "malicious" : "clean",
+      };
+      if (state === "beta-only") {
+        loaderDataMock.version = {
+          package: null,
+          version: { version: "1.1.0-beta.1", createdAt: 1, changelog: "", files: [] },
+        };
+      }
+      if (state === "malicious release") {
+        loaderDataMock.version = {
+          package: null,
+          version: {
+            version: "1.0.0",
+            createdAt: 1,
+            changelog: "",
+            files: [],
+            verification: {
+              tier: "source-linked",
+              scope: "artifact-only",
+              scanStatus: "malicious",
+            },
+          },
+        };
+      }
+      render(<DetailPage />);
+      expect(screen.queryByRole("link", { name: "Install in OpenClaw" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "More install options" })).toBeNull();
+      if (state !== "skill") {
+        const releaseButton =
+          state === "unpublished"
+            ? "View releases"
+            : state === "beta-only"
+              ? "View release 1.1.0-beta.1"
+              : "View release 1.0.0";
+        const dialog = openVersions(releaseButton);
+        expect(within(dialog).queryByRole("link", { name: "Download" })).toBeNull();
+        closeDialog();
+      }
+      if (state === "malicious package" || state === "malicious release") {
+        expect(screen.getByText("Download blocked")).toBeTruthy();
+        expect(screen.queryByRole("article", { name: "Install" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Install" })).toBeNull();
+        expect(screen.queryByRole("button", { name: /Copy plugin install/ })).toBeNull();
+        expect(screen.queryByRole("dialog")).toBeNull();
+        return;
+      }
+      const card = getInstallCard();
+      expect(within(card).queryByRole("button", { name: "Desktop" })).toBeNull();
+      expect(within(card).getByRole("button", { name: "CLI", pressed: true })).toBeTruthy();
+      expect(
+        within(card).getByRole("button", {
+          name: `Copy ${state === "skill" ? "skill" : "plugin"} install command`,
+        }),
+      ).toBeTruthy();
+      fireEvent.click(within(card).getByRole("button", { name: "Prompt" }));
+      expect(within(card).getByRole("button", { name: "Prompt", pressed: true })).toBeTruthy();
+    },
+  );
 
   it.each([
     { family: "code-plugin", name: "demo-plugin", target: "demo-plugin@latest" },
@@ -280,38 +416,43 @@ describe("plugin detail route", () => {
     { family: "bundle-plugin", name: "demo-bundle", target: "demo-bundle@latest" },
     { family: "bundle-plugin", name: "@owner/scoped-bundle", target: "@owner/scoped-bundle" },
   ] as const)(
-    "shows and copies the CLI command and ClawHub prompt for $name",
+    "shows and copies the exact CLI command for $name",
     async ({ family, name, target }) => {
       const writeText = vi.fn().mockResolvedValue(undefined);
       vi.stubGlobal("navigator", { clipboard: { writeText } });
-      loaderDataMock.detail.package = { ...loaderDataMock.detail.package!, family, name };
-      const route = await loadRoute();
-      const Component = route.__config.component as ComponentType;
+      loaderDataMock.detail.package = {
+        ...loaderDataMock.detail.package!,
+        family,
+        name,
+        latestVersion: "1.0.0",
+      };
 
-      render(<Component />);
+      render(<DetailPage />);
 
-      const card = screen
-        .getByRole("heading", { name: "Install" })
-        .closest(".skill-install-command-card") as HTMLElement;
+      const item = openInstallMenu();
       const command = `openclaw plugins install clawhub:${target}`;
-      expect(card.querySelectorAll("pre")).toHaveLength(1);
-      expect(card.querySelector(".skill-install-command-wrap pre")).toBeTruthy();
-      expect(card.querySelector("pre")?.textContent).toBe(command);
-      expect(card.querySelector("pre")?.textContent).toContain("clawhub:");
-      expect(card.querySelector("p")).toBeNull();
-      expect(within(card).getByRole("button", { name: "CLI" }).getAttribute("aria-pressed")).toBe(
-        "true",
-      );
-      fireEvent.click(within(card).getByRole("button", { name: "Copy plugin install command" }));
-      await waitFor(() => expect(writeText).toHaveBeenCalledWith(command));
-
-      fireEvent.click(within(card).getByRole("button", { name: "Prompt" }));
-      const prompt = `Install the ${name} package from ClawHub`;
-      expect(card.querySelector("pre")?.textContent).toBe(prompt);
-      fireEvent.click(within(card).getByRole("button", { name: "Copy OpenClaw prompt" }));
-      await waitFor(() => expect(writeText).toHaveBeenCalledWith(prompt));
+      expect(item.querySelector("code")?.textContent).toBe(command);
+      fireEvent.click(item);
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith("CLI command copied"));
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(command);
+      expect(screen.queryByRole("menu")).toBeNull();
     },
   );
+
+  it("reports a failed CLI copy without claiming success", async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error("Clipboard denied"));
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    loaderDataMock.detail.package!.latestVersion = "1.0.0";
+    render(<DetailPage />);
+
+    fireEvent.click(openInstallMenu());
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Could not copy CLI command"));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(
+      "openclaw plugins install clawhub:demo-plugin@latest",
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+  });
 
   it.each([488, 1280])("preserves the skill command at viewport width %i", async (width) => {
     setViewportWidth(width);
@@ -323,116 +464,59 @@ describe("plugin detail route", () => {
       name: "demo-skill",
     };
     loaderDataMock.detail.owner = { handle: "@demo-owner", displayName: "Demo Owner", image: null };
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
 
-    render(<Component />);
+    render(<DetailPage />);
 
-    const card = screen
-      .getByRole("heading", { name: "Install" })
-      .closest(".skill-install-command-card")!;
+    const card = getInstallCard();
+    fireEvent.click(within(card).getByRole("button", { name: "CLI" }));
     const command = "openclaw skills install @demo-owner/demo-skill";
-    expect(card.querySelectorAll("pre")).toHaveLength(1);
     expect(card.querySelector("pre")?.textContent).toBe(command);
-    expect(card.querySelector("p")).toBeNull();
-    fireEvent.click(
-      within(card as HTMLElement).getByRole("button", { name: "Copy skill install command" }),
-    );
+    fireEvent.click(within(card).getByRole("button", { name: "Copy skill install command" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(command));
   });
 
-  it("uses mobile About and Stats tabs below 901px", async () => {
-    setViewportWidth(488);
-    loaderDataMock = {
-      ...loaderDataMock,
-      detail: {
-        package: {
-          ...loaderDataMock.detail.package!,
-          latestVersion: "1.0.0",
-          stats: { downloads: 597, installs: 0, stars: 0, versions: 1 },
-        },
-        owner: { handle: "demo-owner", displayName: "Demo Owner", image: null },
-      },
-      version: loaderDataMock.version,
-    };
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
+  it("expands and collapses the inline README without opening release details", async () => {
+    // jsdom does not lay out text. Give the README a measured height larger than its clamp.
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(560);
+    loaderDataMock.readme = Array.from({ length: 120 }, (_, i) => "README line " + i).join("\n");
+    render(<DetailPage />);
 
-    const { container } = render(<Component />);
-
-    await waitFor(() => {
-      expect(container.querySelector(".detail-mobile-master-tab-list")).toBeTruthy();
-    });
-
-    expect(screen.getByRole("tab", { name: "About" }).getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("tab", { name: "Stats" }).getAttribute("aria-selected")).toBe("false");
-    expect(
-      container.querySelector("#plugin-mobile-master-panel-stats")?.hasAttribute("hidden"),
-    ).toBe(true);
-    expect(container.querySelector(".detail-sidebar-stats")).toBeNull();
-
-    fireEvent.click(screen.getByRole("tab", { name: "Stats" }));
-
-    expect(screen.getByRole("tab", { name: "Stats" }).getAttribute("aria-selected")).toBe("true");
-    expect(
-      container.querySelector("#plugin-mobile-master-panel-stats")?.hasAttribute("hidden"),
-    ).toBe(false);
-    expect(screen.getByText("Downloads")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /readme/i })).toBeTruthy();
+    expect(screen.queryByRole("tab")).toBeNull();
+    const toggle = screen.getByRole("button", { name: /read more|show more/i, expanded: false });
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("button", { name: /less/i, expanded: true }));
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("hides download actions when the plugin has no latest release", async () => {
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
+    render(<DetailPage />);
 
-    render(<Component />);
-
-    expect(screen.queryByText(/Latest release:/)).toBeNull();
-    expect(screen.queryByRole("link", { name: "Download zip" })).toBeNull();
+    expect(
+      within(openVersions("View releases")).queryByRole("link", { name: "Download" }),
+    ).toBeNull();
   });
 
-  it("renders canonical topics in the detail hero", async () => {
-    loaderDataMock = {
-      ...loaderDataMock,
-      detail: {
-        ...loaderDataMock.detail,
-        package: {
-          ...loaderDataMock.detail.package!,
-          topics: ["Web Search", "Research"],
-        },
-      },
+  it("keeps browse links for canonical topics and categories in plugin metadata", async () => {
+    loaderDataMock.detail.package = {
+      ...loaderDataMock.detail.package!,
+      topics: ["Web Search", "Research"],
+      categories: ["tools", "web", "channels"],
     };
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
+    render(<DetailPage />);
 
-    render(<Component />);
-
-    expect(screen.getByLabelText("Topics").textContent).toContain("#web-search");
-    expect(screen.getByLabelText("Topics").textContent).toContain("#research");
-  });
-
-  it("renders hero category labels without comma separators", async () => {
-    loaderDataMock = {
-      ...loaderDataMock,
-      detail: {
-        ...loaderDataMock.detail,
-        package: {
-          ...loaderDataMock.detail.package!,
-          categories: ["tools", "web", "channels"],
-          topics: ["Workflow"],
-        },
-      },
-    };
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
-
-    render(<Component />);
-
-    const taxonomy = document.querySelector(".skill-category-meta-list");
-    expect(taxonomy).toBeTruthy();
-    expect(taxonomy?.textContent).toContain("Tools");
-    expect(taxonomy?.textContent).toContain("Web");
-    expect(taxonomy?.textContent).toContain("Channels");
-    expect(taxonomy?.textContent).not.toContain(",");
+    const metadata = within(screen.getByLabelText("Plugin metadata"));
+    for (const category of ["Tools", "Web", "Channels"]) {
+      expect(
+        metadata.getByRole("link", { name: `View ${category} plugins` }).getAttribute("href"),
+      ).toBe(`/plugins?category=${category.toLowerCase()}`);
+    }
+    for (const topic of ["web-search", "research"]) {
+      expect(
+        metadata.getByRole("link", { name: new RegExp(topic, "i") }).getAttribute("href"),
+      ).toContain(topic);
+    }
   });
 
   it("renders populated active release history on the versions tab", async () => {
@@ -464,11 +548,9 @@ describe("plugin detail route", () => {
         nextCursor: null,
       },
     };
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
 
-    render(<Component />);
-    fireEvent.click(screen.getByRole("tab", { name: "Versions" }));
+    render(<DetailPage />);
+    openVersions();
 
     expect(screen.getAllByText("v2.0.0").length).toBeGreaterThan(0);
     expect(screen.getByText(new Date(publishedAt).toLocaleDateString())).toBeTruthy();
@@ -500,13 +582,11 @@ describe("plugin detail route", () => {
       ],
       nextCursor: null,
     });
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
 
-    render(<Component />);
+    render(<DetailPage />);
 
     expect(fetchPackageVersions).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("tab", { name: "Versions" }));
+    openVersions();
 
     await waitFor(() => expect(fetchPackageVersions).toHaveBeenCalledTimes(1));
     expect(fetchPackageVersions).toHaveBeenCalledWith("demo-plugin", {
@@ -522,17 +602,53 @@ describe("plugin detail route", () => {
     vi.mocked(fetchPackageVersions)
       .mockRejectedValueOnce(new Error("versions unavailable"))
       .mockResolvedValueOnce(emptyVersions);
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
 
-    render(<Component />);
-    fireEvent.click(screen.getByRole("tab", { name: "Versions" }));
+    render(<DetailPage />);
+    openVersions();
 
     expect(await screen.findByText("Release history is temporarily unavailable.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
 
     expect(await screen.findByText("No active releases are available.")).toBeTruthy();
     expect(fetchPackageVersions).toHaveBeenCalledTimes(2);
+  });
+
+  it("falls back from plugin artwork to the official owner’s JPEG, then to the plug", async () => {
+    const icon = "/api/v1/skill-icons/" + "a".repeat(64);
+    const logo = "https://publisher.example/logo.jpg?v=3";
+    const data = {
+      ...loaderDataMock,
+      detail: {
+        package: { ...loaderDataMock.detail.package!, icon },
+        owner: { handle: "demo", displayName: "Demo", official: true, image: logo },
+      },
+    };
+    const { container, rerender } = render(
+      <PluginDetailPage name="demo-plugin" loaderData={data} />,
+    );
+    const art = container.querySelector(".catalog-detail__icon")!;
+    expect(art.querySelector("img")?.getAttribute("src")).toBe(icon);
+    expect(art.querySelector(".marketplace-icon-publisher-mark")).toBeNull();
+    fireEvent.error(art.querySelector("img")!);
+    expect(art.querySelector("img")?.getAttribute("src")).toBe(logo);
+    expect(art.querySelector(".marketplace-icon-publisher-mark")).toBeTruthy();
+    fireEvent.error(art.querySelector("img")!);
+    expect(art.querySelector(".lucide-plug")).toBeTruthy();
+    rerender(
+      <PluginDetailPage
+        name="demo-plugin"
+        loaderData={{
+          ...data,
+          detail: {
+            ...data.detail,
+            package: { ...data.detail.package, icon: null },
+            owner: { ...data.detail.owner, official: false },
+          },
+        }}
+      />,
+    );
+    expect(art.querySelector("img")).toBeNull();
+    expect(art.querySelector(".lucide-plug")).toBeTruthy();
   });
 
   it("aborts and discards a stale first release-history request after navigation", async () => {
@@ -554,11 +670,10 @@ describe("plugin detail route", () => {
         ],
         nextCursor: null,
       });
-    const { PluginDetailPage } = await import("../routes/plugins/$name");
     const { rerender } = render(
       <PluginDetailPage name="demo-plugin" loaderData={loaderDataMock} />,
     );
-    fireEvent.click(screen.getByRole("tab", { name: "Versions" }));
+    openVersions();
     await waitFor(() => expect(fetchPackageVersions).toHaveBeenCalledTimes(1));
     const firstSignal = vi.mocked(fetchPackageVersions).mock.calls[0]?.[1]?.signal;
 
@@ -598,7 +713,7 @@ describe("plugin detail route", () => {
     expect(screen.queryByText("Stale first plugin release")).toBeNull();
   });
 
-  it("keeps catalog icons out of the plugin detail header", async () => {
+  it("does not load untrusted remote package or manifest icons in the catalog header", async () => {
     loaderDataMock = {
       ...loaderDataMock,
       detail: {
@@ -606,7 +721,11 @@ describe("plugin detail route", () => {
           ...loaderDataMock.detail.package!,
           icon: "https://cdn.example.test/icons/package.svg",
         },
-        owner: null,
+        owner: {
+          handle: "demo-owner",
+          displayName: "Demo Owner",
+          image: "https://cdn.example.test/avatar.png",
+        },
       },
       version: {
         package: {
@@ -629,60 +748,75 @@ describe("plugin detail route", () => {
         },
       },
     };
-    const { PluginDetailPage } = await import("../routes/plugins/$name");
 
     const { container } = render(
       <PluginDetailPage name="demo-plugin" loaderData={loaderDataMock} />,
     );
 
-    expect(container.querySelector(".skill-hero-title-row .marketplace-icon")).toBeNull();
+    const tile = container.querySelector(".catalog-detail__hero .catalog-detail__icon");
+    expect(tile?.querySelector(".marketplace-icon-glyph.lucide-plug")).toBeTruthy();
+    expect(tile?.querySelector("img")).toBeNull();
   });
 
-  it("lists recommended prompts as copyable rows like the Control UI", async () => {
-    loaderDataMock = {
-      ...loaderDataMock,
-      version: {
-        package: {
-          name: "demo-plugin",
-          displayName: "Demo Plugin",
-          family: "code-plugin",
+  it.each([
+    { name: "demo-plugin", expectedHref: "openclaw://plugins/install?name=demo-plugin" },
+    {
+      name: "@maker/demo-plugin",
+      expectedHref: "openclaw://plugins/install?name=%40maker%2Fdemo-plugin",
+    },
+    { name: "maker/demo-plugin", expectedHref: null },
+  ])(
+    "only links example prompts for app-supported package names ($name)",
+    ({ name, expectedHref }) => {
+      loaderDataMock = {
+        ...loaderDataMock,
+        detail: {
+          ...loaderDataMock.detail,
+          package: { ...loaderDataMock.detail.package!, name, latestVersion: "1.0.0" },
         },
         version: {
-          version: "1.0.0",
-          createdAt: 1,
-          changelog: "Adds starter prompts",
-          files: [],
-          pluginManifestSummary: {
-            schemaVersion: 1,
-            recommendedPrompts: [
-              "List what's assigned to me and update me on their status.",
-              "Summarize my open pull requests.",
-            ],
-            configFields: [],
-            mcpServers: [],
-            bundledSkills: [],
+          package: {
+            name,
+            displayName: "Demo Plugin",
+            family: "code-plugin",
+          },
+          version: {
+            version: "1.0.0",
+            createdAt: 1,
+            changelog: "Adds starter prompts",
+            files: [],
+            pluginManifestSummary: {
+              schemaVersion: 1,
+              recommendedPrompts: [
+                "List what's assigned to me and update me on their status.",
+                "Summarize my open pull requests.",
+              ],
+              configFields: [],
+              mcpServers: [],
+              bundledSkills: [],
+            },
           },
         },
-      },
-    };
-    const { PluginDetailPage } = await import("../routes/plugins/$name");
+      };
+      render(<PluginDetailPage name={name} loaderData={loaderDataMock} />);
 
-    render(<PluginDetailPage name="demo-plugin" loaderData={loaderDataMock} />);
+      const prompts = screen.getByRole("region", { name: "Example prompts" });
+      expect(prompts.textContent).toContain(
+        "Demo Plugin List what's assigned to me and update me on their status.",
+      );
+      expect(prompts.textContent).toContain("Demo Plugin Summarize my open pull requests.");
+      const rows = prompts.querySelectorAll("a");
+      expect(rows).toHaveLength(expectedHref ? 2 : 0);
+      for (const row of rows) {
+        expect(row.getAttribute("href")).toBe(expectedHref);
+        expect(row.getAttribute("aria-describedby")).toBe(prompts.querySelector("small")?.id);
+      }
+      expect(prompts.querySelector("button")).toBeNull();
+      expect(screen.queryByRole("figure", { name: "OpenClaw chat preview" })).toBeNull();
+    },
+  );
 
-    const prompts = screen.getByRole("region", { name: "Example prompts" });
-    expect(prompts.textContent).toContain(
-      "Demo Plugin List what's assigned to me and update me on their status.",
-    );
-    expect(prompts.textContent).toContain("Demo Plugin Summarize my open pull requests.");
-    expect(
-      screen.getByRole("button", { name: "Copy prompt: Summarize my open pull requests." }),
-    ).toBeTruthy();
-    expect(screen.queryByRole("figure", { name: "OpenClaw chat preview" })).toBeNull();
-  });
-
-  it("omits the prompt section when a plugin has no recommended prompts", async () => {
-    const { PluginDetailPage } = await import("../routes/plugins/$name");
-
+  it("omits the prompt section when a plugin has no recommended prompts", () => {
     render(<PluginDetailPage name="demo-plugin" loaderData={loaderDataMock} />);
 
     expect(screen.queryByRole("region", { name: "Example prompts" })).toBeNull();
@@ -714,11 +848,9 @@ describe("plugin detail route", () => {
       ],
       nextCursor: null,
     });
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
 
-    render(<Component />);
-    fireEvent.click(screen.getByRole("tab", { name: "Versions" }));
+    render(<DetailPage />);
+    openVersions();
 
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Load more" }));
@@ -731,18 +863,7 @@ describe("plugin detail route", () => {
     });
     openRelease("2.0.0");
     expect(screen.getByText("Current page")).toBeTruthy();
-    await waitFor(() => {
-      expect(
-        screen
-          .getAllByRole("button", { hidden: true })
-          .some(
-            (button) =>
-              button.getAttribute("aria-controls") === "version-changelog-1.0.0" &&
-              button.classList.contains("skill-version-release-toggle"),
-          ),
-      ).toBe(true);
-    });
-    openRelease("1.0.0");
+    fireEvent.click(await screen.findByRole("button", { name: "Show changelog for v1.0.0" }));
     expect(screen.getByText("Loaded next page")).toBeTruthy();
     expect(
       document.querySelector('a[href="/api/v1/packages/demo-plugin/download?version=1.0.0"]'),
@@ -750,18 +871,9 @@ describe("plugin detail route", () => {
     expect(screen.queryByText("Download .zip")).toBeNull();
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("tab", { name: "README.md" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
     fireEvent.click(screen.getByRole("tab", { name: "Versions" }));
-
-    expect(
-      screen
-        .getAllByRole("button", { hidden: true })
-        .some(
-          (button) =>
-            button.getAttribute("aria-controls") === "version-changelog-1.0.0" &&
-            button.classList.contains("skill-version-release-toggle"),
-        ),
-    ).toBe(true);
+    expect(screen.getByRole("button", { name: /changelog for v1\.0\.0$/ })).toBeTruthy();
     expect(fetchPackageVersions).toHaveBeenCalledTimes(1);
   });
 
@@ -800,11 +912,10 @@ describe("plugin detail route", () => {
       ],
       nextCursor: null,
     });
-    const { PluginDetailPage } = await import("../routes/plugins/$name");
     const { rerender } = render(
       <PluginDetailPage name="shared-plugin" loaderData={loaderDataMock} />,
     );
-    fireEvent.click(screen.getByRole("tab", { name: "Versions" }));
+    openVersions();
 
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Load more" }));
@@ -839,13 +950,11 @@ describe("plugin detail route", () => {
     };
     rerender(<PluginDetailPage name="shared-plugin" loaderData={loaderDataMock} />);
 
-    expect(screen.getByRole("tab", { name: "README.md" }).getAttribute("aria-selected")).toBe(
-      "true",
-    );
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByText("Plugin B README")).toBeTruthy();
     expect(screen.queryByText("Plugin A loaded release")).toBeNull();
 
-    fireEvent.click(screen.getByRole("tab", { name: "Versions" }));
+    openVersions();
 
     openRelease("3.0.0");
     expect(screen.getByText("Plugin B release")).toBeTruthy();
@@ -873,11 +982,9 @@ describe("plugin detail route", () => {
       ],
       nextCursor: null,
     });
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
 
-    render(<Component />);
-    fireEvent.click(screen.getByRole("tab", { name: "Versions" }));
+    render(<DetailPage />);
+    openVersions();
 
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Load more" }));
@@ -896,6 +1003,7 @@ describe("plugin detail route", () => {
           ...loaderDataMock.detail.package!,
           name: "example-ai-plugin",
           displayName: "Example AI Plugin",
+          ownerHandle: "example-publisher",
           latestVersion: "1.2.3",
         },
         owner: null,
@@ -932,7 +1040,18 @@ describe("plugin detail route", () => {
                 sensitive: false,
               },
             ],
-            mcpServers: [{ name: "exampleMcp" }],
+            mcpServers: [
+              {
+                name: "exampleMcp",
+                url: "https://mcp.example.test",
+                auth: "oauth",
+                transport: "streamable-http",
+                scope: "documents:read",
+                setup: "Select your team before connecting.",
+              },
+              { name: "privateMcp", endpointRedacted: true, url: "https://private.example.test" },
+              { name: "minimalMcp" },
+            ],
             bundledSkills: [
               {
                 name: "research",
@@ -947,23 +1066,64 @@ describe("plugin detail route", () => {
         },
       },
     };
-    vi.mocked(fetchPackageFile).mockResolvedValueOnce("# Research\n\nDeep research assistant.");
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
+    vi.mocked(fetchPackageFile).mockResolvedValueOnce(
+      [
+        "---",
+        "name: research",
+        "description: Collect and verify source material.",
+        "---",
+        "# Research",
+        "",
+        "Compare the original sources before summarizing.",
+      ].join("\n"),
+    );
 
-    render(<Component />);
+    render(<DetailPage />);
 
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.getByRole("heading", { name: /skills/i })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /MCP servers?/i })).toBeTruthy();
+    const servers = screen.getByRole("region", { name: "MCP servers" });
+    expect(screen.queryByText("https://mcp.example.test")).toBeNull();
+    const serverRow = within(servers).getByRole("button", { name: "exampleMcp" });
+    fireEvent.click(serverRow);
+    const server = screen.getByRole("dialog", { name: "exampleMcp" });
+    expect(within(server).queryByText("MCP server")).toBeNull();
+    const headerIcon = server.querySelector("header [aria-hidden='true'] svg path");
+    expect(headerIcon).not.toBeNull();
+    expect(headerIcon?.getAttribute("d")).toBe(
+      serverRow.querySelector("svg path")?.getAttribute("d"),
+    );
+    for (const value of [
+      "https://mcp.example.test",
+      "OAuth",
+      "streamable-http",
+      "documents:read",
+      "Select your team before connecting.",
+    ]) {
+      expect(within(server).getByText(value)).toBeTruthy();
+    }
+    closeDialog();
+    fireEvent.click(within(servers).getByRole("button", { name: "privateMcp" }));
+    const redacted = screen.getByRole("dialog", { name: "privateMcp" });
+    expect(within(redacted).getByText(/withheld because/i)).toBeTruthy();
+    expect(redacted.textContent).not.toContain("private.example.test");
+    closeDialog();
+    fireEvent.click(within(servers).getByRole("button", { name: "minimalMcp" }));
     expect(
-      Array.from(document.querySelectorAll(".detail-mobile-tabs .tab-button"), (tab) =>
-        tab.textContent?.trim(),
+      within(screen.getByRole("dialog", { name: "minimalMcp" })).getByText(
+        /Connection details are not included/,
       ),
-    ).toEqual(["README.md", "Skills", "MCP Servers", "Configuration", "Compatibility", "Versions"]);
-    expect(screen.getByRole("tab", { name: "Compatibility" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Configuration" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "MCP Servers" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Skills" })).toBeTruthy();
+    ).toBeTruthy();
+    closeDialog();
 
-    fireEvent.click(screen.getByRole("tab", { name: "Compatibility" }));
+    const dialog = openVersions();
+    expect(
+      within(within(dialog).getByRole("tablist", { name: "Plugin detail tabs" }))
+        .getAllByRole("tab")
+        .map((tab) => tab.textContent),
+    ).toEqual(["Activity", "Configuration", "Compatibility", "Versions"]);
+    fireEvent.click(within(dialog).getByRole("tab", { name: "Compatibility" }));
     expect(screen.getByText("OpenClaw plugin API")).toBeTruthy();
     expect(screen.getByText("^2.0.0")).toBeTruthy();
     expect(screen.queryByText("EXAMPLE_PLUGIN_API_KEY")).toBeNull();
@@ -973,14 +1133,14 @@ describe("plugin detail route", () => {
     expect(screen.getByText("Required")).toBeTruthy();
     expect(screen.getByText("Sensitive")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("tab", { name: "MCP Servers" }));
-    expect(screen.getAllByText("exampleMcp").length).toBeGreaterThanOrEqual(1);
-
-    fireEvent.click(screen.getByRole("tab", { name: "Skills" }));
+    closeDialog();
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByText("Deep research assistant.")).toBeTruthy();
     expect(fetchPackageFile).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: /preview research/i }));
+    const skillRow = screen.getByRole("button", { name: "Preview research" });
+    expect(skillRow.tagName).toBe("BUTTON");
+    fireEvent.click(skillRow);
 
     await waitFor(() => {
       expect(fetchPackageFile).toHaveBeenCalledWith(
@@ -989,13 +1149,14 @@ describe("plugin detail route", () => {
         "1.2.3",
       );
     });
-    await waitFor(() => {
-      expect(
-        screen.getAllByText((_content, element) =>
-          Boolean(element?.textContent?.includes("# Research")),
-        ).length,
-      ).toBeGreaterThan(0);
-    });
+    const preview = screen.getByRole("dialog", { name: "research" });
+    expect(within(preview).getByText("@example-publisher")).toBeTruthy();
+    expect(
+      await within(preview).findByText(/Compare the original sources before summarizing/),
+    ).toBeTruthy();
+    expect(within(preview).getByRole("heading", { level: 1, name: "Research" })).toBeTruthy();
+    expect(preview.textContent).not.toContain("name: research");
+    expect(preview.textContent).not.toContain("Collect and verify source material.");
   });
 
   it("keeps loaded releases and allows retry when loading more fails", async () => {
@@ -1026,11 +1187,9 @@ describe("plugin detail route", () => {
         ],
         nextCursor: null,
       });
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
 
-    render(<Component />);
-    fireEvent.click(screen.getByRole("tab", { name: "Versions" }));
+    render(<DetailPage />);
+    openVersions();
 
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Load more" }));
@@ -1076,10 +1235,8 @@ describe("plugin detail route", () => {
       },
     };
     vi.mocked(fetchPackageVersions).mockReturnValueOnce(pendingPage);
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
-    const { rerender } = render(<Component />);
-    fireEvent.click(screen.getByRole("tab", { name: "Versions" }));
+    const { rerender } = render(<DetailPage />);
+    openVersions();
     fireEvent.click(screen.getByRole("button", { name: "Load more" }));
 
     loaderDataMock = {
@@ -1106,7 +1263,7 @@ describe("plugin detail route", () => {
     };
     paramsMock = { name: "second-plugin" };
     pathnameMock = "/plugins/second-plugin";
-    rerender(<Component />);
+    rerender(<DetailPage />);
 
     await act(async () => {
       resolvePendingPage({
@@ -1127,7 +1284,37 @@ describe("plugin detail route", () => {
     expect(screen.queryByText("Stale first plugin release")).toBeNull();
   });
 
-  it("selects the versions tab from the versions hash", async () => {
+  it.each(["Activity", "Configuration", "Compatibility"])(
+    "opens release details directly on the %s hash without loading versions",
+    async (tab) => {
+      loaderDataMock.version = {
+        package: null,
+        version: {
+          version: "1.0.0",
+          createdAt: 1,
+          changelog: "First release",
+          files: [],
+          pluginManifestSummary: {
+            schemaVersion: 1,
+            compatibility: { pluginApiRange: "^2.0.0" },
+            configFields: [{ name: "MODEL", required: false, sensitive: false }],
+            bundledSkills: [],
+            mcpServers: [],
+          },
+        },
+      };
+      loaderDataMock.versions = undefined;
+      window.history.replaceState(null, "", "#" + tab.toLowerCase());
+      render(<DetailPage />);
+      const dialog = await screen.findByRole("dialog", { name: "Release details" });
+      expect(within(dialog).getByRole("tab", { name: tab, selected: true })).toBeTruthy();
+      expect(fetchPackageVersions).not.toHaveBeenCalled();
+      closeDialog();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    },
+  );
+
+  it("opens release history in release details from the versions hash", async () => {
     window.location.hash = "#versions";
     loaderDataMock = {
       ...loaderDataMock,
@@ -1144,15 +1331,11 @@ describe("plugin detail route", () => {
       ],
       nextCursor: null,
     });
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
 
-    render(<Component />);
-    await act(async () => {});
-
-    expect(screen.getByRole("tab", { name: "Versions" }).getAttribute("aria-selected")).toBe(
-      "true",
-    );
+    render(<DetailPage />);
+    const dialog = await screen.findByRole("dialog", { name: "Release details" });
+    expect(within(dialog).getByRole("tab", { name: "Versions", selected: true })).toBeTruthy();
+    await within(dialog).findByRole("button", { name: "Show changelog for v1.0.0" });
     expect(fetchPackageVersions).toHaveBeenCalledTimes(1);
     openRelease("1.0.0");
     expect(screen.getByText("Initial release")).toBeTruthy();
@@ -1175,26 +1358,21 @@ describe("plugin detail route", () => {
       },
       readme: "SSR README",
     };
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
     const { renderToString } = createRequire(`${process.cwd()}/package.json`)(
       "react-dom/server",
     ) as {
       renderToString: (node: ReactNode) => string;
     };
 
-    const html = renderToString(<Component />);
+    const html = renderToString(<DetailPage />);
 
     expect(html).toContain("SSR README");
     expect(html).not.toContain("Initial release");
   });
 
   it("keeps the versions tab available for empty active release histories", async () => {
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
-
-    render(<Component />);
-    fireEvent.click(screen.getByRole("tab", { name: "Versions" }));
+    render(<DetailPage />);
+    openVersions();
 
     expect(screen.getByText("No active releases are available.")).toBeTruthy();
   });
@@ -1204,17 +1382,15 @@ describe("plugin detail route", () => {
       ...loaderDataMock,
       versions: null,
     };
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
 
-    render(<Component />);
-    fireEvent.click(screen.getByRole("tab", { name: "Versions" }));
+    render(<DetailPage />);
+    openVersions();
 
     expect(screen.getByText("Release history is temporarily unavailable.")).toBeTruthy();
     expect(screen.queryByText("No active releases are available.")).toBeNull();
   });
 
-  it("links plugin breadcrumb owners to canonical publisher profiles", async () => {
+  it("links the publisher byline to the canonical owner profile", async () => {
     loaderDataMock = {
       ...loaderDataMock,
       detail: {
@@ -1222,17 +1398,14 @@ describe("plugin detail route", () => {
         owner: { handle: "openclaw", displayName: "OpenClaw", image: null },
       },
     };
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
 
-    const { container } = render(<Component />);
-
-    expect(
-      container.querySelector('nav[aria-label="Plugin breadcrumbs"] a[href="/openclaw"]'),
-    ).toBeTruthy();
+    render(<DetailPage />);
+    const publisher = screen.getByRole("link", { name: /openclaw/i });
+    expect(publisher.closest(".catalog-detail__publisher")).toBeTruthy();
+    expect(publisher.getAttribute("href")).toBe("/openclaw");
   });
 
-  it("omits scoped package prefixes from plugin breadcrumbs", async () => {
+  it("uses Plugins and the display name for scoped package breadcrumbs", async () => {
     loaderDataMock = {
       ...loaderDataMock,
       detail: {
@@ -1244,39 +1417,37 @@ describe("plugin detail route", () => {
         owner: { handle: "openclaw", displayName: "OpenClaw", image: null },
       },
     };
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
 
-    const { container } = render(<Component />);
-
-    const packageCrumb = container.querySelector(
-      'nav[aria-label="Plugin breadcrumbs"] a[href="/openclaw/plugins/firecrawl-plugin"]',
+    render(<DetailPage />);
+    const breadcrumb = screen.getByRole("navigation", { name: /breadcrumb/i });
+    expect(within(breadcrumb).getByRole("link", { name: "Plugins" }).getAttribute("href")).toBe(
+      "/plugins",
     );
-    expect(packageCrumb?.textContent).toBe("firecrawl-plugin");
+    expect(within(breadcrumb).getByText("OpenClaw Firecrawl Plugin")).toBeTruthy();
+    expect(within(breadcrumb).queryByRole("link", { name: /^openclaw$/i })).toBeNull();
   });
 
-  it("labels official packages as Official", async () => {
-    loaderDataMock = {
-      ...loaderDataMock,
-      detail: {
-        package: {
-          ...loaderDataMock.detail.package!,
-          channel: "official",
-          isOfficial: true,
+  it.each([null, { handle: "openclaw", displayName: "OpenClaw", image: null }])(
+    "keeps explicit package endorsements visible with owner %j",
+    async (owner) => {
+      loaderDataMock = {
+        ...loaderDataMock,
+        detail: {
+          package: {
+            ...loaderDataMock.detail.package!,
+            channel: "official",
+            isOfficial: true,
+          },
+          owner,
         },
-        owner: { handle: "openclaw", displayName: "OpenClaw", image: null },
-      },
-    };
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
+      };
 
-    const { container } = render(<Component />);
-
-    expect(screen.getAllByLabelText("Official").length).toBeGreaterThan(0);
-    expect(container.querySelector(".skill-hero-creator .official-badge-icon-only")).toBeTruthy();
-    expect(container.querySelector(".skill-hero-title-row .official-tag")).toBeNull();
-    expect(screen.queryByText("Official")).toBeNull();
-  });
+      const { container } = render(<DetailPage />);
+      const publisher = container.querySelector<HTMLElement>(".catalog-detail__publisher");
+      expect(publisher).toBeTruthy();
+      expect(within(publisher!).getByLabelText("Official")).toBeTruthy();
+    },
+  );
 
   it("renders plugin activity skeletons while graphs load", async () => {
     loaderDataMock = {
@@ -1290,13 +1461,11 @@ describe("plugin detail route", () => {
         owner: null,
       },
     };
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
-    const { container } = render(<Component />);
-
-    expect(screen.getByText("Downloads")).toBeTruthy();
-    expect(screen.queryByText("30-day Installs")).toBeNull();
-    expect(container.querySelectorAll(".metric-trend-card-skeleton")).toHaveLength(1);
+    render(<DetailPage />);
+    const dialog = openActivity();
+    expect(within(dialog).getByRole("tab", { name: "Activity", selected: true })).toBeTruthy();
+    expect(within(dialog).queryByText("30-day Installs")).toBeNull();
+    expect(dialog.querySelectorAll(".metric-trend-card-skeleton")).toHaveLength(1);
     expect(screen.queryByRole("img", { name: "Daily installs over the last 30 days" })).toBeNull();
   });
 
@@ -1332,24 +1501,19 @@ describe("plugin detail route", () => {
         ],
       },
     });
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
 
-    render(<Component />);
+    render(<DetailPage />);
 
-    const downloadsLabel = screen.getByText("Downloads");
-    const currentVersionLabel = screen.getByText("Current version");
-    expect(downloadsLabel.compareDocumentPosition(currentVersionLabel)).toBe(
-      Node.DOCUMENT_POSITION_FOLLOWING,
-    );
-    expect(screen.getByText("Downloads")).toBeTruthy();
-    expect(screen.queryByRole("img", { name: "Daily downloads over the last 30 days" })).toBeNull();
-    await waitFor(() =>
-      expect(
-        screen.getByRole("img", { name: "Daily downloads over the last 30 days" }),
-      ).toBeTruthy(),
-    );
-    expect(screen.getByText("14")).toBeTruthy();
+    const rail = within(screen.getByLabelText("Plugin metadata"));
+    expect(rail.getByText("Downloads")).toBeTruthy();
+    expect(rail.queryByText("Code Plugin")).toBeNull();
+    expect(rail.queryByRole("img", { name: "Daily downloads over the last 30 days" })).toBeNull();
+    const activity = within(openActivity());
+    expect(activity.getByText(/code plugin/i)).toBeTruthy();
+    expect(
+      await activity.findByRole("img", { name: "Daily downloads over the last 30 days" }),
+    ).toBeTruthy();
+    expect(activity.getByText("14")).toBeTruthy();
     expect(screen.queryByText("30-day Installs")).toBeNull();
     expect(screen.queryByRole("img", { name: "Daily installs over the last 30 days" })).toBeNull();
     expect(screen.getByRole("img", { name: "Daily downloads over the last 30 days" })).toBeTruthy();
@@ -1371,29 +1535,6 @@ describe("plugin detail route", () => {
         ([query]) => getFunctionName(query as never) === "packages:getActivityTrendForName",
       ),
     ).toBe(false);
-
-    const sidebarMetadata = document.querySelector('dl[aria-label="Plugin metadata"]');
-    expect(sidebarMetadata).toBeTruthy();
-    const sidebarRows = Array.from(
-      sidebarMetadata?.querySelectorAll(".sidebar-metadata-row") ?? [],
-      (row) => ({
-        text: row.textContent?.replace(/\s+/g, " ").trim() ?? "",
-        hasDownload: Boolean(row.querySelector(".plugin-sidebar-download-button")),
-      }),
-    );
-    const downloadsRow = sidebarRows.find((row) => row.text.includes("Downloads"));
-    const creatorRow = sidebarRows.find((row) => row.text.includes("Creator"));
-    const downloadOnlyRow = sidebarRows.find((row) => row.hasDownload);
-    const typeRow = sidebarRows.find((row) => row.text.includes("Code Plugin"));
-    expect(downloadsRow?.hasDownload).toBe(false);
-    expect(downloadOnlyRow).toBeTruthy();
-    expect(creatorRow).toBeUndefined();
-    expect(document.querySelector(".skill-hero-creator")?.textContent).toContain("Demo Owner");
-    expect(typeRow).toBeTruthy();
-    expect(sidebarRows.at(-1)).toEqual(downloadOnlyRow);
-    expect(screen.getByRole("link", { name: /Download/i }).getAttribute("href")).toBe(
-      "/api/v1/packages/demo-plugin/download?version=1.0.0",
-    );
   });
 
   it("falls back to all-time plugin stats when activity graphs are unavailable", async () => {
@@ -1409,27 +1550,21 @@ describe("plugin detail route", () => {
       },
     };
     convexQueryMock.mockResolvedValueOnce(null);
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
-    const { container } = render(<Component />);
-
-    expect(container.querySelectorAll(".metric-trend-card-skeleton")).toHaveLength(1);
-    await waitFor(() =>
-      expect(container.querySelectorAll(".metric-trend-card-skeleton")).toHaveLength(0),
-    );
-
-    expect(screen.getByText("Downloads")).toBeTruthy();
-    expect(screen.getByText("1.2k")).toBeTruthy();
-    expect(screen.queryByText("Installs")).toBeNull();
-    expect(container.querySelectorAll(".metric-trend-card-skeleton")).toHaveLength(0);
-    expect(screen.queryByRole("img", { name: "Daily installs over the last 30 days" })).toBeNull();
-    expect(screen.queryByRole("img", { name: "Daily downloads over the last 30 days" })).toBeNull();
-
-    const sidebarMetadata = document.querySelector('dl[aria-label="Plugin metadata"]');
-    const downloadsRow = sidebarMetadata?.querySelector(".sidebar-metadata-row-large");
-    expect(downloadsRow?.textContent).toContain("Downloads");
-    expect(downloadsRow?.querySelector(".plugin-sidebar-download-button")).toBeTruthy();
-    expect(sidebarMetadata?.querySelectorAll(".plugin-sidebar-download-button")).toHaveLength(1);
+    render(<DetailPage />);
+    const metadata = screen.getByLabelText("Plugin metadata");
+    const dialog = openActivity();
+    await waitFor(() => expect(dialog.querySelector(".metric-trend-card-skeleton")).toBeNull());
+    expect(within(dialog).getByText("1.2k")).toBeTruthy();
+    expect(
+      within(dialog).queryByRole("img", { name: "Daily downloads over the last 30 days" }),
+    ).toBeNull();
+    expect(
+      within(dialog).queryByRole("img", { name: "Daily installs over the last 30 days" }),
+    ).toBeNull();
+    expect(within(dialog).getByRole("link", { name: "Download" })).toBeTruthy();
+    closeDialog();
+    expect(within(metadata).getByText("Downloads")).toBeTruthy();
+    expect(within(metadata).queryByRole("link", { name: "Download" })).toBeNull();
   });
 
   it("shows plugin settings when the viewer can manage the plugin", async () => {
@@ -1472,13 +1607,12 @@ describe("plugin detail route", () => {
       readme: null,
       rateLimited: null,
     };
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
 
-    render(<Component />);
+    render(<DetailPage />);
 
     const newVersionLink = screen.getByRole("link", { name: "New version" });
-    expect(screen.getByRole("link", { name: /download/i })).toBeTruthy();
+    expect(within(openVersions()).getByRole("link", { name: "Download" })).toBeTruthy();
+    closeDialog();
     expect(newVersionLink.getAttribute("href")).toBe(
       "/plugins/publish?ownerHandle=demo-owner&name=demo-plugin&displayName=Demo+Plugin",
     );
@@ -1515,9 +1649,7 @@ describe("plugin detail route", () => {
         }
         return undefined;
       });
-      const route = await loadRoute();
-      const Component = route.__config.component as ComponentType;
-      render(<Component />);
+      render(<DetailPage />);
 
       expect(screen.getByRole("heading", { name: /^Demo Plugin$/ })).toBeTruthy();
       expect(screen.getByText(/Compatibility details are temporarily unavailable/)).toBeTruthy();
@@ -1544,10 +1676,8 @@ describe("plugin detail route", () => {
       me: { _id: "users:1", role: "user" },
     });
     useQueryMock.mockReturnValue(null);
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
 
-    render(<Component />);
+    render(<DetailPage />);
 
     expect(screen.queryByRole("link", { name: "New version" })).toBeNull();
     expect(screen.queryByRole("link", { name: /settings/i })).toBeNull();
@@ -1601,16 +1731,14 @@ describe("plugin detail route", () => {
         nextCursor: null,
       },
     };
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
 
-    render(<Component />);
+    render(<DetailPage />);
     expect(
       useQueryMock.mock.calls
         .filter(([query]) => getFunctionName(query as never) === "packages:canDeleteVersions")
         .at(-1)?.[1],
     ).toBe("skip");
-    fireEvent.click(screen.getByRole("tab", { name: "Versions" }));
+    openVersions();
     await waitFor(() =>
       expect(
         useQueryMock.mock.calls.some(
@@ -1676,13 +1804,10 @@ describe("plugin detail route", () => {
         nextCursor: null,
       },
     };
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
 
-    render(<Component />);
-    fireEvent.click(screen.getByRole("tab", { name: "Versions" }));
-
+    render(<DetailPage />);
     expect(screen.getByRole("link", { name: "New version" })).toBeTruthy();
+    openVersions();
     expect(screen.queryByRole("button", { name: /Delete version/ })).toBeNull();
     expect(
       useQueryMock.mock.calls.some(
@@ -1714,10 +1839,8 @@ describe("plugin detail route", () => {
       readme: null,
       rateLimited: null,
     };
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
 
-    render(<Component />);
+    render(<DetailPage />);
 
     expect(useQueryMock).toHaveBeenCalledWith(expect.anything(), {
       name: "demo-plugin",
@@ -1727,70 +1850,94 @@ describe("plugin detail route", () => {
     expect(screen.queryByRole("link", { name: /settings/i })).toBeNull();
   });
 
-  it("renders package security scan results when scan data is present", async () => {
-    loaderDataMock = {
-      detail: loaderDataMock.detail,
-      version: {
-        package: {
-          name: "demo-plugin",
-          displayName: "Demo Plugin",
-          family: "code-plugin",
-        },
-        version: {
-          version: "1.0.0",
-          createdAt: 1,
-          changelog: "Initial release",
-          distTags: ["latest"],
-          files: [],
-          compatibility: null,
-          verification: { tier: "source-linked", scope: "artifact-only", scanStatus: "clean" },
-          sha256hash: "a".repeat(64),
-          llmAnalysis: {
-            status: "clean",
-            verdict: "clean",
-            summary: "Looks safe.",
-            checkedAt: 1,
+  it.each([
+    ["clean", "Clean"],
+    ["suspicious", "Review"],
+  ] as const)(
+    "renders the %s audit verdict with ordered plugin metadata",
+    async (status, verdict) => {
+      loaderDataMock = {
+        detail: {
+          ...loaderDataMock.detail,
+          package: {
+            ...loaderDataMock.detail.package!,
+            latestVersion: "1.0.0",
+            categories: ["web"],
+            topics: ["search"],
+            stats: { downloads: 597, installs: 0, stars: 0, versions: 1 },
           },
         },
-      },
-      versions: emptyVersions,
-      readme: null,
-      rateLimited: null,
-    };
+        version: {
+          package: {
+            name: "demo-plugin",
+            displayName: "Demo Plugin",
+            family: "code-plugin",
+          },
+          version: {
+            version: "1.0.0",
+            createdAt: 1,
+            changelog: "Initial release",
+            distTags: ["latest"],
+            files: [],
+            compatibility: null,
+            verification: {
+              tier: "source-linked",
+              scope: "artifact-only",
+              scanStatus: status,
+              sourceRepo: "demo-owner/demo-plugin",
+            },
+            sha256hash: "a".repeat(64),
+            llmAnalysis: {
+              status,
+              verdict: status,
+              summary: "Looks safe.",
+              checkedAt: 1,
+            },
+          },
+        },
+        versions: emptyVersions,
+        readme: null,
+        rateLimited: null,
+      };
 
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
+      render(<DetailPage />);
 
-    render(<Component />);
-
-    expect(screen.getByText("Security audit")).toBeTruthy();
-    expect(screen.getByText("Pass")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "View Security Audit" }).getAttribute("href")).toBe(
-      "/plugins/demo-plugin/security-audit",
-    );
-    expect(
-      screen.getByRole("button", {
-        name: "Security checks for vulnerabilities and agentic risk",
-      }),
-    ).toBeTruthy();
-    expect(screen.queryByText("Looks safe.")).toBeNull();
-
-    const sidebarMetadata = document.querySelector('dl[aria-label="Plugin metadata"]');
-    expect(sidebarMetadata).toBeTruthy();
-    const sidebarLabels = Array.from(
-      sidebarMetadata?.querySelectorAll(".sidebar-metadata-label") ?? [],
-      (label) => label.textContent?.trim(),
-    );
-    const securityAuditLabelIndex = sidebarLabels.findIndex((label) =>
-      label?.startsWith("Security audit"),
-    );
-    const downloadsLabelIndex = sidebarLabels.findIndex((label) => label?.includes("Downloads"));
-    expect(securityAuditLabelIndex).toBeGreaterThanOrEqual(0);
-    expect(downloadsLabelIndex).toBeGreaterThanOrEqual(0);
-    expect(securityAuditLabelIndex).toBeGreaterThan(downloadsLabelIndex);
-    expect(screen.queryByRole("tab", { name: "Capabilities" })).toBeNull();
-    expect(screen.queryByRole("tab", { name: "Verification" })).toBeNull();
-  });
+      const metadata = screen.getByLabelText("Plugin metadata");
+      expect(
+        within(metadata)
+          .getAllByRole("term")
+          .map((term) => term.textContent?.trim()),
+      ).toEqual([
+        "Security audit",
+        "Version",
+        "Updated",
+        "Published",
+        "Downloads",
+        "Categories",
+        "Repository",
+        "Topics",
+      ]);
+      const audit = within(metadata).getByRole("link", {
+        name: new RegExp(`View Security Audit.*${verdict}`, "i"),
+      });
+      expect(audit.textContent?.trim()).toBe(verdict);
+      expect(within(metadata).queryByText(/^Audit$/i)).toBeNull();
+      expect(audit.getAttribute("href")).toBe("/plugins/demo-plugin/security-audit");
+      expect(
+        within(metadata).getByRole("button", {
+          name: "Security checks for vulnerabilities and agentic risk",
+        }),
+      ).toBeTruthy();
+      expect(within(metadata).getByText("1.0.0", { exact: true })).toBeTruthy();
+      expect(within(metadata).getByText("597")).toBeTruthy();
+      expect(
+        within(metadata)
+          .getByRole("link", { name: /demo-plugin/i })
+          .getAttribute("href"),
+      ).toBe("https://github.com/demo-owner/demo-plugin");
+      expect(screen.queryByText("Looks safe.")).toBeNull();
+    },
+  );
 
   it("does not render owner-only plugin scanner rerun state in the detail security summary", async () => {
     useAuthStatusMock.mockReturnValue({
@@ -1824,10 +1971,7 @@ describe("plugin detail route", () => {
       rateLimited: null,
     };
 
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
-
-    render(<Component />);
+    render(<DetailPage />);
 
     expect(screen.queryByRole("button", { name: "Rescan" })).toBeNull();
     expect(screen.queryByText(/rescans/i)).toBeNull();
@@ -1884,21 +2028,20 @@ describe("plugin detail route", () => {
       readme: null,
       rateLimited: null,
     };
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
 
-    render(<Component />);
+    render(<DetailPage />);
 
-    fireEvent.click(screen.getByRole("tab", { name: "Compatibility" }));
-    expect(screen.getByText("ClawPack")).toBeTruthy();
-    expect(screen.getByText("demo-plugin-1.0.0.tgz")).toBeTruthy();
-    expect(screen.getByText("sha512-demo")).toBeTruthy();
-    expect(screen.getAllByText("openclaw plugins install")).toHaveLength(1);
-    expect(
-      screen.getByText("clawhub:demo-plugin@latest", { selector: ".skill-install-command-target" }),
-    ).toBeTruthy();
-    expect(screen.getByRole("link", { name: /Download/i }).getAttribute("href")).toBe(
+    const dialog = openVersions();
+    expect(within(dialog).getByRole("link", { name: "Download" }).getAttribute("href")).toBe(
       "/api/v1/packages/demo-plugin/versions/1.0.0/artifact/download",
+    );
+    fireEvent.click(within(dialog).getByRole("tab", { name: "Compatibility" }));
+    expect(within(dialog).getByText("ClawPack")).toBeTruthy();
+    expect(within(dialog).getByText("demo-plugin-1.0.0.tgz")).toBeTruthy();
+    expect(within(dialog).getByText("sha512-demo")).toBeTruthy();
+    closeDialog();
+    expect(openInstallMenu().querySelector("code")?.textContent).toBe(
+      "openclaw plugins install clawhub:demo-plugin@latest",
     );
   });
 
@@ -1943,17 +2086,16 @@ describe("plugin detail route", () => {
       readme: null,
       rateLimited: null,
     };
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
 
-    render(<Component />);
+    render(<DetailPage />);
 
-    fireEvent.click(screen.getByRole("tab", { name: "Compatibility" }));
-    expect(screen.getByText("Legacy ZIP")).toBeTruthy();
-    expect(screen.getByText(/legacy ZIP path/i)).toBeTruthy();
-    expect(screen.getByRole("link", { name: /Download/i }).getAttribute("href")).toBe(
+    const dialog = openVersions();
+    expect(within(dialog).getByRole("link", { name: "Download" }).getAttribute("href")).toBe(
       "/api/v1/packages/demo-plugin/download?version=1.0.0",
     );
+    fireEvent.click(within(dialog).getByRole("tab", { name: "Compatibility" }));
+    expect(within(dialog).getByText("Legacy ZIP")).toBeTruthy();
+    expect(within(dialog).getByText(/legacy ZIP path/i)).toBeTruthy();
   });
 
   it("hides retirement notices, incompatibility alerts, and validation outputs from visitors", async () => {
@@ -2012,22 +2154,21 @@ describe("plugin detail route", () => {
       readme: null,
       rateLimited: null,
     };
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
 
-    render(<Component />);
+    render(<DetailPage />);
 
     expect(
       screen.queryByText("This plugin is incompatible with OpenClaw versions greater than 0.9.0."),
     ).toBeNull();
     expect(screen.queryByRole("region", { name: "OpenClaw API updates" })).toBeNull();
     expect(screen.queryByText("API details")).toBeNull();
-    expect(screen.getByRole("heading", { name: /^Install$/ })).toBeTruthy();
+    expect(getPluginHeader().getByRole("link", { name: "Install in OpenClaw" })).toBeTruthy();
+    openVersions();
     expect(screen.queryByRole("tab", { name: /Validation/ })).toBeNull();
     expect(screen.queryByText("missing-expected-seam")).toBeNull();
   });
 
-  it("shows validation outputs to plugin managers above the detail tabs", async () => {
+  it("shows validation outputs inline to plugin managers", async () => {
     useAuthStatusMock.mockReturnValue({
       isAuthenticated: true,
       isLoading: false,
@@ -2120,10 +2261,8 @@ describe("plugin detail route", () => {
       rateLimited: null,
     };
     window.location.hash = "#validation";
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
 
-    render(<Component />);
+    render(<DetailPage />);
 
     expect(screen.getByRole("region", { name: "Validation" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Validation", level: 2 })).toBeTruthy();
@@ -2204,10 +2343,8 @@ describe("plugin detail route", () => {
       }
       return null;
     });
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
 
-    render(<Component />);
+    render(<DetailPage />);
     expect(screen.queryByText("legacy-before-agent-start")).toBeNull();
 
     await act(async () => {
@@ -2229,10 +2366,8 @@ describe("plugin detail route", () => {
         retryAfterSeconds: 15,
       },
     };
-    const route = await loadRoute();
-    const Component = route.__config.component as ComponentType;
 
-    render(<Component />);
+    render(<DetailPage />);
 
     expect(screen.getByText("Plugin details are temporarily unavailable")).toBeTruthy();
     expect(screen.getByText(/Try again in about 15 seconds/i)).toBeTruthy();
@@ -2243,7 +2378,6 @@ describe("plugin detail route", () => {
     async (filteredFirstPage) => {
       const release = "0.1.0-beta.1";
       const readme = "# Beta plugin setup instructions";
-      const route = await loadRoute();
       vi.mocked(fetchPackageDetail).mockResolvedValueOnce(loaderDataMock.detail);
       if (filteredFirstPage) {
         vi.mocked(fetchPackageVersions).mockResolvedValueOnce({ items: [], nextCursor: "next" });
@@ -2256,13 +2390,12 @@ describe("plugin detail route", () => {
         package: null,
         version: { version: release, createdAt: 1, changelog: "Initial beta", files: [] },
       });
-      vi.mocked(fetchPackageReadme).mockImplementation(async (_name, version) =>
-        version === release ? readme : null,
+      vi.mocked(fetchPackageFile).mockImplementation(async (_name, path, version) =>
+        path === "README.md" && version === release ? readme : null,
       );
 
-      loaderDataMock = await route.__config.loader!({ params: { name: "demo-plugin" } });
-      const Component = route.__config.component as ComponentType;
-      render(<Component />);
+      loaderDataMock = await loadPluginDetail("demo-plugin");
+      render(<DetailPage />);
 
       expect(screen.getByText(readme)).toBeTruthy();
       expect(screen.queryByText("No README available")).toBeNull();
@@ -2272,25 +2405,23 @@ describe("plugin detail route", () => {
   );
 
   it("keeps an empty plugin page when no published release exists", async () => {
-    const route = await loadRoute();
     vi.mocked(fetchPackageDetail).mockResolvedValueOnce(loaderDataMock.detail);
-    vi.mocked(fetchPackageReadme).mockResolvedValueOnce(null);
+    vi.mocked(fetchPackageFile).mockResolvedValueOnce(null);
 
-    const result = await route.__config.loader!({ params: { name: "demo-plugin" } });
+    const result = await loadPluginDetail("demo-plugin");
 
     expect(result.version).toBeNull();
     expect(result.readme).toBeNull();
     expect(fetchPackageVersion).not.toHaveBeenCalled();
-    expect(fetchPackageReadme).not.toHaveBeenCalled();
+    expect(fetchPackageFile).not.toHaveBeenCalled();
   });
 
   it("keeps plugin details when fallback release discovery is rate limited", async () => {
-    const route = await loadRoute();
     vi.mocked(fetchPackageDetail).mockResolvedValueOnce(loaderDataMock.detail);
-    vi.mocked(fetchPackageReadme).mockResolvedValueOnce(null);
+    vi.mocked(fetchPackageFile).mockResolvedValueOnce(null);
     vi.mocked(fetchPackageVersions).mockRejectedValueOnce({ status: 429, retryAfterSeconds: 11 });
 
-    const result = await route.__config.loader!({ params: { name: "demo-plugin" } });
+    const result = await loadPluginDetail("demo-plugin");
 
     expect(result.detail.package?.name).toBe("demo-plugin");
     expect(result.readme).toBeNull();
@@ -2298,14 +2429,8 @@ describe("plugin detail route", () => {
   });
 
   it("downgrades rate-limited README/version fetches into partial detail data", async () => {
-    const route = await loadRoute();
-    const loader = route.__config.loader as ({
-      params,
-    }: {
-      params: { name: string };
-    }) => Promise<PluginDetailLoaderData>;
     const fetchPackageDetailMock = vi.mocked(fetchPackageDetail);
-    const fetchPackageReadmeMock = vi.mocked(fetchPackageReadme);
+    const fetchPackageFileMock = vi.mocked(fetchPackageFile);
     const fetchPackageVersionMock = vi.mocked(fetchPackageVersion);
 
     fetchPackageDetailMock.mockResolvedValueOnce({
@@ -2325,10 +2450,10 @@ describe("plugin detail route", () => {
       },
       owner: null,
     });
-    fetchPackageReadmeMock.mockRejectedValueOnce({ status: 429, retryAfterSeconds: 11 });
+    fetchPackageFileMock.mockRejectedValueOnce({ status: 429, retryAfterSeconds: 11 });
     fetchPackageVersionMock.mockRejectedValueOnce({ status: 429, retryAfterSeconds: 11 });
 
-    const result = await loader({ params: { name: "demo-plugin" } });
+    const result = await loadPluginDetail("demo-plugin");
 
     expect(result.detail.package?.name).toBe("demo-plugin");
     expect(result.readme).toBeNull();
@@ -2342,13 +2467,6 @@ describe("plugin detail route", () => {
   });
 
   it("keeps plugin detail available when active release history is unavailable", async () => {
-    const route = await loadRoute();
-    const loader = route.__config.loader as ({
-      params,
-    }: {
-      params: { name: string };
-    }) => Promise<PluginDetailLoaderData>;
-
     vi.mocked(fetchPackageDetail).mockResolvedValueOnce({
       package: {
         ...loaderDataMock.detail.package!,
@@ -2357,8 +2475,8 @@ describe("plugin detail route", () => {
       owner: null,
     });
     vi.mocked(fetchPackageVersion).mockResolvedValueOnce({ package: null, version: null });
-    vi.mocked(fetchPackageReadme).mockResolvedValueOnce("README");
-    const result = await loader({ params: { name: "demo-plugin" } });
+    vi.mocked(fetchPackageFile).mockResolvedValueOnce("README");
+    const result = await loadPluginDetail("demo-plugin");
 
     expect(result.readme).toBe("README");
     expect(result.version).toEqual({ package: null, version: null });
@@ -2368,12 +2486,6 @@ describe("plugin detail route", () => {
   });
 
   it("keeps latest version and README when active release history is rate limited", async () => {
-    const route = await loadRoute();
-    const loader = route.__config.loader as ({
-      params,
-    }: {
-      params: { name: string };
-    }) => Promise<PluginDetailLoaderData>;
     const latestVersion = { package: null, version: null };
 
     vi.mocked(fetchPackageDetail).mockResolvedValueOnce({
@@ -2384,102 +2496,13 @@ describe("plugin detail route", () => {
       owner: null,
     });
     vi.mocked(fetchPackageVersion).mockResolvedValueOnce(latestVersion);
-    vi.mocked(fetchPackageReadme).mockResolvedValueOnce("README");
-    const result = await loader({ params: { name: "demo-plugin" } });
+    vi.mocked(fetchPackageFile).mockResolvedValueOnce("README");
+    const result = await loadPluginDetail("demo-plugin");
 
     expect(result.version).toBe(latestVersion);
     expect(result.readme).toBe("README");
     expect(result.versions).toBeUndefined();
     expect(fetchPackageVersions).not.toHaveBeenCalled();
     expect(result.rateLimited).toBeNull();
-  });
-
-  it("prefers the official scoped package name for short plugin routes", async () => {
-    const route = await loadRoute();
-    const loader = route.__config.loader as ({
-      params,
-    }: {
-      params: { name: string };
-    }) => Promise<PluginDetailLoaderData>;
-    const fetchPackageDetailMock = vi.mocked(fetchPackageDetail);
-    const fetchPackageReadmeMock = vi.mocked(fetchPackageReadme);
-    const fetchPackageVersionMock = vi.mocked(fetchPackageVersion);
-
-    fetchPackageDetailMock.mockResolvedValueOnce({
-      package: {
-        name: "@openclaw/matrix",
-        displayName: "Matrix",
-        family: "code-plugin",
-        channel: "official",
-        isOfficial: true,
-        summary: "Matrix plugin",
-        latestVersion: "2026.3.22",
-        createdAt: 1,
-        updatedAt: 1,
-        tags: { latest: "2026.3.22" },
-        compatibility: null,
-        verification: null,
-      },
-      owner: { handle: "openclaw", displayName: "OpenClaw", image: null },
-    });
-    fetchPackageReadmeMock.mockResolvedValueOnce("README");
-    fetchPackageVersionMock.mockResolvedValueOnce({ package: null, version: null });
-
-    await expect(loader({ params: { name: "matrix" } })).rejects.toEqual({
-      redirect: { href: "/openclaw/plugins/matrix", replace: true },
-    });
-
-    expect(fetchPackageDetailMock).toHaveBeenCalledTimes(1);
-    expect(fetchPackageDetailMock).toHaveBeenCalledWith("@openclaw/matrix");
-    expect(fetchPackageReadmeMock).toHaveBeenCalledWith("@openclaw/matrix", "2026.3.22");
-    expect(fetchPackageVersionMock).toHaveBeenCalledWith("@openclaw/matrix", "2026.3.22");
-    expect(fetchPackageVersions).not.toHaveBeenCalled();
-  });
-
-  it("uses extension npm config for short plugin route candidates", async () => {
-    const route = await loadRoute();
-    const loader = route.__config.loader as ({
-      params,
-    }: {
-      params: { name: string };
-    }) => Promise<PluginDetailLoaderData>;
-    const fetchPackageDetailMock = vi.mocked(fetchPackageDetail);
-    const fetchPackageReadmeMock = vi.mocked(fetchPackageReadme);
-    const fetchPackageVersionMock = vi.mocked(fetchPackageVersion);
-
-    fetchPackageDetailMock.mockResolvedValueOnce({
-      package: {
-        name: "@openclaw/anthropic-provider",
-        displayName: "Anthropic",
-        family: "code-plugin",
-        channel: "official",
-        isOfficial: true,
-        summary: "Anthropic provider",
-        latestVersion: "2026.3.22",
-        createdAt: 1,
-        updatedAt: 1,
-        tags: { latest: "2026.3.22" },
-        compatibility: null,
-        verification: null,
-      },
-      owner: { handle: "openclaw", displayName: "OpenClaw", image: null },
-    });
-    fetchPackageReadmeMock.mockResolvedValueOnce("README");
-    fetchPackageVersionMock.mockResolvedValueOnce({ package: null, version: null });
-
-    await expect(loader({ params: { name: "anthropic" } })).rejects.toEqual({
-      redirect: { href: "/openclaw/plugins/anthropic-provider", replace: true },
-    });
-
-    expect(fetchPackageDetailMock).toHaveBeenCalledTimes(1);
-    expect(fetchPackageDetailMock).toHaveBeenCalledWith("@openclaw/anthropic-provider");
-    expect(fetchPackageReadmeMock).toHaveBeenCalledWith(
-      "@openclaw/anthropic-provider",
-      "2026.3.22",
-    );
-    expect(fetchPackageVersionMock).toHaveBeenCalledWith(
-      "@openclaw/anthropic-provider",
-      "2026.3.22",
-    );
   });
 });

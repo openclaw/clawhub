@@ -20,18 +20,21 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ComponentPropsWithRef,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { api } from "../../convex/_generated/api";
 import {
   emitPublicSearchSubmission,
   emitAnalytics,
   publicAnalyticsContentId,
 } from "../lib/analyticsEvents";
-import {
-  getUserFacingAuthError,
-  isBannedAccountAuthError,
-  routeToBannedAccountPage,
-} from "../lib/authErrorMessage";
+import { hasOfficialBadge, isSkillOfficial } from "../lib/badges";
 import { gravatarUrl } from "../lib/gravatar";
 import {
   navigateWithManualCatalogSearch,
@@ -41,7 +44,9 @@ import { PRIMARY_NAV_ITEMS, SECONDARY_NAV_ITEMS } from "../lib/nav-items";
 import { buildPublisherProfileHref, buildSkillDetailHref } from "../lib/ownerRoute";
 import { buildPluginDetailHref, displayPluginPackageName } from "../lib/pluginRoutes";
 import { presentationTitle } from "../lib/presentationTitle";
+import { handleSignInError } from "../lib/signInError";
 import { SITE_NAME } from "../lib/site";
+import { buildTemplateDetailHref } from "../lib/templateRoutes";
 import { applyTheme, useThemeMode } from "../lib/theme";
 import { clearAuthError, setAuthError } from "../lib/useAuthError";
 import { useAuthStatus } from "../lib/useAuthStatus";
@@ -50,8 +55,10 @@ import {
   useUnifiedSearch,
   type UnifiedCreatorResult,
   type UnifiedPluginResult,
+  type UnifiedTemplateResult,
   type UnifiedSkillResult,
 } from "../lib/useUnifiedSearch";
+import { GitHubIcon as GitHubLogo } from "./BrandIcons";
 import { MarketplaceIcon } from "./MarketplaceIcon";
 import { OfficialBadge } from "./OfficialBadge";
 import { Button } from "./ui/button";
@@ -70,6 +77,15 @@ const THEME_MODE_ITEMS = [
   { mode: "dark", label: "Dark theme", Icon: Moon },
 ] as const;
 const CLAWHUB_BRAND_MARK_SRC = "/logo-transparent.png";
+
+function subscribeToWindowScroll(onScroll: () => void) {
+  window.addEventListener("scroll", onScroll, { passive: true });
+  return () => window.removeEventListener("scroll", onScroll);
+}
+
+function isPageScrolled() {
+  return window.scrollY > 0;
+}
 
 function useAppleSearchShortcut() {
   const [isApple, setIsApple] = useState(true);
@@ -100,15 +116,7 @@ function NavSearchShortcutKbd({ isApple }: { isApple: boolean }) {
   );
 }
 
-function GitHubLogo({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
-      <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.1.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18.92-.26 1.9-.38 2.88-.39.98 0 1.96.13 2.88.39 2.19-1.49 3.15-1.18 3.15-1.18.63 1.58.24 2.75.12 3.04.74.8 1.18 1.83 1.18 3.08 0 4.42-2.69 5.39-5.25 5.67.42.36.78 1.07.78 2.15 0 1.55-.01 2.8-.01 3.18 0 .31.21.67.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z" />
-    </svg>
-  );
-}
-
-type TypeaheadSection = "skills" | "plugins" | "creators";
+type TypeaheadSection = "skills" | "plugins" | "templates" | "creators";
 
 type TypeaheadItem =
   | {
@@ -122,6 +130,11 @@ type TypeaheadItem =
       result: UnifiedPluginResult;
     }
   | {
+      kind: "template";
+      key: string;
+      result: UnifiedTemplateResult;
+    }
+  | {
       kind: "creator";
       key: string;
       result: UnifiedCreatorResult;
@@ -133,11 +146,17 @@ type TypeaheadItem =
       label: string;
     };
 
+type TypeaheadGroup = {
+  section: TypeaheadSection;
+  label: string;
+  items: TypeaheadItem[];
+  startIndex: number;
+};
+
 type TypeaheadSnapshot = {
   query: string;
-  skills: TypeaheadItem[];
-  plugins: TypeaheadItem[];
-  creators: TypeaheadItem[];
+  groups: TypeaheadGroup[];
+  items: TypeaheadItem[];
 };
 
 export default function Header() {
@@ -146,6 +165,7 @@ export default function Header() {
   const { theme, mode, setMode } = useThemeMode();
   const navigate = useNavigate();
   const location = useLocation();
+  const isScrolled = useSyncExternalStore(subscribeToWindowScroll, isPageScrolled, () => false);
 
   const avatar = me?.image ?? (me?.email ? gravatarUrl(me.email) : undefined);
   const rawHandle = me?.handle ?? me?.displayName ?? "user";
@@ -176,17 +196,19 @@ export default function Header() {
   const {
     skillResults,
     pluginResults,
+    templateResults,
     creatorResults,
     isSearching: typeaheadSearching,
     pluginSearchError,
     skillSearchError,
-  } = useUnifiedSearch(navSearchQuery, "all", {
+    templateSearchError,
+  } = useUnifiedSearch(navSearchQuery, {
     manualCatalogSearch: manualCatalogSearchRef.current,
     detectPluginHasMore: false,
     publishPartialResults: true,
     debounceMs: 180,
     enabled: typeaheadOpen && hasNavSearchQuery,
-    limits: { skills: 4, plugins: 4, creators: 4 },
+    limits: { skills: 4, plugins: 4, templates: 4, creators: 4 },
   });
   const typeaheadSkillItems = useMemo<TypeaheadItem[]>(() => {
     if (!hasNavSearchQuery) return [];
@@ -225,6 +247,23 @@ export default function Header() {
     return items;
   }, [hasNavSearchQuery, pluginResults, trimmedNavSearchQuery]);
 
+  const typeaheadTemplateItems = useMemo<TypeaheadItem[]>(() => {
+    if (!hasNavSearchQuery) return [];
+    const items: TypeaheadItem[] = [];
+    for (const result of templateResults) {
+      items.push({ kind: "template", key: `template-${result.template.name}`, result });
+    }
+    if (templateResults.length > 0) {
+      items.push({
+        kind: "footer",
+        key: "footer-templates",
+        section: "templates",
+        label: `See template results for "${trimmedNavSearchQuery}"`,
+      });
+    }
+    return items;
+  }, [hasNavSearchQuery, templateResults, trimmedNavSearchQuery]);
+
   const typeaheadCreatorItems = useMemo<TypeaheadItem[]>(() => {
     if (!hasNavSearchQuery) return [];
     const items: TypeaheadItem[] = [];
@@ -242,25 +281,38 @@ export default function Header() {
     return items;
   }, [creatorResults, hasNavSearchQuery, trimmedNavSearchQuery]);
 
-  const availableTypeaheadItems = useMemo(
-    () => [...typeaheadPluginItems, ...typeaheadSkillItems, ...typeaheadCreatorItems],
-    [typeaheadCreatorItems, typeaheadPluginItems, typeaheadSkillItems],
-  );
+  const availableTypeahead = useMemo<TypeaheadSnapshot>(() => {
+    const groups: TypeaheadGroup[] = [];
+    const items: TypeaheadItem[] = [];
+    for (const group of [
+      { section: "plugins" as const, label: "Plugins", items: typeaheadPluginItems },
+      { section: "skills" as const, label: "Skills", items: typeaheadSkillItems },
+      { section: "templates" as const, label: "Templates", items: typeaheadTemplateItems },
+      { section: "creators" as const, label: "Creators", items: typeaheadCreatorItems },
+    ]) {
+      if (group.items.length === 0) continue;
+      groups.push({ ...group, startIndex: items.length });
+      items.push(...group.items);
+    }
+    return { query: trimmedNavSearchQuery, groups, items };
+  }, [
+    typeaheadCreatorItems,
+    typeaheadPluginItems,
+    typeaheadSkillItems,
+    typeaheadTemplateItems,
+    trimmedNavSearchQuery,
+  ]);
   const hoveredSnapshot =
     hoveredTypeahead?.query === trimmedNavSearchQuery ? hoveredTypeahead : null;
-  const visibleSkillItems = hoveredSnapshot?.skills ?? typeaheadSkillItems;
-  const visiblePluginItems = hoveredSnapshot?.plugins ?? typeaheadPluginItems;
-  const visibleCreatorItems = hoveredSnapshot?.creators ?? typeaheadCreatorItems;
-  const typeaheadItems = useMemo(
-    () => [...visiblePluginItems, ...visibleSkillItems, ...visibleCreatorItems],
-    [visibleCreatorItems, visiblePluginItems, visibleSkillItems],
-  );
+  const visibleTypeahead = hoveredSnapshot ?? availableTypeahead;
+  const typeaheadItems = visibleTypeahead.items;
   const hasTypeaheadUpdates = Boolean(
     hoveredSnapshot &&
-    (availableTypeaheadItems.length !== typeaheadItems.length ||
-      availableTypeaheadItems.some((item, index) => item.key !== typeaheadItems[index]?.key) ||
+    (availableTypeahead.items.length !== typeaheadItems.length ||
+      availableTypeahead.items.some((item, index) => item.key !== typeaheadItems[index]?.key) ||
       pluginSearchError ||
-      skillSearchError),
+      skillSearchError ||
+      templateSearchError),
   );
   // Later result groups can be inserted before a suggestion being used. Track
   // its identity so keyboard and pointer selection cannot jump to another row.
@@ -276,12 +328,7 @@ export default function Header() {
     // Keep click targets still beneath the pointer. New groups are applied on
     // mouse leave or an explicit update, rather than moving a different link under it.
     if (typeaheadSearching && !hoveredSnapshot) {
-      setHoveredTypeahead({
-        query: trimmedNavSearchQuery,
-        skills: visibleSkillItems,
-        plugins: visiblePluginItems,
-        creators: visibleCreatorItems,
-      });
+      setHoveredTypeahead(visibleTypeahead);
     }
   };
   const releaseHoveredTypeahead = () => setHoveredTypeahead(null);
@@ -357,7 +404,8 @@ export default function Header() {
   };
 
   const openSearchResults = (type?: TypeaheadSection) => {
-    if (type !== "creators")
+    // Search analytics describe skill and plugin catalog searches only.
+    if (type !== "creators" && type !== "templates")
       emitPublicSearchSubmission(trimmedNavSearchQuery, type ?? "all", "header");
     void navigateWithManualCatalogSearch(manualCatalogSearchRef.current, () =>
       navigate({ to: "/search", search: { q: trimmedNavSearchQuery, type } }),
@@ -414,6 +462,19 @@ export default function Header() {
           ownerHandle: item.result.plugin.ownerHandle,
         }),
       });
+    } else if (item.kind === "template") {
+      const templateHref = buildTemplateDetailHref(
+        item.result.template.name,
+        item.result.template.ownerHandle,
+      );
+      if (!templateHref) {
+        openSearchResults("templates");
+        setNavSearchQuery("");
+        setTypeaheadOpen(false);
+        setMobileSearchOpen(false);
+        return;
+      }
+      void navigate({ to: templateHref });
     } else if (item.kind === "creator") {
       const publisherHandle = item.result.creator.handle.trim();
       if (!publisherHandle) {
@@ -468,7 +529,7 @@ export default function Header() {
   };
 
   return (
-    <header className="navbar navbar-calm">
+    <header className="navbar navbar-calm" data-scrolled={isScrolled ? "true" : undefined}>
       <div className="navbar-inner">
         <div className="navbar-top">
           <div className="navbar-calm-start">
@@ -621,7 +682,7 @@ export default function Header() {
                   className="navbar-search-input"
                   type="search"
                   role="combobox"
-                  placeholder="Search skills, plugins, and creators"
+                  placeholder="Search skills, plugins, templates, and creators"
                   value={navSearchQuery}
                   onChange={(e) => handleNavSearchChange(e.target.value)}
                   onFocus={() => setTypeaheadOpen(true)}
@@ -644,12 +705,10 @@ export default function Header() {
                   onUpdate={updateTypeaheadResults}
                   pluginSearchError={hoveredSnapshot ? false : pluginSearchError}
                   skillSearchError={hoveredSnapshot ? false : skillSearchError}
+                  templateSearchError={hoveredSnapshot ? false : templateSearchError}
                   onHoverItem={holdHoveredTypeahead}
                   onSelectItem={navigateToTypeaheadItem}
-                  creatorItems={visibleCreatorItems}
-                  pluginItems={visiblePluginItems}
-                  query={trimmedNavSearchQuery}
-                  skillItems={visibleSkillItems}
+                  snapshot={visibleTypeahead}
                 />
               ) : null}
             </div>
@@ -773,17 +832,7 @@ export default function Header() {
                           setAuthError("Sign in failed. Please try again.");
                         }
                       })
-                      .catch((error) => {
-                        const message = getUserFacingAuthError(
-                          error,
-                          "Sign in failed. Please try again.",
-                        );
-                        if (isBannedAccountAuthError(message)) {
-                          routeToBannedAccountPage();
-                          return;
-                        }
-                        setAuthError(message);
-                      });
+                      .catch(handleSignInError);
                   }}
                 >
                   <GitHubLogo className="github-sign-in-logo" />
@@ -822,7 +871,7 @@ export default function Header() {
                 className="navbar-search-input"
                 type="search"
                 role="combobox"
-                placeholder="Search skills, plugins, and creators"
+                placeholder="Search skills, plugins, templates, and creators"
                 value={navSearchQuery}
                 onChange={(e) => handleNavSearchChange(e.target.value)}
                 onFocus={() => setTypeaheadOpen(true)}
@@ -859,12 +908,10 @@ export default function Header() {
                 onUpdate={updateTypeaheadResults}
                 pluginSearchError={hoveredSnapshot ? false : pluginSearchError}
                 skillSearchError={hoveredSnapshot ? false : skillSearchError}
+                templateSearchError={hoveredSnapshot ? false : templateSearchError}
                 onHoverItem={holdHoveredTypeahead}
                 onSelectItem={navigateToTypeaheadItem}
-                creatorItems={visibleCreatorItems}
-                pluginItems={visiblePluginItems}
-                query={trimmedNavSearchQuery}
-                skillItems={visibleSkillItems}
+                snapshot={visibleTypeahead}
               />
             ) : null}
           </div>
@@ -880,7 +927,8 @@ function HeaderNavTab({
   className,
   item,
   pathname,
-}: {
+  ...anchorProps
+}: Omit<ComponentPropsWithRef<"a">, "href" | "children"> & {
   className: string;
   item: HeaderNavItem;
   pathname: string;
@@ -890,6 +938,7 @@ function HeaderNavTab({
   if (item.href) {
     return (
       <a
+        {...anchorProps}
         href={item.href}
         className={className}
         data-status={isActiveByPrefix ? "active" : undefined}
@@ -901,6 +950,7 @@ function HeaderNavTab({
 
   return (
     <Link
+      {...anchorProps}
       to={item.to}
       className={className}
       search={(item.search ?? {}) as never}
@@ -913,40 +963,32 @@ function HeaderNavTab({
 
 function SearchTypeahead({
   activeIndex,
-  creatorItems,
   loading,
   hasUpdates,
   onLeave,
   onUpdate,
   pluginSearchError,
   skillSearchError,
+  templateSearchError,
   onHoverItem,
   onSelectItem,
-  pluginItems,
-  query,
-  skillItems,
+  snapshot,
 }: {
   activeIndex: number;
-  creatorItems: TypeaheadItem[];
   loading: boolean;
   hasUpdates: boolean;
   onLeave: () => void;
   onUpdate: () => void;
   pluginSearchError?: boolean;
   skillSearchError?: boolean;
+  templateSearchError?: boolean;
   onHoverItem: (index: number) => void;
   onSelectItem: (item: TypeaheadItem) => void;
-  pluginItems: TypeaheadItem[];
-  query: string;
-  skillItems: TypeaheadItem[];
+  snapshot: TypeaheadSnapshot;
 }) {
+  const { query, groups } = snapshot;
   const hasQuery = query.length > 0;
-  const hasSkillMatches = skillItems.some((item) => item.kind === "skill");
-  const hasPluginMatches = pluginItems.some((item) => item.kind === "plugin");
-  const hasCreatorMatches = creatorItems.some((item) => item.kind === "creator");
-  const hasMatches = hasSkillMatches || hasPluginMatches || hasCreatorMatches;
-  const skillStartIndex = pluginItems.length;
-  const creatorStartIndex = skillItems.length + pluginItems.length;
+  const hasMatches = groups.length > 0;
 
   return (
     <div className="navbar-search-typeahead" id="navbar-search-typeahead" onMouseLeave={onLeave}>
@@ -956,7 +998,7 @@ function SearchTypeahead({
             <span className="navbar-search-typeahead-status-icon" aria-hidden="true">
               <Search size={17} />
             </span>
-            <span>Start typing to search skills, plugins, and creators</span>
+            <span>Start typing to search skills, plugins, templates, and creators</span>
           </div>
         ) : null}
         {hasQuery && loading && !hasMatches ? (
@@ -975,9 +1017,19 @@ function SearchTypeahead({
             Unable to search plugins. Please try again later.
           </div>
         ) : null}
-        {hasQuery && !loading && !hasMatches && !pluginSearchError && !skillSearchError ? (
+        {hasQuery && !loading && templateSearchError ? (
+          <div role="alert" className="navbar-search-typeahead-status">
+            Unable to search templates. Please try again later.
+          </div>
+        ) : null}
+        {hasQuery &&
+        !loading &&
+        !hasMatches &&
+        !pluginSearchError &&
+        !skillSearchError &&
+        !templateSearchError ? (
           <div className="navbar-search-typeahead-status">
-            No skills, plugins, or creators found for "{query}"
+            No skills, plugins, templates, or creators found for "{query}"
           </div>
         ) : null}
         {hasMatches ? (
@@ -986,78 +1038,31 @@ function SearchTypeahead({
             role="listbox"
             aria-label="Search suggestions"
           >
-            {hasPluginMatches ? (
+            {groups.map((group) => (
               <div
+                key={group.section}
                 className="navbar-search-typeahead-section"
                 role="group"
-                aria-labelledby="navbar-search-typeahead-plugins-heading"
+                aria-labelledby={`navbar-search-typeahead-${group.section}-heading`}
               >
                 <div
-                  id="navbar-search-typeahead-plugins-heading"
+                  id={`navbar-search-typeahead-${group.section}-heading`}
                   className="navbar-search-typeahead-heading"
                 >
-                  Plugins
+                  {group.label}
                 </div>
-                {pluginItems.map((item, index) => (
+                {group.items.map((item, index) => (
                   <TypeaheadRow
                     key={item.key}
-                    active={activeIndex === index}
+                    active={activeIndex === group.startIndex + index}
                     item={item}
-                    index={index}
+                    index={group.startIndex + index}
                     onHoverItem={onHoverItem}
                     onSelectItem={onSelectItem}
                   />
                 ))}
               </div>
-            ) : null}
-            {hasSkillMatches ? (
-              <div
-                className="navbar-search-typeahead-section"
-                role="group"
-                aria-labelledby="navbar-search-typeahead-skills-heading"
-              >
-                <div
-                  id="navbar-search-typeahead-skills-heading"
-                  className="navbar-search-typeahead-heading"
-                >
-                  Skills
-                </div>
-                {skillItems.map((item, index) => (
-                  <TypeaheadRow
-                    key={item.key}
-                    active={activeIndex === skillStartIndex + index}
-                    item={item}
-                    index={skillStartIndex + index}
-                    onHoverItem={onHoverItem}
-                    onSelectItem={onSelectItem}
-                  />
-                ))}
-              </div>
-            ) : null}
-            {hasCreatorMatches ? (
-              <div
-                className="navbar-search-typeahead-section"
-                role="group"
-                aria-labelledby="navbar-search-typeahead-creators-heading"
-              >
-                <div
-                  id="navbar-search-typeahead-creators-heading"
-                  className="navbar-search-typeahead-heading"
-                >
-                  Creators
-                </div>
-                {creatorItems.map((item, index) => (
-                  <TypeaheadRow
-                    key={item.key}
-                    active={activeIndex === creatorStartIndex + index}
-                    item={item}
-                    index={creatorStartIndex + index}
-                    onHoverItem={onHoverItem}
-                    onSelectItem={onSelectItem}
-                  />
-                ))}
-              </div>
-            ) : null}
+            ))}
           </div>
         ) : null}
         {hasQuery && hasUpdates ? (
@@ -1168,7 +1173,23 @@ function TypeaheadRowIcon({ item }: { item: TypeaheadItem }) {
         <MarketplaceIcon
           kind="plugin"
           label={label}
-          categorySlug={item.result.plugin.categories?.[0]}
+          imageUrl={item.result.plugin.icon}
+          rasterAssetUrl={item.result.plugin.iconAssetUrl}
+          size="xs"
+        />
+      </span>
+    );
+  }
+
+  if (item.kind === "template") {
+    const label = presentationTitle(item.result.template.displayName, item.result.template.name);
+    return (
+      <span className="navbar-search-typeahead-icon" aria-hidden="true">
+        <MarketplaceIcon
+          kind="template"
+          label={label}
+          imageUrl={item.result.template.icon}
+          rasterAssetUrl={item.result.template.iconAssetUrl}
           size="xs"
         />
       </span>
@@ -1209,7 +1230,10 @@ function getTypeaheadRowBody(item: TypeaheadItem) {
       meta: (
         <TypeaheadPublisherMeta
           owner={owner}
-          official={item.result.owner?.official === true}
+          official={hasOfficialBadge(
+            isSkillOfficial(item.result.skill),
+            item.result.owner?.official,
+          )}
           packageName={item.result.skill.slug}
         />
       ),
@@ -1220,14 +1244,28 @@ function getTypeaheadRowBody(item: TypeaheadItem) {
     const owner = item.result.plugin.ownerHandle ? `@${item.result.plugin.ownerHandle}` : null;
     return {
       title: presentationTitle(item.result.plugin.displayName, item.result.plugin.name),
-      meta: owner ? (
+      meta: (
         <TypeaheadPublisherMeta
           owner={owner}
-          official={item.result.plugin.isOfficial || item.result.plugin.ownerOfficial === true}
+          official={hasOfficialBadge(
+            item.result.plugin.isOfficial,
+            item.result.plugin.ownerOfficial,
+          )}
           packageName={packageName}
         />
-      ) : (
-        packageName
+      ),
+    };
+  }
+  if (item.kind === "template") {
+    const template = item.result.template;
+    return {
+      title: presentationTitle(template.displayName, template.name),
+      meta: (
+        <TypeaheadPublisherMeta
+          owner={template.ownerHandle ? `@${template.ownerHandle}` : null}
+          official={hasOfficialBadge(template.isOfficial, template.ownerOfficial)}
+          packageName={displayPluginPackageName(template.name)}
+        />
       ),
     };
   }
@@ -1254,15 +1292,15 @@ function TypeaheadPublisherMeta({
   official,
   packageName,
 }: {
-  owner: string;
+  owner: string | null;
   official: boolean;
   packageName: string;
 }) {
   return (
     <>
-      <span className="navbar-search-typeahead-publisher">{owner}</span>
+      {owner ? <span className="navbar-search-typeahead-publisher">{owner}</span> : null}
       {official ? <OfficialBadge /> : null}
-      <span className="navbar-search-typeahead-separator"> / </span>
+      {owner ? <span className="navbar-search-typeahead-separator"> / </span> : null}
       <span className="navbar-search-typeahead-package">{packageName}</span>
     </>
   );

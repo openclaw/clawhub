@@ -23,6 +23,7 @@ import { Route as PublishSkillRouteImport } from './routes/publish-skill'
 import { Route as SearchRouteImport } from './routes/search'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as StarsRouteImport } from './routes/stars'
+import { Route as TemplatesRouteRouteImport } from './routes/templates/route'
 import { Route as UploadRouteImport } from './routes/upload'
 import { Route as OwnerSlugRouteImport } from './routes/$owner/$slug'
 import { Route as AuthDocsRouteImport } from './routes/auth/docs'
@@ -41,6 +42,7 @@ import { Route as PluginsPublishRouteImport } from './routes/plugins/publish'
 import { Route as PublishersIndexRouteImport } from './routes/publishers/index'
 import { Route as SkillsIndexRouteImport } from './routes/skills/index'
 import { Route as SkillsPublishRouteImport } from './routes/skills/publish'
+import { Route as TemplatesIndexRouteImport } from './routes/templates/index'
 import { Route as UHandleRouteImport } from './routes/u/$handle'
 import { Route as UserHandleRouteImport } from './routes/user/$handle'
 import { Route as UsersIndexRouteImport } from './routes/users/index'
@@ -49,6 +51,7 @@ import { Route as OwnerSlugSettingsRouteImport } from './routes/$owner/$slug/set
 import { Route as OwnerPluginsSlugRouteImport } from './routes/$owner/plugins/$slug'
 import { Route as OwnerSkillsSlugRouteImport } from './routes/$owner/skills/$slug'
 import { Route as OwnerTemplatesSlugRouteImport } from './routes/$owner/templates/$slug'
+import { Route as PackagesNameSecurityAuditRouteImport } from './routes/packages/$name/security-audit'
 import { Route as PackagesScopeNameRouteImport } from './routes/packages/$scope/$name'
 import { Route as PluginsNameSecurityAuditRouteImport } from './routes/plugins/$name/security-audit'
 import { Route as PluginsScopeNameRouteImport } from './routes/plugins/$scope/$name'
@@ -56,11 +59,15 @@ import { Route as OwnerSlugSecurityScannerRouteImport } from './routes/$owner/$s
 import { Route as OwnerPluginsSlugSecurityAuditRouteImport } from './routes/$owner/plugins/$slug/security-audit'
 import { Route as OwnerSkillsSlugSecurityAuditRouteImport } from './routes/$owner/skills/$slug/security-audit'
 import { Route as OwnerSkillsSlugSettingsRouteImport } from './routes/$owner/skills/$slug/settings'
+import { Route as OwnerTemplatesSlugSecurityAuditRouteImport } from './routes/$owner/templates/$slug_/security-audit'
+import { Route as PackagesNameSecurityScannerRouteImport } from './routes/packages/$name/security/$scanner'
+import { Route as PackagesScopeNameSecurityAuditRouteImport } from './routes/packages/$scope/$name/security-audit'
 import { Route as PluginsNameSecurityScannerRouteImport } from './routes/plugins/$name/security/$scanner'
 import { Route as PluginsScopeNameSecurityAuditRouteImport } from './routes/plugins/$scope/$name/security-audit'
 import { Route as SkillsShOwnerRepoSlugRouteImport } from './routes/skills-sh/$owner/$repo/$slug'
 import { Route as OwnerPluginsSlugSecurityScannerRouteImport } from './routes/$owner/plugins/$slug/security/$scanner'
 import { Route as OwnerSkillsSlugSecurityScannerRouteImport } from './routes/$owner/skills/$slug/security/$scanner'
+import { Route as PackagesScopeNameSecurityScannerRouteImport } from './routes/packages/$scope/$name/security/$scanner'
 import { Route as PluginsScopeNameSecurityScannerRouteImport } from './routes/plugins/$scope/$name/security/$scanner'
 import { Route as OwnerSkillsSlugDotwellKnownAgentSkillsIndexDotjsonRouteImport } from './routes/$owner/skills/$slug/[.]well-known/agent-skills/index[.]json'
 
@@ -132,6 +139,11 @@ const SettingsRoute = SettingsRouteImport.update({
 const StarsRoute = StarsRouteImport.update({
   id: '/stars',
   path: '/stars',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TemplatesRouteRoute = TemplatesRouteRouteImport.update({
+  id: '/templates',
+  path: '/templates',
   getParentRoute: () => rootRouteImport,
 } as any)
 const UploadRoute = UploadRouteImport.update({
@@ -224,6 +236,11 @@ const SkillsPublishRoute = SkillsPublishRouteImport.update({
   path: '/skills/publish',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TemplatesIndexRoute = TemplatesIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => TemplatesRouteRoute,
+} as any)
 const UHandleRoute = UHandleRouteImport.update({
   id: '/u/$handle',
   path: '/u/$handle',
@@ -264,6 +281,12 @@ const OwnerTemplatesSlugRoute = OwnerTemplatesSlugRouteImport.update({
   path: '/$owner/templates/$slug',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PackagesNameSecurityAuditRoute =
+  PackagesNameSecurityAuditRouteImport.update({
+    id: '/security-audit',
+    path: '/security-audit',
+    getParentRoute: () => PackagesNameRoute,
+  } as any)
 const PackagesScopeNameRoute = PackagesScopeNameRouteImport.update({
   id: '/packages/$scope/$name',
   path: '/packages/$scope/$name',
@@ -303,6 +326,24 @@ const OwnerSkillsSlugSettingsRoute = OwnerSkillsSlugSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => OwnerSkillsSlugRoute,
 } as any)
+const OwnerTemplatesSlugSecurityAuditRoute =
+  OwnerTemplatesSlugSecurityAuditRouteImport.update({
+    id: '/$owner/templates/$slug_/security-audit',
+    path: '/$owner/templates/$slug/security-audit',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const PackagesNameSecurityScannerRoute =
+  PackagesNameSecurityScannerRouteImport.update({
+    id: '/security/$scanner',
+    path: '/security/$scanner',
+    getParentRoute: () => PackagesNameRoute,
+  } as any)
+const PackagesScopeNameSecurityAuditRoute =
+  PackagesScopeNameSecurityAuditRouteImport.update({
+    id: '/security-audit',
+    path: '/security-audit',
+    getParentRoute: () => PackagesScopeNameRoute,
+  } as any)
 const PluginsNameSecurityScannerRoute =
   PluginsNameSecurityScannerRouteImport.update({
     id: '/security/$scanner',
@@ -332,6 +373,12 @@ const OwnerSkillsSlugSecurityScannerRoute =
     path: '/security/$scanner',
     getParentRoute: () => OwnerSkillsSlugRoute,
   } as any)
+const PackagesScopeNameSecurityScannerRoute =
+  PackagesScopeNameSecurityScannerRouteImport.update({
+    id: '/security/$scanner',
+    path: '/security/$scanner',
+    getParentRoute: () => PackagesScopeNameRoute,
+  } as any)
 const PluginsScopeNameSecurityScannerRoute =
   PluginsScopeNameSecurityScannerRouteImport.update({
     id: '/security/$scanner',
@@ -347,6 +394,7 @@ const OwnerSkillsSlugDotwellKnownAgentSkillsIndexDotjsonRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/templates': typeof TemplatesRouteRouteWithChildren
   '/$slug': typeof SlugRoute
   '/account-banned': typeof AccountBannedRoute
   '/add': typeof AddRoute
@@ -367,7 +415,7 @@ export interface FileRoutesByFullPath {
   '/cli/device': typeof CliDeviceRoute
   '/orgs/$handle': typeof OrgsHandleRoute
   '/p/$handle': typeof PHandleRoute
-  '/packages/$name': typeof PackagesNameRoute
+  '/packages/$name': typeof PackagesNameRouteWithChildren
   '/packages/new': typeof PackagesNewRoute
   '/plugins/$name': typeof PluginsNameRouteWithChildren
   '/plugins/new': typeof PluginsNewRoute
@@ -380,24 +428,30 @@ export interface FileRoutesByFullPath {
   '/plugins/': typeof PluginsIndexRoute
   '/publishers/': typeof PublishersIndexRoute
   '/skills/': typeof SkillsIndexRoute
+  '/templates/': typeof TemplatesIndexRoute
   '/users/': typeof UsersIndexRoute
   '/$owner/$slug/security-audit': typeof OwnerSlugSecurityAuditRoute
   '/$owner/$slug/settings': typeof OwnerSlugSettingsRoute
   '/$owner/plugins/$slug': typeof OwnerPluginsSlugRouteWithChildren
   '/$owner/skills/$slug': typeof OwnerSkillsSlugRouteWithChildren
   '/$owner/templates/$slug': typeof OwnerTemplatesSlugRoute
-  '/packages/$scope/$name': typeof PackagesScopeNameRoute
+  '/packages/$name/security-audit': typeof PackagesNameSecurityAuditRoute
+  '/packages/$scope/$name': typeof PackagesScopeNameRouteWithChildren
   '/plugins/$name/security-audit': typeof PluginsNameSecurityAuditRoute
   '/plugins/$scope/$name': typeof PluginsScopeNameRouteWithChildren
   '/$owner/$slug/security/$scanner': typeof OwnerSlugSecurityScannerRoute
   '/$owner/plugins/$slug/security-audit': typeof OwnerPluginsSlugSecurityAuditRoute
   '/$owner/skills/$slug/security-audit': typeof OwnerSkillsSlugSecurityAuditRoute
   '/$owner/skills/$slug/settings': typeof OwnerSkillsSlugSettingsRoute
+  '/$owner/templates/$slug/security-audit': typeof OwnerTemplatesSlugSecurityAuditRoute
+  '/packages/$name/security/$scanner': typeof PackagesNameSecurityScannerRoute
+  '/packages/$scope/$name/security-audit': typeof PackagesScopeNameSecurityAuditRoute
   '/plugins/$name/security/$scanner': typeof PluginsNameSecurityScannerRoute
   '/plugins/$scope/$name/security-audit': typeof PluginsScopeNameSecurityAuditRoute
   '/skills-sh/$owner/$repo/$slug': typeof SkillsShOwnerRepoSlugRoute
   '/$owner/plugins/$slug/security/$scanner': typeof OwnerPluginsSlugSecurityScannerRoute
   '/$owner/skills/$slug/security/$scanner': typeof OwnerSkillsSlugSecurityScannerRoute
+  '/packages/$scope/$name/security/$scanner': typeof PackagesScopeNameSecurityScannerRoute
   '/plugins/$scope/$name/security/$scanner': typeof PluginsScopeNameSecurityScannerRoute
   '/$owner/skills/$slug/.well-known/agent-skills/index.json': typeof OwnerSkillsSlugDotwellKnownAgentSkillsIndexDotjsonRoute
 }
@@ -423,7 +477,7 @@ export interface FileRoutesByTo {
   '/cli/device': typeof CliDeviceRoute
   '/orgs/$handle': typeof OrgsHandleRoute
   '/p/$handle': typeof PHandleRoute
-  '/packages/$name': typeof PackagesNameRoute
+  '/packages/$name': typeof PackagesNameRouteWithChildren
   '/packages/new': typeof PackagesNewRoute
   '/plugins/$name': typeof PluginsNameRouteWithChildren
   '/plugins/new': typeof PluginsNewRoute
@@ -436,30 +490,37 @@ export interface FileRoutesByTo {
   '/plugins': typeof PluginsIndexRoute
   '/publishers': typeof PublishersIndexRoute
   '/skills': typeof SkillsIndexRoute
+  '/templates': typeof TemplatesIndexRoute
   '/users': typeof UsersIndexRoute
   '/$owner/$slug/security-audit': typeof OwnerSlugSecurityAuditRoute
   '/$owner/$slug/settings': typeof OwnerSlugSettingsRoute
   '/$owner/plugins/$slug': typeof OwnerPluginsSlugRouteWithChildren
   '/$owner/skills/$slug': typeof OwnerSkillsSlugRouteWithChildren
   '/$owner/templates/$slug': typeof OwnerTemplatesSlugRoute
-  '/packages/$scope/$name': typeof PackagesScopeNameRoute
+  '/packages/$name/security-audit': typeof PackagesNameSecurityAuditRoute
+  '/packages/$scope/$name': typeof PackagesScopeNameRouteWithChildren
   '/plugins/$name/security-audit': typeof PluginsNameSecurityAuditRoute
   '/plugins/$scope/$name': typeof PluginsScopeNameRouteWithChildren
   '/$owner/$slug/security/$scanner': typeof OwnerSlugSecurityScannerRoute
   '/$owner/plugins/$slug/security-audit': typeof OwnerPluginsSlugSecurityAuditRoute
   '/$owner/skills/$slug/security-audit': typeof OwnerSkillsSlugSecurityAuditRoute
   '/$owner/skills/$slug/settings': typeof OwnerSkillsSlugSettingsRoute
+  '/$owner/templates/$slug/security-audit': typeof OwnerTemplatesSlugSecurityAuditRoute
+  '/packages/$name/security/$scanner': typeof PackagesNameSecurityScannerRoute
+  '/packages/$scope/$name/security-audit': typeof PackagesScopeNameSecurityAuditRoute
   '/plugins/$name/security/$scanner': typeof PluginsNameSecurityScannerRoute
   '/plugins/$scope/$name/security-audit': typeof PluginsScopeNameSecurityAuditRoute
   '/skills-sh/$owner/$repo/$slug': typeof SkillsShOwnerRepoSlugRoute
   '/$owner/plugins/$slug/security/$scanner': typeof OwnerPluginsSlugSecurityScannerRoute
   '/$owner/skills/$slug/security/$scanner': typeof OwnerSkillsSlugSecurityScannerRoute
+  '/packages/$scope/$name/security/$scanner': typeof PackagesScopeNameSecurityScannerRoute
   '/plugins/$scope/$name/security/$scanner': typeof PluginsScopeNameSecurityScannerRoute
   '/$owner/skills/$slug/.well-known/agent-skills/index.json': typeof OwnerSkillsSlugDotwellKnownAgentSkillsIndexDotjsonRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/templates': typeof TemplatesRouteRouteWithChildren
   '/$slug': typeof SlugRoute
   '/account-banned': typeof AccountBannedRoute
   '/add': typeof AddRoute
@@ -480,7 +541,7 @@ export interface FileRoutesById {
   '/cli/device': typeof CliDeviceRoute
   '/orgs/$handle': typeof OrgsHandleRoute
   '/p/$handle': typeof PHandleRoute
-  '/packages/$name': typeof PackagesNameRoute
+  '/packages/$name': typeof PackagesNameRouteWithChildren
   '/packages/new': typeof PackagesNewRoute
   '/plugins/$name': typeof PluginsNameRouteWithChildren
   '/plugins/new': typeof PluginsNewRoute
@@ -493,24 +554,30 @@ export interface FileRoutesById {
   '/plugins/': typeof PluginsIndexRoute
   '/publishers/': typeof PublishersIndexRoute
   '/skills/': typeof SkillsIndexRoute
+  '/templates/': typeof TemplatesIndexRoute
   '/users/': typeof UsersIndexRoute
   '/$owner/$slug/security-audit': typeof OwnerSlugSecurityAuditRoute
   '/$owner/$slug/settings': typeof OwnerSlugSettingsRoute
   '/$owner/plugins/$slug': typeof OwnerPluginsSlugRouteWithChildren
   '/$owner/skills/$slug': typeof OwnerSkillsSlugRouteWithChildren
   '/$owner/templates/$slug': typeof OwnerTemplatesSlugRoute
-  '/packages/$scope/$name': typeof PackagesScopeNameRoute
+  '/packages/$name/security-audit': typeof PackagesNameSecurityAuditRoute
+  '/packages/$scope/$name': typeof PackagesScopeNameRouteWithChildren
   '/plugins/$name/security-audit': typeof PluginsNameSecurityAuditRoute
   '/plugins/$scope/$name': typeof PluginsScopeNameRouteWithChildren
   '/$owner/$slug/security/$scanner': typeof OwnerSlugSecurityScannerRoute
   '/$owner/plugins/$slug/security-audit': typeof OwnerPluginsSlugSecurityAuditRoute
   '/$owner/skills/$slug/security-audit': typeof OwnerSkillsSlugSecurityAuditRoute
   '/$owner/skills/$slug/settings': typeof OwnerSkillsSlugSettingsRoute
+  '/$owner/templates/$slug_/security-audit': typeof OwnerTemplatesSlugSecurityAuditRoute
+  '/packages/$name/security/$scanner': typeof PackagesNameSecurityScannerRoute
+  '/packages/$scope/$name/security-audit': typeof PackagesScopeNameSecurityAuditRoute
   '/plugins/$name/security/$scanner': typeof PluginsNameSecurityScannerRoute
   '/plugins/$scope/$name/security-audit': typeof PluginsScopeNameSecurityAuditRoute
   '/skills-sh/$owner/$repo/$slug': typeof SkillsShOwnerRepoSlugRoute
   '/$owner/plugins/$slug/security/$scanner': typeof OwnerPluginsSlugSecurityScannerRoute
   '/$owner/skills/$slug/security/$scanner': typeof OwnerSkillsSlugSecurityScannerRoute
+  '/packages/$scope/$name/security/$scanner': typeof PackagesScopeNameSecurityScannerRoute
   '/plugins/$scope/$name/security/$scanner': typeof PluginsScopeNameSecurityScannerRoute
   '/$owner/skills/$slug/.well-known/agent-skills/index.json': typeof OwnerSkillsSlugDotwellKnownAgentSkillsIndexDotjsonRoute
 }
@@ -518,6 +585,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/templates'
     | '/$slug'
     | '/account-banned'
     | '/add'
@@ -551,12 +619,14 @@ export interface FileRouteTypes {
     | '/plugins/'
     | '/publishers/'
     | '/skills/'
+    | '/templates/'
     | '/users/'
     | '/$owner/$slug/security-audit'
     | '/$owner/$slug/settings'
     | '/$owner/plugins/$slug'
     | '/$owner/skills/$slug'
     | '/$owner/templates/$slug'
+    | '/packages/$name/security-audit'
     | '/packages/$scope/$name'
     | '/plugins/$name/security-audit'
     | '/plugins/$scope/$name'
@@ -564,11 +634,15 @@ export interface FileRouteTypes {
     | '/$owner/plugins/$slug/security-audit'
     | '/$owner/skills/$slug/security-audit'
     | '/$owner/skills/$slug/settings'
+    | '/$owner/templates/$slug/security-audit'
+    | '/packages/$name/security/$scanner'
+    | '/packages/$scope/$name/security-audit'
     | '/plugins/$name/security/$scanner'
     | '/plugins/$scope/$name/security-audit'
     | '/skills-sh/$owner/$repo/$slug'
     | '/$owner/plugins/$slug/security/$scanner'
     | '/$owner/skills/$slug/security/$scanner'
+    | '/packages/$scope/$name/security/$scanner'
     | '/plugins/$scope/$name/security/$scanner'
     | '/$owner/skills/$slug/.well-known/agent-skills/index.json'
   fileRoutesByTo: FileRoutesByTo
@@ -607,12 +681,14 @@ export interface FileRouteTypes {
     | '/plugins'
     | '/publishers'
     | '/skills'
+    | '/templates'
     | '/users'
     | '/$owner/$slug/security-audit'
     | '/$owner/$slug/settings'
     | '/$owner/plugins/$slug'
     | '/$owner/skills/$slug'
     | '/$owner/templates/$slug'
+    | '/packages/$name/security-audit'
     | '/packages/$scope/$name'
     | '/plugins/$name/security-audit'
     | '/plugins/$scope/$name'
@@ -620,16 +696,21 @@ export interface FileRouteTypes {
     | '/$owner/plugins/$slug/security-audit'
     | '/$owner/skills/$slug/security-audit'
     | '/$owner/skills/$slug/settings'
+    | '/$owner/templates/$slug/security-audit'
+    | '/packages/$name/security/$scanner'
+    | '/packages/$scope/$name/security-audit'
     | '/plugins/$name/security/$scanner'
     | '/plugins/$scope/$name/security-audit'
     | '/skills-sh/$owner/$repo/$slug'
     | '/$owner/plugins/$slug/security/$scanner'
     | '/$owner/skills/$slug/security/$scanner'
+    | '/packages/$scope/$name/security/$scanner'
     | '/plugins/$scope/$name/security/$scanner'
     | '/$owner/skills/$slug/.well-known/agent-skills/index.json'
   id:
     | '__root__'
     | '/'
+    | '/templates'
     | '/$slug'
     | '/account-banned'
     | '/add'
@@ -663,12 +744,14 @@ export interface FileRouteTypes {
     | '/plugins/'
     | '/publishers/'
     | '/skills/'
+    | '/templates/'
     | '/users/'
     | '/$owner/$slug/security-audit'
     | '/$owner/$slug/settings'
     | '/$owner/plugins/$slug'
     | '/$owner/skills/$slug'
     | '/$owner/templates/$slug'
+    | '/packages/$name/security-audit'
     | '/packages/$scope/$name'
     | '/plugins/$name/security-audit'
     | '/plugins/$scope/$name'
@@ -676,17 +759,22 @@ export interface FileRouteTypes {
     | '/$owner/plugins/$slug/security-audit'
     | '/$owner/skills/$slug/security-audit'
     | '/$owner/skills/$slug/settings'
+    | '/$owner/templates/$slug_/security-audit'
+    | '/packages/$name/security/$scanner'
+    | '/packages/$scope/$name/security-audit'
     | '/plugins/$name/security/$scanner'
     | '/plugins/$scope/$name/security-audit'
     | '/skills-sh/$owner/$repo/$slug'
     | '/$owner/plugins/$slug/security/$scanner'
     | '/$owner/skills/$slug/security/$scanner'
+    | '/packages/$scope/$name/security/$scanner'
     | '/plugins/$scope/$name/security/$scanner'
     | '/$owner/skills/$slug/.well-known/agent-skills/index.json'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  TemplatesRouteRoute: typeof TemplatesRouteRouteWithChildren
   SlugRoute: typeof SlugRoute
   AccountBannedRoute: typeof AccountBannedRoute
   AddRoute: typeof AddRoute
@@ -707,7 +795,7 @@ export interface RootRouteChildren {
   CliDeviceRoute: typeof CliDeviceRoute
   OrgsHandleRoute: typeof OrgsHandleRoute
   PHandleRoute: typeof PHandleRoute
-  PackagesNameRoute: typeof PackagesNameRoute
+  PackagesNameRoute: typeof PackagesNameRouteWithChildren
   PackagesNewRoute: typeof PackagesNewRoute
   PluginsNameRoute: typeof PluginsNameRouteWithChildren
   PluginsNewRoute: typeof PluginsNewRoute
@@ -724,8 +812,9 @@ export interface RootRouteChildren {
   OwnerPluginsSlugRoute: typeof OwnerPluginsSlugRouteWithChildren
   OwnerSkillsSlugRoute: typeof OwnerSkillsSlugRouteWithChildren
   OwnerTemplatesSlugRoute: typeof OwnerTemplatesSlugRoute
-  PackagesScopeNameRoute: typeof PackagesScopeNameRoute
+  PackagesScopeNameRoute: typeof PackagesScopeNameRouteWithChildren
   PluginsScopeNameRoute: typeof PluginsScopeNameRouteWithChildren
+  OwnerTemplatesSlugSecurityAuditRoute: typeof OwnerTemplatesSlugSecurityAuditRoute
   SkillsShOwnerRepoSlugRoute: typeof SkillsShOwnerRepoSlugRoute
 }
 
@@ -827,6 +916,13 @@ declare module '@tanstack/react-router' {
       path: '/stars'
       fullPath: '/stars'
       preLoaderRoute: typeof StarsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/templates': {
+      id: '/templates'
+      path: '/templates'
+      fullPath: '/templates'
+      preLoaderRoute: typeof TemplatesRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/upload': {
@@ -955,6 +1051,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SkillsPublishRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/templates/': {
+      id: '/templates/'
+      path: '/'
+      fullPath: '/templates/'
+      preLoaderRoute: typeof TemplatesIndexRouteImport
+      parentRoute: typeof TemplatesRouteRoute
+    }
     '/u/$handle': {
       id: '/u/$handle'
       path: '/u/$handle'
@@ -1011,6 +1114,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OwnerTemplatesSlugRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/packages/$name/security-audit': {
+      id: '/packages/$name/security-audit'
+      path: '/security-audit'
+      fullPath: '/packages/$name/security-audit'
+      preLoaderRoute: typeof PackagesNameSecurityAuditRouteImport
+      parentRoute: typeof PackagesNameRoute
+    }
     '/packages/$scope/$name': {
       id: '/packages/$scope/$name'
       path: '/packages/$scope/$name'
@@ -1060,6 +1170,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OwnerSkillsSlugSettingsRouteImport
       parentRoute: typeof OwnerSkillsSlugRoute
     }
+    '/$owner/templates/$slug_/security-audit': {
+      id: '/$owner/templates/$slug_/security-audit'
+      path: '/$owner/templates/$slug/security-audit'
+      fullPath: '/$owner/templates/$slug/security-audit'
+      preLoaderRoute: typeof OwnerTemplatesSlugSecurityAuditRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/packages/$name/security/$scanner': {
+      id: '/packages/$name/security/$scanner'
+      path: '/security/$scanner'
+      fullPath: '/packages/$name/security/$scanner'
+      preLoaderRoute: typeof PackagesNameSecurityScannerRouteImport
+      parentRoute: typeof PackagesNameRoute
+    }
+    '/packages/$scope/$name/security-audit': {
+      id: '/packages/$scope/$name/security-audit'
+      path: '/security-audit'
+      fullPath: '/packages/$scope/$name/security-audit'
+      preLoaderRoute: typeof PackagesScopeNameSecurityAuditRouteImport
+      parentRoute: typeof PackagesScopeNameRoute
+    }
     '/plugins/$name/security/$scanner': {
       id: '/plugins/$name/security/$scanner'
       path: '/security/$scanner'
@@ -1095,6 +1226,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OwnerSkillsSlugSecurityScannerRouteImport
       parentRoute: typeof OwnerSkillsSlugRoute
     }
+    '/packages/$scope/$name/security/$scanner': {
+      id: '/packages/$scope/$name/security/$scanner'
+      path: '/security/$scanner'
+      fullPath: '/packages/$scope/$name/security/$scanner'
+      preLoaderRoute: typeof PackagesScopeNameSecurityScannerRouteImport
+      parentRoute: typeof PackagesScopeNameRoute
+    }
     '/plugins/$scope/$name/security/$scanner': {
       id: '/plugins/$scope/$name/security/$scanner'
       path: '/security/$scanner'
@@ -1112,6 +1250,18 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface TemplatesRouteRouteChildren {
+  TemplatesIndexRoute: typeof TemplatesIndexRoute
+}
+
+const TemplatesRouteRouteChildren: TemplatesRouteRouteChildren = {
+  TemplatesIndexRoute: TemplatesIndexRoute,
+}
+
+const TemplatesRouteRouteWithChildren = TemplatesRouteRoute._addFileChildren(
+  TemplatesRouteRouteChildren,
+)
+
 interface OwnerSlugRouteChildren {
   OwnerSlugSecurityAuditRoute: typeof OwnerSlugSecurityAuditRoute
   OwnerSlugSettingsRoute: typeof OwnerSlugSettingsRoute
@@ -1126,6 +1276,20 @@ const OwnerSlugRouteChildren: OwnerSlugRouteChildren = {
 
 const OwnerSlugRouteWithChildren = OwnerSlugRoute._addFileChildren(
   OwnerSlugRouteChildren,
+)
+
+interface PackagesNameRouteChildren {
+  PackagesNameSecurityAuditRoute: typeof PackagesNameSecurityAuditRoute
+  PackagesNameSecurityScannerRoute: typeof PackagesNameSecurityScannerRoute
+}
+
+const PackagesNameRouteChildren: PackagesNameRouteChildren = {
+  PackagesNameSecurityAuditRoute: PackagesNameSecurityAuditRoute,
+  PackagesNameSecurityScannerRoute: PackagesNameSecurityScannerRoute,
+}
+
+const PackagesNameRouteWithChildren = PackagesNameRoute._addFileChildren(
+  PackagesNameRouteChildren,
 )
 
 interface PluginsNameRouteChildren {
@@ -1174,6 +1338,19 @@ const OwnerSkillsSlugRouteWithChildren = OwnerSkillsSlugRoute._addFileChildren(
   OwnerSkillsSlugRouteChildren,
 )
 
+interface PackagesScopeNameRouteChildren {
+  PackagesScopeNameSecurityAuditRoute: typeof PackagesScopeNameSecurityAuditRoute
+  PackagesScopeNameSecurityScannerRoute: typeof PackagesScopeNameSecurityScannerRoute
+}
+
+const PackagesScopeNameRouteChildren: PackagesScopeNameRouteChildren = {
+  PackagesScopeNameSecurityAuditRoute: PackagesScopeNameSecurityAuditRoute,
+  PackagesScopeNameSecurityScannerRoute: PackagesScopeNameSecurityScannerRoute,
+}
+
+const PackagesScopeNameRouteWithChildren =
+  PackagesScopeNameRoute._addFileChildren(PackagesScopeNameRouteChildren)
+
 interface PluginsScopeNameRouteChildren {
   PluginsScopeNameSecurityAuditRoute: typeof PluginsScopeNameSecurityAuditRoute
   PluginsScopeNameSecurityScannerRoute: typeof PluginsScopeNameSecurityScannerRoute
@@ -1189,6 +1366,7 @@ const PluginsScopeNameRouteWithChildren =
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  TemplatesRouteRoute: TemplatesRouteRouteWithChildren,
   SlugRoute: SlugRoute,
   AccountBannedRoute: AccountBannedRoute,
   AddRoute: AddRoute,
@@ -1209,7 +1387,7 @@ const rootRouteChildren: RootRouteChildren = {
   CliDeviceRoute: CliDeviceRoute,
   OrgsHandleRoute: OrgsHandleRoute,
   PHandleRoute: PHandleRoute,
-  PackagesNameRoute: PackagesNameRoute,
+  PackagesNameRoute: PackagesNameRouteWithChildren,
   PackagesNewRoute: PackagesNewRoute,
   PluginsNameRoute: PluginsNameRouteWithChildren,
   PluginsNewRoute: PluginsNewRoute,
@@ -1226,8 +1404,9 @@ const rootRouteChildren: RootRouteChildren = {
   OwnerPluginsSlugRoute: OwnerPluginsSlugRouteWithChildren,
   OwnerSkillsSlugRoute: OwnerSkillsSlugRouteWithChildren,
   OwnerTemplatesSlugRoute: OwnerTemplatesSlugRoute,
-  PackagesScopeNameRoute: PackagesScopeNameRoute,
+  PackagesScopeNameRoute: PackagesScopeNameRouteWithChildren,
   PluginsScopeNameRoute: PluginsScopeNameRouteWithChildren,
+  OwnerTemplatesSlugSecurityAuditRoute: OwnerTemplatesSlugSecurityAuditRoute,
   SkillsShOwnerRepoSlugRoute: SkillsShOwnerRepoSlugRoute,
 }
 export const routeTree = rootRouteImport

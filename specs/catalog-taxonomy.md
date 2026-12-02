@@ -3,6 +3,8 @@
 ## Categories
 
 - Skills, plugins, and Templates use separate controlled slug registries from `clawhub-schema`.
+- The Template category set, its one-category rule, and how removed Template slugs are still
+  read are specified in [`template-categories.md`](./template-categories.md).
 - Template package categories remain authoritative through search-digest construction. The shared
   package digest preserves their assigned Template slugs (or Other for an unassigned historical
   package); only code and bundle plugins use plugin-category normalization and plugin category
@@ -52,6 +54,9 @@
   stored summary; missing historical evidence does not retain the removed release’s category.
   Restore and malicious-release quarantine follow the same rule. The package trigger owns both
   search projections, so lifecycle callers must not overwrite them with an earlier package snapshot.
+  Package writes synchronously refresh these projections from the persisted package and latest
+  release. Maintenance that repairs a projection without writing the package must call the same
+  canonical synchronizer explicitly.
 - Capability tags are not taxonomy inputs.
 - A reviewed one-time refresh covers only each plugin's latest published release and package
   projection. Older releases are unchanged; exact-version lookup remains null for historical
@@ -89,16 +94,21 @@
 
 ## Browse
 
-- Skill and plugin browse paths remain separate.
+- Skill and plugin browse paths remain separate. The public skill taxonomy uses the same display
+  order, labels, and icons as the Skills directory. Category listing and search use the existing
+  public skill discovery queries, not a keyword match or a client-side filter over one page.
 - Public v1 plugin read endpoints accept the retired documented filter slugs as aliases to their
   closest controlled categories. These compatibility aliases never become stored or author-facing
   taxonomy values.
-- Featured and Trending discovery exclude plugins whose primary category is Channels, Models,
-  or Agent runtimes. Only a single current category establishes that purpose; historical
-  capability-list order never does. Complete the reviewed category repair before generating the
-  final production selection. Official and community workflow/tool plugins remain eligible. All, search,
-  category browse, and setup retain the complete public catalog. Search-demand and integration-gap
-  reporting also retain these setup categories; only Featured candidate eligibility changes.
+- Trending and automatic Featured recommendations exclude plugins whose primary category is
+  Channels, Models, or Agent runtimes. Staff can explicitly Feature a channel or model provider or
+  reserve it for an editorial slot; neither a badge nor a reservation qualifies it for automatic
+  recommendations or changes download ranking. Agent runtimes remain ineligible even for explicit
+  selections. Only a single current
+  category establishes primary purpose; historical capability-list order never does. Complete the
+  reviewed category repair before generating the final production selection. Official and community
+  workflow/tool plugins remain eligible. All, search, category browse, setup, search-demand and
+  integration-gap reporting retain the complete public catalog.
 - Trending keeps its existing adoption ordering, selects eligible plugins before its snapshot limit,
   and filters older snapshots on read. Featured skips excluded badges before its returned-entry limit.
 - Plugin homepage shelves and `curated=true` category pages use the canonical ordered package
@@ -116,7 +126,10 @@
   category browse retains all listing languages while sharing the curated ordering. Discovery shares
   Trending's title-script and text classifier; reviewed short English false negatives match the
   exact package identity, title, and summary, and expire when the text changes. Filtering precedes
-  homepage shelf limits. Category browse, search, and direct package reads remain available in every language.
+  homepage shelf limits. With `previewCursors=true`, a category's optional `previewCursor` and its subsequent
+  `nextCursor` values continue that same public English shelf on the curated category endpoint.
+  They reuse the bounded selection's own position, not a second query or a viewer's installed IDs.
+  Starting a category browse without a cursor, search, and direct package reads remain multilingual.
 - Other and Uncategorized do not form plugin homepage shelves. Other remains a valid stored
   category and an explicit catalog filter.
 - Computer use follows Web and covers interactive desktop/browser navigation, clicks, typing,

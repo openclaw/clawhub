@@ -1,6 +1,7 @@
-/* @vitest-environment node */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
+/* @vitest-environment node */
+import { getTestHandler } from "../src/__tests__/helpers/convexHandler";
+import { indexedUnique } from "../src/__tests__/helpers/convexQuery";
 
 vi.mock("@convex-dev/auth/server", () => ({
   getAuthUserId: vi.fn(),
@@ -25,10 +26,6 @@ const {
   listPublicTrendingPage,
   listRelatedByCategory,
 } = await import("./skills");
-
-type WrappedHandler<TArgs, TResult> = {
-  _handler: (ctx: unknown, args: TArgs) => Promise<TResult>;
-};
 
 type PublicListArgs = {
   cursor?: string;
@@ -68,30 +65,22 @@ type PublicApiListResult = {
 };
 
 const getPageMock = pagination.getPage as unknown as ReturnType<typeof vi.fn>;
-const listPublicPageV4Handler = (
-  listPublicPageV4 as unknown as WrappedHandler<PublicListArgs, PublicListResult>
-)._handler;
-const listPublicApiPageV1Handler = (
-  listPublicApiPageV1 as unknown as WrappedHandler<PublicListArgs, PublicApiListResult>
-)._handler;
-const listRelatedByCategoryHandler = (
-  listRelatedByCategory as unknown as WrappedHandler<
-    { skillId: string; categorySlug?: string; keywords: string[]; limit?: number },
-    { items: Array<{ skill: { slug: string }; ownerHandle: string | null }> }
-  >
-)._handler;
-const listPublicTrendingPageHandler = (
-  listPublicTrendingPage as unknown as WrappedHandler<
-    { limit?: number; nonSuspiciousOnly?: boolean },
-    PublicApiListResult
-  >
-)._handler;
-const listAuditPageHandler = (
-  listAuditPage as unknown as WrappedHandler<
-    { paginationOpts: { cursor: string | null; numItems: number } },
-    PublicListResult
-  >
-)._handler;
+const listPublicPageV4Handler = getTestHandler<PublicListArgs, PublicListResult>(listPublicPageV4);
+const listPublicApiPageV1Handler = getTestHandler<PublicListArgs, PublicApiListResult>(
+  listPublicApiPageV1,
+);
+const listRelatedByCategoryHandler = getTestHandler<
+  { skillId: string; categorySlug?: string; keywords: string[]; limit?: number },
+  { items: Array<{ skill: { slug: string }; ownerHandle: string | null }> }
+>(listRelatedByCategory);
+const listPublicTrendingPageHandler = getTestHandler<
+  { limit?: number; nonSuspiciousOnly?: boolean },
+  PublicApiListResult
+>(listPublicTrendingPage);
+const listAuditPageHandler = getTestHandler<
+  { paginationOpts: { cursor: string | null; numItems: number } },
+  PublicListResult
+>(listAuditPage);
 
 function makeSearchDigest(overrides: Record<string, unknown> = {}) {
   return {
@@ -141,6 +130,7 @@ function makeSearchDigest(overrides: Record<string, unknown> = {}) {
 function makeOfficialFirstCategoryCtx(curatedDigests: Array<ReturnType<typeof makeSearchDigest>>) {
   const digestsBySkillId = new Map(curatedDigests.map((digest) => [digest.skillId, digest]));
   const query = vi.fn((table: string) => {
+    if (table === "officialPublishers") return { withIndex: () => ({ take: async () => [] }) };
     if (table === "skillSearchDigest") {
       return {
         withIndex: vi.fn(
@@ -285,15 +275,12 @@ describe("public skill list deterministic cursors", () => {
     const result = await listPublicPageV4Handler(
       {
         db: {
+          get: vi.fn().mockResolvedValue({ kind: "org" }),
           query: vi.fn((table: string) => {
             if (table !== "officialPublishers") {
               throw new Error(`Unexpected table: ${table}`);
             }
-            return {
-              withIndex: vi.fn(() => ({
-                unique: vi.fn().mockResolvedValue({ publisherId: "publishers:openclaw" }),
-              })),
-            };
+            return indexedUnique(() => ({ publisherId: "publishers:openclaw" }));
           }),
         },
       } as never,
@@ -501,7 +488,7 @@ describe("public skill list deterministic cursors", () => {
       "skillSearchDigest:official",
     ]);
 
-    await listPublicPageV4Handler({} as never, {
+    await listPublicPageV4Handler(makeOfficialFirstCategoryCtx([]) as never, {
       cursor: legacyOfficialCursor,
       officialOnly: true,
       sort: "newest",
@@ -556,7 +543,7 @@ describe("public skill list deterministic cursors", () => {
   });
 
   it("starts ascending Official creation scans at the requested cutoff", async () => {
-    await listPublicPageV4Handler({} as never, {
+    await listPublicPageV4Handler(makeOfficialFirstCategoryCtx([]) as never, {
       officialOnly: true,
       createdAfter: 100,
       sort: "newest",
@@ -2036,11 +2023,7 @@ describe("skills.listRelatedByCategory", () => {
     });
     const query = vi.fn((table: string) => {
       if (table === "officialPublishers") {
-        return {
-          withIndex: vi.fn(() => ({
-            unique: vi.fn().mockResolvedValue(null),
-          })),
-        };
+        return indexedUnique(() => null);
       }
       if (table !== "skillSearchDigest") throw new Error(`Unexpected query table: ${table}`);
       return { withIndex };
@@ -2112,11 +2095,7 @@ describe("skills.listRelatedByCategory", () => {
     });
     const query = vi.fn((table: string) => {
       if (table === "officialPublishers") {
-        return {
-          withIndex: vi.fn(() => ({
-            unique: vi.fn().mockResolvedValue(null),
-          })),
-        };
+        return indexedUnique(() => null);
       }
       if (table !== "skillSearchDigest") throw new Error(`Unexpected query table: ${table}`);
       return { withIndex };
@@ -2149,11 +2128,7 @@ describe("skills.listRelatedByCategory", () => {
     });
     const query = vi.fn((table: string) => {
       if (table === "officialPublishers") {
-        return {
-          withIndex: vi.fn(() => ({
-            unique: vi.fn().mockResolvedValue(null),
-          })),
-        };
+        return indexedUnique(() => null);
       }
       return { withIndex };
     });

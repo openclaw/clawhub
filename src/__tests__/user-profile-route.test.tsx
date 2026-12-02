@@ -1,7 +1,8 @@
 /* @vitest-environment jsdom */
 
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import type { ComponentType, ReactNode } from "react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { getFunctionName } from "convex/server";
+import type { AnchorHTMLAttributes, ComponentType } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildPublisherGroupTabOptions,
@@ -35,26 +36,55 @@ vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }));
 
-vi.mock("@tanstack/react-router", () => ({
-  createFileRoute: () => (config: { component?: unknown; head?: unknown; loader?: unknown }) => ({
-    __config: config,
-    useLoaderData: () => loaderDataMock(),
-    useParams: () => ({ handle: "nvidia" }),
-    useSearch: () => ({}),
-  }),
-  Link: ({ children, to, className }: { children: ReactNode; to?: string; className?: string }) => (
-    <a href={to ?? "/test"} className={className}>
-      {children}
-    </a>
-  ),
-  notFound: () => ({ notFound: true }),
-}));
+vi.mock("@tanstack/react-router", async () => {
+  const { forwardRef } = await import("react");
+  type LinkProps = AnchorHTMLAttributes<HTMLAnchorElement> & {
+    to?: string;
+    params?: Record<string, string>;
+    search?: Record<string, string | undefined>;
+  };
+  return {
+    createFileRoute: () => (config: { component?: unknown; head?: unknown; loader?: unknown }) => ({
+      __config: config,
+      useLoaderData: () => loaderDataMock(),
+      useParams: () => ({ handle: "nvidia" }),
+      useSearch: () => ({}),
+    }),
+    Link: forwardRef<HTMLAnchorElement, LinkProps>(function Link(
+      { to = "/test", params, search, ...props },
+      ref,
+    ) {
+      const pathname = to.replace(/\$(\w+)/g, (_, key: string) =>
+        encodeURIComponent(params?.[key] ?? ""),
+      );
+      const query = new URLSearchParams(
+        Object.entries(search ?? {}).filter(
+          (entry): entry is [string, string] => entry[1] !== undefined,
+        ),
+      ).toString();
+      return <a ref={ref} href={`${pathname}${query ? `?${query}` : ""}`} {...props} />;
+    }),
+    notFound: () => ({ notFound: true }),
+  };
+});
 
 async function loadRoute() {
   return (await import("../routes/user/$handle")).Route as unknown as {
     __config: {
       component?: ComponentType;
     };
+  };
+}
+
+function createPublishedItemDefaults() {
+  return {
+    summary: null,
+    topics: [],
+    icon: null,
+    installs: 1,
+    stars: 0,
+    isOfficial: true,
+    updatedAt: 1,
   };
 }
 
@@ -107,10 +137,128 @@ describe("user profile route", () => {
 
     render(<Component />);
 
+    expect(
+      queryMock.mock.calls.find(
+        ([query]) => getFunctionName(query as never) === "publishers:listMine",
+      )?.[1],
+    ).toEqual("skip");
+
     const stats = screen.getByLabelText("Publisher stats");
     expect(within(stats).getByText("42")).toBeTruthy();
     expect(within(stats).getByText(/downloads/i)).toBeTruthy();
     expect(within(stats).queryByText("installs")).toBeNull();
+    expect(within(stats).queryByText(/bookmarks/i)).toBeNull();
+  });
+
+  it("shows member identities and official badges without exposing roles to visitors", async () => {
+    const fallback = queryMock.getMockImplementation();
+    queryMock.mockImplementation((query, args) => {
+      if (getFunctionName(query) === "publishers:listMembers") {
+        return {
+          publisher,
+          members: [
+            {
+              role: "owner",
+              user: {
+                _id: "users:owner",
+                handle: "owner",
+                displayName: "Org owner",
+                image: null,
+                official: true,
+              },
+            },
+            {
+              role: "admin",
+              user: {
+                _id: "users:admin",
+                handle: null,
+                displayName: null,
+                image: null,
+                official: false,
+              },
+            },
+          ],
+        };
+      }
+      return fallback?.(query, args);
+    });
+    const route = await loadRoute();
+    const Component = route.__config.component as ComponentType;
+    render(<Component />);
+
+    fireEvent(
+      screen.getByRole("button", { name: "Show 2 members" }),
+      new MouseEvent("pointerdown", { bubbles: true, button: 0, ctrlKey: false }),
+    );
+    const menu = await screen.findByRole("menu", { name: "Show 2 members" });
+    expect(within(menu).getByText("Org owner")).toBeTruthy();
+    expect(within(menu).getByLabelText("Official")).toBeTruthy();
+    expect(within(menu).getByText("User")).toBeTruthy();
+    expect(within(menu).queryByText("owner", { exact: true })).toBeNull();
+    expect(within(menu).queryByText("admin", { exact: true })).toBeNull();
+    const items = within(menu).getAllByRole("menuitem");
+    expect(items.map((item) => item.getAttribute("href"))).toEqual(["/user/owner", "/user/nvidia"]);
+    expect(items.every((item) => item.getAttribute("data-slot") === "dropdown-menu-item")).toBe(
+      true,
+    );
+  });
+
+  it("moves keyboard focus through member links and restores the trigger on Escape", async () => {
+    const fallback = queryMock.getMockImplementation();
+    queryMock.mockImplementation((query, args) => {
+      if (getFunctionName(query) === "publishers:listMembers") {
+        return {
+          publisher,
+          members: ["Alpha", "Beta", "Gamma"].map((name) => ({
+            role: "publisher",
+            user: {
+              _id: `users:${name}`,
+              handle: name.toLowerCase(),
+              displayName: name,
+              image: null,
+              official: false,
+            },
+          })),
+        };
+      }
+      return fallback?.(query, args);
+    });
+    const route = await loadRoute();
+    const Component = route.__config.component as ComponentType;
+    render(<Component />);
+
+    const trigger = screen.getByRole("button", { name: "Show 3 members" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    const menu = await screen.findByRole("menu", { name: "Show 3 members" });
+    const alpha = within(menu).getByRole("menuitem", { name: "Alpha" });
+    const beta = within(menu).getByRole("menuitem", { name: "Beta" });
+    const gamma = within(menu).getByRole("menuitem", { name: "Gamma" });
+    await waitFor(() => expect(document.activeElement).toBe(alpha));
+    fireEvent.keyDown(alpha, { key: "ArrowDown" });
+    await waitFor(() => expect(document.activeElement).toBe(beta));
+    fireEvent.keyDown(beta, { key: "End" });
+    await waitFor(() => expect(document.activeElement).toBe(gamma));
+    fireEvent.keyDown(gamma, { key: "Home" });
+    await waitFor(() => expect(document.activeElement).toBe(alpha));
+    fireEvent.keyDown(alpha, { key: "b" });
+    await waitFor(() => expect(document.activeElement).toBe(beta));
+    fireEvent.keyDown(beta, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
+  it.each([undefined, null])("renders the profile while members are %s", async (members) => {
+    const fallback = queryMock.getMockImplementation();
+    queryMock.mockImplementation((query, args) =>
+      getFunctionName(query) === "publishers:listMembers" ? members : fallback?.(query, args),
+    );
+    const route = await loadRoute();
+    const Component = route.__config.component as ComponentType;
+    render(<Component />);
+
+    expect(screen.getByLabelText("Publisher profile")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Show .* members/ })).toBeNull();
   });
 
   it("renders profile actions menu with report option", async () => {
@@ -152,13 +300,13 @@ describe("user profile route", () => {
     authStatusMock.mockReturnValue({
       isAuthenticated: true,
       isLoading: false,
-      me: { handle: "nvidia" },
+      me: { _id: "users:owner" },
     });
-    queryMock.mockImplementation((_query, args: Record<string, unknown> | "skip") => {
+    queryMock.mockImplementation((query, args: Record<string, unknown> | "skip") => {
       if (args === "skip") return undefined;
       if ("publisherHandle" in args) return { publisher: personalPublisher, members: [] };
       if ("kind" in args) return null;
-      if (Object.keys(args).length === 0) {
+      if (getFunctionName(query) === "publishers:listMine") {
         return [{ publisher: { handle: "nvidia", kind: "user" }, role: "owner" }];
       }
       return personalPublisher;
@@ -170,6 +318,11 @@ describe("user profile route", () => {
     render(<Component />);
 
     const editProfile = screen.getByRole("link", { name: "Edit profile" });
+    expect(
+      queryMock.mock.calls.find(
+        ([query]) => getFunctionName(query as never) === "publishers:listMine",
+      )?.[1],
+    ).toEqual({ includePublishedItems: false });
     const add = screen.getByRole("link", { name: "Add" });
 
     expect(
@@ -197,6 +350,10 @@ describe("user profile route", () => {
     ).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "Sort" })).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "Sort" }).textContent).toMatch(/^Sort$/i);
+
+    fireEvent.click(screen.getByRole("combobox", { name: "Sort" }));
+    expect(screen.getByRole("option", { name: "Recent" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: "Bookmarks" })).toBeNull();
   });
 
   it("opens plugins tab when publisher has plugins but no skills", async () => {
@@ -236,17 +393,11 @@ describe("user profile route", () => {
     paginatedQueryMock.mockReturnValue({
       loadMore: vi.fn(),
       results: Array.from({ length: 8 }, (_, index) => ({
+        ...createPublishedItemDefaults(),
         _id: `skills:item-${index}`,
         kind: "skill",
         displayName: `Skill ${index}`,
-        summary: null,
-        topics: [],
-        icon: null,
         href: `/nvidia/skill-${index}`,
-        installs: 1,
-        stars: 0,
-        isOfficial: true,
-        updatedAt: 1,
       })),
       status: "Exhausted",
     });
@@ -259,22 +410,17 @@ describe("user profile route", () => {
     expect(screen.queryByRole("searchbox", { name: /catalog search/i })).toBeNull();
   });
 
-  it("hides official marks from skill rows on organization pages", async () => {
+  it("keeps Official marks on package rows in the Official organization catalog", async () => {
     paginatedQueryMock.mockReturnValue({
       loadMore: vi.fn(),
       results: [
         {
+          ...createPublishedItemDefaults(),
           _id: "skills:gpu",
           kind: "skill",
           displayName: "GPU Helper",
           summary: "GPU tasks",
-          topics: [],
-          icon: null,
           href: "/nvidia/gpu-helper",
-          installs: 1,
-          stars: 0,
-          isOfficial: true,
-          updatedAt: 1,
         },
       ],
       status: "Exhausted",
@@ -286,8 +432,8 @@ describe("user profile route", () => {
 
     expect(screen.getByText("GPU Helper")).toBeTruthy();
     expect(
-      within(screen.getByLabelText("Publisher catalog")).queryByLabelText("Official"),
-    ).toBeNull();
+      within(screen.getByLabelText("Publisher catalog")).getByLabelText("Official"),
+    ).toBeTruthy();
   });
 
   it("keeps official marks on skill and plugin rows for unverified organizations", async () => {
@@ -313,33 +459,23 @@ describe("user profile route", () => {
         args.kind === "plugin"
           ? [
               {
+                ...createPublishedItemDefaults(),
                 _id: "packages:diagnostics",
                 kind: "plugin",
                 displayName: "Diagnostics",
                 summary: "Plugin diagnostics",
-                topics: [],
-                icon: null,
-                href: "/nvidia/plugins/diagnostics",
-                installs: 1,
-                stars: 0,
-                isOfficial: true,
-                updatedAt: 1,
+                href: "/plugins/diagnostics",
               },
             ]
           : args.kind === "skill"
             ? [
                 {
+                  ...createPublishedItemDefaults(),
                   _id: "skills:gpu",
                   kind: "skill",
                   displayName: "GPU Helper",
                   summary: "GPU tasks",
-                  topics: [],
-                  icon: null,
                   href: "/nvidia/gpu-helper",
-                  installs: 1,
-                  stars: 0,
-                  isOfficial: true,
-                  updatedAt: 1,
                 },
               ]
             : [],
@@ -356,8 +492,249 @@ describe("user profile route", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /plugins 1/i }));
 
-    expect(within(catalog).getByText("Diagnostics")).toBeTruthy();
+    expect(
+      within(catalog).getByRole("link", { name: "Plugin: Diagnostics" }).getAttribute("href"),
+    ).toBe("/nvidia/plugins/diagnostics");
     expect(within(catalog).getByLabelText("Official")).toBeTruthy();
+  });
+
+  it("lists templates on their own tab, separate from plugins", async () => {
+    const templatePublisher = {
+      ...publisher,
+      official: false,
+      stats: { ...publisher.stats, skills: 0, packages: 9, plugins: 6, templates: 3 },
+    };
+    loaderDataMock.mockReturnValue({ publisher: templatePublisher });
+    queryMock.mockImplementation((_query, args: Record<string, unknown> | "skip") => {
+      if (args === "skip") return undefined;
+      if ("publisherHandle" in args) return { publisher: templatePublisher, members: [] };
+      if ("kind" in args) return null;
+      return templatePublisher;
+    });
+    paginatedQueryMock.mockImplementation((_query, args: Record<string, unknown>) => ({
+      loadMore: vi.fn(),
+      results:
+        args.kind === "template"
+          ? [
+              {
+                ...createPublishedItemDefaults(),
+                _id: "packages:travel-copilot",
+                kind: "template",
+                displayName: "Travel Copilot",
+                href: "/nvidia/templates/travel-copilot",
+              },
+            ]
+          : args.kind === "plugin"
+            ? [
+                {
+                  ...createPublishedItemDefaults(),
+                  _id: "packages:diagnostics",
+                  kind: "plugin",
+                  displayName: "Diagnostics",
+                  href: "/nvidia/plugins/diagnostics",
+                },
+              ]
+            : [],
+      status: "Exhausted",
+    }));
+    const route = await loadRoute();
+    const Component = route.__config.component as ComponentType;
+
+    render(<Component />);
+
+    const catalogTabs = screen.getByRole("group", { name: "Catalog" });
+    const catalog = screen.getByLabelText("Publisher catalog");
+    // Plugins no longer include the three templates stored alongside them.
+    expect(
+      within(catalogTabs).getByRole("button", { name: /plugins 6/i, pressed: true }),
+    ).toBeTruthy();
+    expect(within(catalog).getByText("Diagnostics")).toBeTruthy();
+    expect(within(catalog).queryByText("Travel Copilot")).toBeNull();
+
+    fireEvent.click(within(catalogTabs).getByRole("button", { name: /templates 3/i }));
+
+    expect(window.location.hash).toBe("#templates");
+    expect(paginatedQueryMock.mock.calls.map((call) => call[1])).toContainEqual(
+      expect.objectContaining({ handle: "nvidia", kind: "template" }),
+    );
+    expect(within(catalog).queryByText("Diagnostics")).toBeNull();
+    expect(within(catalog).getByText("Travel Copilot")).toBeTruthy();
+    expect(within(catalog).getByText("Agent template.")).toBeTruthy();
+    expect(catalog.querySelector('a[href="/nvidia/templates/travel-copilot"]')).toBeTruthy();
+  });
+
+  it("shows an empty Templates tab for publishers without templates", async () => {
+    const noTemplatesPublisher = {
+      ...publisher,
+      stats: { ...publisher.stats, plugins: 0, templates: 0 },
+    };
+    loaderDataMock.mockReturnValue({ publisher: noTemplatesPublisher });
+    queryMock.mockImplementation((_query, args: Record<string, unknown> | "skip") => {
+      if (args === "skip") return undefined;
+      if ("publisherHandle" in args) return { publisher: noTemplatesPublisher, members: [] };
+      if ("kind" in args) return null;
+      return noTemplatesPublisher;
+    });
+    const route = await loadRoute();
+    const Component = route.__config.component as ComponentType;
+
+    render(<Component />);
+
+    fireEvent.click(screen.getByRole("button", { name: /templates 0/i }));
+
+    expect(screen.getByText("No published templates yet")).toBeTruthy();
+  });
+
+  it("keeps the previous tabs while the backend does not report template counts", async () => {
+    const olderBackendPublisher = {
+      ...publisher,
+      stats: { ...publisher.stats, skills: 0, packages: 9 },
+    };
+    loaderDataMock.mockReturnValue({ publisher: olderBackendPublisher });
+    queryMock.mockImplementation((_query, args: Record<string, unknown> | "skip") => {
+      if (args === "skip") return undefined;
+      if ("publisherHandle" in args) return { publisher: olderBackendPublisher, members: [] };
+      if ("kind" in args) return null;
+      return olderBackendPublisher;
+    });
+    window.history.replaceState(null, "", `${window.location.pathname}#templates`);
+    const route = await loadRoute();
+    const Component = route.__config.component as ComponentType;
+
+    render(<Component />);
+
+    const catalogTabs = screen.getByRole("group", { name: "Catalog" });
+    expect(
+      within(catalogTabs).getByRole("button", { name: /plugins 9/i, pressed: true }),
+    ).toBeTruthy();
+    expect(within(catalogTabs).queryByRole("button", { name: /templates/i })).toBeNull();
+    // That backend rejects the template kind, so the page must not request it.
+    expect(paginatedQueryMock.mock.calls.map((call) => call[1])).not.toContainEqual(
+      expect.objectContaining({ kind: "template" }),
+    );
+  });
+
+  it("keeps the Templates tab selectable when template counts arrive after page load", async () => {
+    // The page loaded from a backend without template counts; the live profile
+    // query then reports them after that backend deploys.
+    const loadedPublisher = { ...publisher, stats: { ...publisher.stats, skills: 0, packages: 9 } };
+    const livePublisher = {
+      ...loadedPublisher,
+      stats: { ...loadedPublisher.stats, plugins: 6, templates: 3 },
+    };
+    loaderDataMock.mockReturnValue({ publisher: loadedPublisher });
+    queryMock.mockImplementation((_query, args: Record<string, unknown> | "skip") => {
+      if (args === "skip") return undefined;
+      if ("publisherHandle" in args) return { publisher: livePublisher, members: [] };
+      if ("kind" in args) return null;
+      return livePublisher;
+    });
+    const route = await loadRoute();
+    const Component = route.__config.component as ComponentType;
+
+    render(<Component />);
+
+    const catalogTabs = screen.getByRole("group", { name: "Catalog" });
+    fireEvent.click(within(catalogTabs).getByRole("button", { name: /templates 3/i }));
+    // jsdom does not dispatch hashchange for programmatic hash writes.
+    fireEvent(window, new HashChangeEvent("hashchange"));
+
+    expect(window.location.hash).toBe("#templates");
+    expect(
+      within(catalogTabs).getByRole("button", { name: /templates 3/i, pressed: true }),
+    ).toBeTruthy();
+  });
+
+  it("renders the loader's public page until the matching live page arrives", async () => {
+    loaderDataMock.mockReturnValue({
+      publisher,
+      initialCatalog: {
+        tab: "skills",
+        items: [
+          {
+            ...createPublishedItemDefaults(),
+            _id: "skills:gpu",
+            kind: "skill",
+            displayName: "GPU Helper",
+            href: "/nvidia/gpu-helper",
+          },
+        ],
+      },
+    });
+    queryMock.mockReturnValue(undefined);
+    paginatedQueryMock.mockReturnValue({
+      results: [],
+      status: "LoadingFirstPage",
+      loadMore: vi.fn(),
+    });
+    const Component = (await loadRoute()).__config.component as ComponentType;
+    const { rerender } = render(<Component />);
+    const catalog = within(screen.getByLabelText("Publisher catalog"));
+    expect(catalog.getByText("GPU Helper")).toBeTruthy();
+    expect(catalog.queryByRole("status", { name: "Loading results" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /plugins 0/i }));
+    expect(catalog.queryByText("GPU Helper")).toBeNull();
+    expect(catalog.getByRole("status", { name: "Loading results" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /skills 136/i }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Sort" }));
+    fireEvent.click(screen.getByRole("option", { name: "Recent" }));
+    expect(catalog.queryByText("GPU Helper")).toBeNull();
+    expect(catalog.getByRole("status", { name: "Loading results" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("combobox", { name: "Sort" }));
+    fireEvent.click(screen.getByRole("option", { name: "Most downloaded" }));
+    expect(catalog.getByText("GPU Helper")).toBeTruthy();
+
+    paginatedQueryMock.mockReturnValue({ results: [], status: "Exhausted", loadMore: vi.fn() });
+    rerender(<Component />);
+    expect(catalog.queryByText("GPU Helper")).toBeNull();
+    expect(catalog.getByText("No published skills yet")).toBeTruthy();
+  });
+
+  it("resets the catalog selection to the new publisher's first page on handle navigation", async () => {
+    queryMock.mockReturnValue(undefined);
+    paginatedQueryMock.mockReturnValue({
+      results: [],
+      status: "LoadingFirstPage",
+      loadMore: vi.fn(),
+    });
+    const Component = (await loadRoute()).__config.component as ComponentType;
+    const { rerender } = render(<Component />);
+    fireEvent.click(screen.getByRole("combobox", { name: "Sort" }));
+    fireEvent.click(screen.getByRole("option", { name: "Recent" }));
+
+    loaderDataMock.mockReturnValue({
+      publisher: { ...publisher, _id: "publishers:e2e", handle: "e2e", displayName: "E2E" },
+      initialCatalog: {
+        tab: "skills",
+        items: [
+          {
+            ...createPublishedItemDefaults(),
+            _id: "skills:verify",
+            kind: "skill",
+            displayName: "Verify Apps",
+            href: "/e2e/verify",
+          },
+        ],
+      },
+    });
+    rerender(<Component />);
+    expect(screen.getByRole("heading", { name: "E2E" })).toBeTruthy();
+    expect(screen.getByText("Verify Apps")).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Sort" }).textContent).toBe("Sort");
+  });
+
+  it("does not announce an empty catalog while both public and live pages are unavailable", async () => {
+    loaderDataMock.mockReturnValue({ publisher, initialCatalog: null });
+    paginatedQueryMock.mockReturnValue({
+      results: [],
+      status: "LoadingFirstPage",
+      loadMore: vi.fn(),
+    });
+    const Component = (await loadRoute()).__config.component as ComponentType;
+    render(<Component />);
+    expect(screen.getByRole("status", { name: "Loading results" })).toBeTruthy();
+    expect(screen.queryByText("No published skills yet")).toBeNull();
   });
 
   it("uses downloads sort for published catalog pages by default", async () => {
@@ -387,43 +764,30 @@ describe("user profile route", () => {
       loadMore: vi.fn(),
       results: [
         {
+          ...createPublishedItemDefaults(),
           _id: "skills:gpu",
           kind: "skill",
           displayName: "GPU Helper",
           summary: "GPU tasks",
           topics: ["GPU development", "CUDA"],
-          icon: null,
           href: "/nvidia/gpu-helper",
-          installs: 1,
-          stars: 0,
-          isOfficial: true,
-          updatedAt: 1,
         },
         {
+          ...createPublishedItemDefaults(),
           _id: "skills:travel",
           kind: "skill",
           displayName: "Travel Helper",
           summary: "Travel tasks",
           topics: ["Travel"],
-          icon: null,
           href: "/nvidia/travel-helper",
-          installs: 1,
-          stars: 0,
-          isOfficial: true,
-          updatedAt: 1,
         },
         {
+          ...createPublishedItemDefaults(),
           _id: "skills:orphan",
           kind: "skill",
           displayName: "Orphan Helper",
           summary: "No topic",
-          topics: [],
-          icon: null,
           href: "/nvidia/orphan-helper",
-          installs: 1,
-          stars: 0,
-          isOfficial: true,
-          updatedAt: 1,
         },
       ],
       status: "Exhausted",
@@ -476,43 +840,28 @@ describe("user profile route", () => {
       loadMore: vi.fn(),
       results: [
         {
+          ...createPublishedItemDefaults(),
           _id: "packages:codex",
           kind: "plugin",
           displayName: "Codex",
-          summary: null,
           topics: ["Codex"],
-          icon: null,
           href: "/openclaw/plugins/codex",
-          installs: 1,
-          stars: 0,
-          isOfficial: true,
-          updatedAt: 1,
         },
         {
+          ...createPublishedItemDefaults(),
           _id: "packages:diagnostics",
           kind: "plugin",
           displayName: "Diagnostics",
-          summary: null,
           topics: ["Diagnostics"],
-          icon: null,
           href: "/openclaw/plugins/diagnostics",
-          installs: 1,
-          stars: 0,
-          isOfficial: true,
-          updatedAt: 1,
         },
         ...Array.from({ length: 10 }, (_, index) => ({
+          ...createPublishedItemDefaults(),
           _id: `packages:plugin-${index}`,
           kind: "plugin" as const,
           displayName: `Plugin ${index}`,
-          summary: null,
           topics: ["Feishu"],
-          icon: null,
           href: `/openclaw/plugins/plugin-${index}`,
-          installs: 1,
-          stars: 0,
-          isOfficial: true,
-          updatedAt: 1,
         })),
       ],
       status: "CanLoadMore",
@@ -542,35 +891,39 @@ describe("publisher profile helpers", () => {
     );
     expect(resolveDefaultCatalogTab({ stats: { skills: 5, packages: 2 } } as never)).toBe("skills");
     expect(resolveDefaultCatalogTab({ stats: { skills: 0, packages: 0 } } as never)).toBe("skills");
+    expect(
+      resolveDefaultCatalogTab({
+        stats: { skills: 0, packages: 3, plugins: 0, templates: 3 },
+      } as never),
+    ).toBe("templates");
+    expect(
+      resolveDefaultCatalogTab({
+        stats: { skills: 0, packages: 4, plugins: 1, templates: 3 },
+      } as never),
+    ).toBe("plugins");
   });
 
   it("uses publisher total for grouped All tab when provided", () => {
     const groups = groupPublisherCatalogItemsByTopic([
       {
+        ...createPublishedItemDefaults(),
         _id: "packages:a",
         kind: "plugin",
         displayName: "A",
-        summary: null,
         topics: ["Codex"],
-        icon: null,
         href: "/openclaw/plugins/a",
         installs: 0,
-        stars: 0,
         isOfficial: false,
-        updatedAt: 1,
       },
       {
+        ...createPublishedItemDefaults(),
         _id: "packages:b",
         kind: "plugin",
         displayName: "B",
-        summary: null,
         topics: ["Diagnostics"],
-        icon: null,
         href: "/openclaw/plugins/b",
         installs: 0,
-        stars: 0,
         isOfficial: false,
-        updatedAt: 1,
       },
     ]);
 
@@ -606,30 +959,23 @@ describe("publisher profile helpers", () => {
   it("renames empty topic groups to uncategorized and sorts them last", () => {
     const groups = groupPublisherCatalogItemsByTopic([
       {
+        ...createPublishedItemDefaults(),
         _id: "skills:orphan",
         kind: "skill",
         displayName: "Orphan",
-        summary: null,
-        topics: [],
-        icon: null,
         href: "/x/orphan",
         installs: 0,
-        stars: 0,
         isOfficial: false,
-        updatedAt: 1,
       },
       {
+        ...createPublishedItemDefaults(),
         _id: "skills:prompt",
         kind: "skill",
         displayName: "Prompt",
-        summary: null,
         topics: ["Prompt"],
-        icon: null,
         href: "/x/prompt",
         installs: 0,
-        stars: 0,
         isOfficial: false,
-        updatedAt: 1,
       },
     ]);
 

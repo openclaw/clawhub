@@ -75,6 +75,29 @@ function contrastRatio(foreground: string, background: string) {
 }
 
 describe("restored UI design contract", () => {
+  it("keeps install heading spacing independent of divider-aligned metadata rows", () => {
+    const css = read("src/styles.css");
+    expect(cssRule(css, ".skill-install-command-card")).toContain("gap: 12px");
+    const header = cssRule(css, ".skill-install-command-header");
+    expect(header).toContain("min-height: 0");
+    expect(header).toContain("padding: 0");
+    expect(read("src/components/SkillInstallSurface.tsx")).not.toContain(
+      'className="skill-install-command-header detail-hero-summary-row"',
+    );
+  });
+
+  it("separates the inline install rail from the overview on narrow screens", () => {
+    const css = read("src/components/catalog-detail-layout.css");
+    const narrow = balancedCssBlock(
+      css,
+      css.indexOf("@container (max-width: 768px)"),
+      "narrow catalog",
+    );
+    const rail = cssRule(narrow, ".catalog-detail__sidebar");
+    expect(rail).toContain("position: static");
+    expect(rail).toContain("border-top: 1px solid var(--detail-rule)");
+  });
+
   const rootRoute = () => read("src/routes/__root.tsx");
   const home = () => read("src/routes/index.tsx");
   const styles = () => read("src/styles.css");
@@ -121,7 +144,6 @@ describe("restored UI design contract", () => {
     );
     for (const selector of [
       "\n.marketplace-icon",
-      ".browse-page .browse-results-grid .skill-card-header .marketplace-icon",
       ".home-v2-listing-card-icon .marketplace-icon",
       ".home-v2-listing-row-icon .marketplace-icon",
       ".home-v2-popular-publisher-card .marketplace-icon",
@@ -134,13 +156,24 @@ describe("restored UI design contract", () => {
     );
   });
 
+  it("displays Template silhouettes without a tile or cropping", () => {
+    const css = styles();
+    const icon = cssRule(
+      css,
+      ".browse-page .plugin-summary-item .marketplace-icon.marketplace-icon-template",
+    );
+    expect(icon).toContain("border: 0");
+    expect(icon).toContain("background: transparent");
+    expect(icon).toContain("box-shadow: none");
+    expect(cssRule(css, ".marketplace-icon-template .marketplace-icon-image")).toContain(
+      "object-fit: contain",
+    );
+  });
+
   it("removes discovery icon columns on mobile while preserving plugin icons on desktop", () => {
     const css = styles();
 
     expect(cssRule(css, ".home-v2-listing-row-with-icon")).toContain("grid-template-columns: auto");
-    expect(cssRule(css, ".browse-page .browse-results-grid .skill-card-header")).toContain(
-      "grid-template-columns: auto",
-    );
 
     const homeMobile = cssMediaContaining(css, "(max-width: 768px)", [
       ".home-v2-listing-row.home-v2-listing-row-with-icon",
@@ -150,30 +183,16 @@ describe("restored UI design contract", () => {
       "grid-template-columns: minmax(0, var(--home-v2-listing-copy-max)) 1fr auto;",
     );
     expect(homeMobile).toMatch(
-      /\.home-v2-listing-head-with-icon \.home-v2-listing-head-icon-spacer,\s*\.home-v2-listing-row-with-icon \.home-v2-listing-row-icon,\s*\.home-v2-listing \.browse-list-head-icon-spacer,\s*\.home-v2-listing \.browse-results-skeleton-icon\s*\{\s*display:\s*none;/,
+      /\.home-v2-listing-row-with-icon \.home-v2-listing-row-icon,\s*\.home-v2-listing \.browse-results-skeleton-icon\s*\{\s*display:\s*none;/,
     );
 
     const browseMobile = cssMediaContaining(css, "(max-width: 760px)", [
-      ".plugins-browse-page .browse-results-grid .skill-card-header > .marketplace-icon",
+      ".browse-page .skill-list-item > .marketplace-icon",
       ".browse-page .browse-results-skeleton-icon",
     ]);
     expect(browseMobile).toMatch(
-      /\.browse-page \.skill-list-item > \.marketplace-icon,\s*\.skills-browse-page \.browse-results-grid \.skill-card-header > \.marketplace-icon,\s*\.plugins-browse-page \.browse-results-grid \.skill-card-header > \.marketplace-icon,\s*\.browse-page \.browse-results-skeleton-icon\s*\{\s*display:\s*none;/,
+      /\.browse-page \.skill-list-item > \.marketplace-icon,\s*\.browse-page \.browse-results-skeleton-icon\s*\{\s*display:\s*none;/,
     );
-    expect(browseMobile).toMatch(
-      /\.skills-browse-page \.browse-results-grid \.skill-card-header,\s*\.plugins-browse-page \.browse-results-grid \.skill-card-header\s*\{\s*grid-template-columns:\s*minmax\(0, 1fr\);/,
-    );
-  });
-
-  it("keeps metric headers visible when responsive category columns collapse", () => {
-    const css = styles();
-
-    for (const query of ["(max-width: 960px)", "(max-width: 760px)"]) {
-      const responsive = cssMediaContaining(css, query, [
-        ".browse-page .browse-list-head-category",
-      ]);
-      expect(responsive).not.toContain(".browse-page .browse-list-head-label:nth-of-type(3)");
-    }
   });
 
   it("keeps dashboard package names inside their rows and attention cards", () => {
@@ -206,13 +225,6 @@ describe("restored UI design contract", () => {
     expect(cssRule(css, '[data-theme-resolved="light"] .home-v2-hero-bg::before')).toContain(
       "filter: none",
     );
-  });
-
-  it("keeps browse segmented labels stable across active state changes", () => {
-    const css = styles();
-
-    expect(cssRule(css, ".browse-tab")).toContain("font-weight: 600");
-    expect(cssRule(css, ".browse-tab.is-active")).not.toContain("font-weight");
   });
 
   it("keeps shared segmented controls visually quiet across homepage variants", () => {
@@ -434,8 +446,28 @@ describe("restored UI design contract", () => {
     expect(css).not.toMatch(/#(?:8eb8e8|4a7fd0|6b9fd4)/i);
   });
 
-  it("keeps detail heroes full width unless an explicit sidebar is present", () => {
-    const shellSource = read("src/components/DetailPageShell.tsx");
+  it("keeps the public catalog hero full width and stacks its sidebar on narrow layouts", () => {
+    const css = read("src/components/catalog-detail-layout.css");
+    expect(cssRule(css, ".catalog-detail__facts")).toContain(
+      "grid-template-columns: repeat(2, minmax(0, 1fr))",
+    );
+    expect(cssRule(css, ".catalog-detail__fact--wide")).toContain("grid-column: 1 / -1");
+    expect(cssRule(css, ".catalog-detail")).toContain("grid-template-columns: minmax(0, 1fr)");
+    expect(cssRule(css, ".catalog-detail__content")).toContain(
+      "grid-template-columns: minmax(0, 1fr) 248px",
+    );
+    const narrow = balancedCssBlock(
+      css,
+      css.indexOf("@container (max-width: 768px)"),
+      "narrow catalog",
+    );
+    expect(cssRule(narrow, ".catalog-detail__content")).toContain(
+      "grid-template-columns: minmax(0, 1fr)",
+    );
+  });
+
+  it("keeps legacy detail heroes full width unless an explicit sidebar is present", () => {
+    const shellSource = read("src/components/PendingPackageListing.tsx");
     const css = styles();
 
     expect(shellSource).toContain('"skill-hero-layout has-sidebar"');
@@ -445,9 +477,6 @@ describe("restored UI design contract", () => {
     );
     expect(cssRule(css, ".skill-hero-main-extra")).toContain("overflow-x: clip");
     expect(cssRule(css, ".skill-install-command-shell")).toContain("max-width: 100%");
-    expect(cssRule(css, ".skill-hero-action-grid")).toContain(
-      "grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr))",
-    );
   });
 
   it("keeps the promotion bar thin and horizontally bounded", () => {

@@ -30,6 +30,7 @@ import {
 } from "../../lib/packageApi";
 import { useAnalyticsSearchResults } from "../../lib/useAnalyticsSearchResults";
 import { useBrowseTopicSearch } from "../../lib/useBrowseTopicSearch";
+import { useLoadMoreObserver } from "../../lib/useLoadMoreObserver";
 
 type VisiblePluginSort = "recommended" | "updated" | "downloads" | "trending";
 type PluginSort = VisiblePluginSort | "relevance";
@@ -330,7 +331,7 @@ function PluginsIndexPending() {
           disabled
         />
         <div className="browse-results">
-          <BrowseResultsSkeleton label="Plugin" showCategoryColumn={false} />
+          <BrowseResultsSkeleton showCategoryColumn={false} />
         </div>
       </div>
     </main>
@@ -362,7 +363,6 @@ function PluginsIndex() {
   const [query, setQuery] = useState(search.q ?? "");
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const loadMoreInFlightRef = useRef(false);
   const loadMoreAbortControllerRef = useRef<AbortController | null>(null);
   const searchNavigateTimer = useRef<number>(0);
@@ -559,22 +559,7 @@ function PluginsIndex() {
     }
   }, [initialLoaderData, nextCursor, search.category, search.q, search.sort, search.topic]);
 
-  useEffect(() => {
-    if (!canLoadMore || typeof IntersectionObserver === "undefined") return () => {};
-    const target = loadMoreRef.current;
-    if (!target) return () => {};
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          observer.disconnect();
-          void loadMore();
-        }
-      },
-      { rootMargin: "200px" },
-    );
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, [canLoadMore, loadMore]);
+  const loadMoreRef = useLoadMoreObserver(canLoadMore, loadMore);
 
   return (
     <main className="browse-page browse-page-borderless-header plugins-browse-page catalog-browse-page">
@@ -624,7 +609,7 @@ function PluginsIndex() {
         />
         <div className="browse-results">
           {isLoading ? (
-            <BrowseResultsSkeleton label="Plugin" showCategoryColumn={false} />
+            <BrowseResultsSkeleton showCategoryColumn={false} />
           ) : apiError ? (
             <div className="empty-state">
               <PackageSearch size={22} className="empty-state-icon" aria-hidden="true" />
@@ -655,11 +640,6 @@ function PluginsIndex() {
             </div>
           ) : (
             <div className="browse-list-stack">
-              <div className="browse-list-head browse-list-head-simple" aria-hidden="true">
-                <span className="browse-list-head-icon-spacer" />
-                <span className="browse-list-head-label">Plugin</span>
-                <span className="browse-list-head-label browse-list-head-stat">Downloads</span>
-              </div>
               <div className="results-list">
                 {visibleItems.map((item) => (
                   <PluginListItem key={item.name} item={item} variant="list" />

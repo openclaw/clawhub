@@ -5,7 +5,7 @@ import { getSkillBadges } from "../lib/badges";
 import { getSkillCategoriesForSkill } from "../lib/categories";
 import { formatCompactStat } from "../lib/numberFormat";
 import { presentationTitle } from "../lib/presentationTitle";
-import type { PublicPublisher, PublicSkill } from "../lib/publicUser";
+import type { PublicPublisher, SkillListItemData } from "../lib/publicUser";
 import { timeAgo } from "../lib/timeAgo";
 import { PUBLIC_CATALOG_NAME_PREVIEW_LENGTH, truncateText } from "../lib/truncateText";
 import { CatalogTopicList } from "./CatalogTopicList";
@@ -14,13 +14,15 @@ import { OfficialBadge } from "./OfficialBadge";
 import { Badge } from "./ui/badge";
 
 type SkillListItemProps = {
-  skill: PublicSkill;
   ownerHandle?: string | null;
   owner?: PublicPublisher | null;
-  href?: string;
   showOfficialBadge?: boolean;
   showIcon?: boolean;
-};
+  showBookmarks?: boolean;
+} & (
+  | { skill: SkillListItemData; href: string }
+  | { skill: SkillListItemData & { ownerUserId: string }; href?: undefined }
+);
 
 export function SkillListItem({
   skill,
@@ -29,6 +31,7 @@ export function SkillListItem({
   href: hrefOverride,
   showOfficialBadge = true,
   showIcon = true,
+  showBookmarks = true,
 }: SkillListItemProps) {
   const handle = ownerHandle ?? owner?.handle ?? null;
   const ownerSegment = handle?.trim() || String(skill.ownerPublisherId ?? skill.ownerUserId);
@@ -49,7 +52,7 @@ export function SkillListItem({
       onClick={() =>
         emitAnalytics("select_content", {
           content_type: "skill",
-          content_id: publicAnalyticsContentId("skill", String(skill._id)),
+          content_id: publicAnalyticsContentId("skill", skill._id),
           ui_location: "catalog",
         })
       }
@@ -89,9 +92,11 @@ export function SkillListItem({
         <span className="skill-list-item-meta-item is-updated">
           Updated {timeAgo(skill.updatedAt)}
         </span>
-        <span className="skill-list-item-meta-item">
-          <Bookmark size={14} aria-hidden="true" /> {formatCompactStat(skill.stats.stars)}
-        </span>
+        {showBookmarks ? (
+          <span className="skill-list-item-meta-item">
+            <Bookmark size={14} aria-hidden="true" /> {formatCompactStat(skill.stats.stars)}
+          </span>
+        ) : null}
         <span className="skill-list-item-meta-item">
           <Download size={14} aria-hidden="true" /> {formatCompactStat(skill.stats.downloads)}
         </span>

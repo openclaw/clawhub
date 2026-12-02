@@ -5,7 +5,7 @@ import { register as registerWorkpool } from "@convex-dev/workpool/test";
 import { convexTest } from "convex-test";
 import { afterEach, expect, it, vi } from "vitest";
 import { FeaturedIntelligenceReportSchema } from "../packages/clawhub/src/schema/searchInsights";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import { hashToken } from "./lib/tokens";
 import schema from "./schema";
 
@@ -34,17 +34,20 @@ async function setup() {
   return { t, staff, signed: t.withIdentity({ subject: staff }) };
 }
 
-it("serves the full monthly install order independently of Trending, partial days, downloads and existing badges", async () => {
+it("serves the full monthly download order independently of installs, Trending, partial days and existing badges", async () => {
   const { t, staff } = await setup();
   await t.run(async (ctx) => {
     const items = [
-      { name: "month-winner", day: END_DAY - 30, installs: 20 },
-      { name: "week-winner", day: END_DAY - 7, installs: 10 },
-      { name: "tie-a", day: END_DAY - 8, installs: 10 },
-      { name: "tie-b", day: END_DAY - 8, installs: 10 },
-      { name: "too-old", day: END_DAY - 31, installs: 999 },
-      { name: "partial-day", day: END_DAY, installs: 999 },
-      { name: "channel", day: END_DAY - 1, installs: 999, categories: ["channels"] },
+      { name: "month-winner", day: END_DAY - 30, downloads: 20 },
+      { name: "week-winner", day: END_DAY - 7, downloads: 10 },
+      { name: "tie-a", day: END_DAY - 8, downloads: 10 },
+      { name: "tie-b", day: END_DAY - 8, downloads: 10 },
+      { name: "too-old", day: END_DAY - 31, downloads: 999 },
+      { name: "partial-day", day: END_DAY, downloads: 999 },
+      { name: "installs-only", day: END_DAY - 1, downloads: 0 },
+      { name: "model", day: END_DAY - 1, downloads: 1000, categories: ["models"] },
+      { name: "runtime", day: END_DAY - 1, downloads: 1000, categories: ["agent-runtimes"] },
+      { name: "channel", day: END_DAY - 1, downloads: 999, categories: ["channels"] },
     ];
     for (const item of items) {
       const packageId = await ctx.db.insert("packages", {
@@ -84,8 +87,8 @@ it("serves the full monthly install order independently of Trending, partial day
       await ctx.db.insert("packageDailyStats", {
         packageId,
         day: item.day,
-        installs: item.installs,
-        downloads: 0,
+        installs: item.name === "installs-only" ? 999999 : 0,
+        downloads: item.downloads,
         updatedAt: END,
         ...(item.name === "month-winner"
           ? { rankingDatasetVersion: "import-fixture", rankingImportedAt: END - 1 }
@@ -108,6 +111,17 @@ it("serves the full monthly install order independently of Trending, partial day
       }
     }
   });
+  const weekly = await t.action(internal.featuredIntelligence.getWeeklyDigestInternal, {
+    artifactKind: "plugin",
+    endDay: END,
+  });
+  expect(weekly.adoption.rankingVersion).toBe("featured-installs-30d-v1");
+  expect(weekly.recommendations.lineup.proposed).toMatchObject([
+    {
+      id: "plugin:installs-only",
+      adoption: { source: "package-daily-installs", installs30d: 999999, installs7d: 999999 },
+    },
+  ]);
   const response = await t.fetch(
     "/api/v1/search-insights?view=recommendations&artifactKind=plugin",
     {
@@ -128,23 +142,32 @@ it("serves the full monthly install order independently of Trending, partial day
     periodStart: END - 30 * DAY,
     periodStart7d: END - 7 * DAY,
     periodEnd: END,
-    scannedRows: 5,
-    totalItems: 5,
-    inspectedItems: 5,
+    rankingVersion: "featured-downloads-30d-v1",
+    scannedRows: 8,
+    totalItems: 7,
+    inspectedItems: 7,
     importedRows: 1,
     importDatasetVersions: ["import-fixture"],
   });
   expect(report.recommendations.lineup.proposed[0].adoption).toMatchObject({
-    installs30d: 20,
-    installs7d: 0,
+    source: "package-daily-downloads",
+    downloads30d: 20,
+    downloads7d: 0,
   });
   expect(report.recommendations.lineup.proposed[1].adoption).toMatchObject({
-    installs30d: 10,
-    installs7d: 10,
+    downloads30d: 10,
+    downloads7d: 10,
   });
-  expect(report.recommendations.excluded).toMatchObject([
-    { id: "plugin:channel", reasons: ["discovery-excluded:channels"] },
-  ]);
+  expect(report.recommendations.excluded).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: "plugin:channel", reasons: ["discovery-excluded:channels"] }),
+      expect.objectContaining({ id: "plugin:model", reasons: ["discovery-excluded:models"] }),
+      expect.objectContaining({
+        id: "plugin:runtime",
+        reasons: ["discovery-excluded:agent-runtimes"],
+      }),
+    ]),
+  );
   expect(report.recommendations.lineup).toMatchObject({
     pendingCount: 8,
     telemetryShortfall: 4,

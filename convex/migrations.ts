@@ -3,14 +3,14 @@ import {
   normalizeInferredCatalogTopics,
   normalizePluginCategories,
   normalizeSkillCategories,
-} from "clawhub-schema";
+} from "clawhub-schema/catalogMetadata";
 import { convexToJson, ConvexError, type Infer, v } from "convex/values";
 import { components, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { syncPackageSearchDigestForPackageId } from "./functions";
-import { adjustGlobalPublicSkillsCount, getPublicSkillVisibilityDelta } from "./lib/globalStats";
+import { adjustGlobalPublicSkillsCount } from "./lib/globalStats";
 import { derivePluginManifestSummary, normalizePackageName } from "./lib/packageRegistry";
 import { adjustPublisherStatsForSkillChange, recomputePublisherStats } from "./lib/publisherStats";
 import {
@@ -33,6 +33,7 @@ import {
   INSTALL_BACKFILL_CLEAN_WINDOW_READY_CURSOR_CREATION_TIME,
   INSTALL_BACKFILL_DEFAULTS,
 } from "./lib/skillInstallBackfill";
+import { getPublicSkillVisibilityDelta } from "./lib/skillSafety";
 import { syncSkillSearchDigestForSkill } from "./lib/skillSearchDigest";
 import { readCanonicalStat } from "./lib/skillStats";
 import { adjustUserSkillStatsForSkillChange } from "./lib/userSkillStats";
@@ -90,6 +91,19 @@ const nvidiaGitHubDownloadBackfillPreviewValidator = v.object({
 export const migrations = new Migrations(components.migrations, {
   schema,
   defaultBatchSize: 25,
+});
+
+// Optional acceleration only: unindexed Templates keep the authoritative legacy read.
+export const backfillTemplateRankProjection = migrations.define({
+  table: "packages",
+  batchSize: 10,
+  customRange: (q) =>
+    q.withIndex("by_family_rank_coverage", (r) =>
+      r.eq("family", "claw").eq("templateRankIndexed", undefined),
+    ),
+  migrateOne: async (ctx, pkg) => {
+    await syncPackageSearchDigestForPackageId(ctx, pkg._id);
+  },
 });
 
 // Only explicitly reviewed rows can change package metadata. Component cursors make apply resumable.

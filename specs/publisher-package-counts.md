@@ -24,3 +24,24 @@ After deploy, either step corrects an idle publisher:
 2. The next first publication that increases a publisher's published-package count recomputes that publisher immediately, including when the backfill has not reached it yet.
 
 The first-publication path is safe before the backfill finishes. The backfill is still required for publishers that do not cross that boundary.
+
+## Profile tabs
+
+Templates are stored as packages, so `publishedPackages` counts plugins and templates together. That stored counter keeps its meaning for publisher lists, settings, and abuse scoring.
+
+The publisher profile lists the two kinds on separate tabs. `publishers.getProfileByHandle` reads the publisher's template search digests and adds two derived counts to the stored ones:
+
+- `templates` is the number of templates the Templates tab can list. Private templates are left out.
+- `plugins` is `packages` minus every published template, private ones included, because `publishedPackages` counted those too.
+
+`publishers.listPublishedPage` applies the same split. `kind: "plugin"` returns every package family except templates, and `kind: "template"` returns only templates, linked at `/<publisher>/templates/<slug>`.
+
+The website shows the Templates tab only when the profile response carries `templates`. A website build that is newer than the deployed backend therefore keeps the previous two tabs and never sends the `template` kind to a backend that would reject it.
+
+## Membership-only UI reads
+
+The dashboard, Add page, skill publishing, skill detail, skill security audit, and publisher profile request `publishers.listMine` with `includePublishedItems: false`. They need publisher identity, membership roles, and counters, not the published inventory. Their existing authentication guards and owner-selection rules stay unchanged.
+
+Complete stored counters let these summary reads avoid loading skill and package rows. Publishers with incomplete legacy counters still use the existing catalog fallback. The API default continues to include the full inventory for callers that need it.
+
+Plugin publishing has not adopted the summary option. The publisher profile's separate display-manifest query also remains an inventory read; neither is covered by this optimization.

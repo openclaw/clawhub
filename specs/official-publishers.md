@@ -29,3 +29,10 @@ The same policy signal appears in several places:
 
 `trustedPublisher` is an internal automated-publish permission. It does not make
 a publisher or package Official.
+
+## Organization directory
+
+`/official` lists every active Official organization on the first render, even
+one that has not published anything yet. It never lists individuals. Search
+filters this same directory by name, handle, or bio; it cannot introduce other
+publishers. The directory reads publisher summaries, not package previews.

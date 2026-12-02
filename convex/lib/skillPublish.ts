@@ -1,23 +1,20 @@
 import { sha256Hex } from "./hash";
 import { buildSkillPublishAttemptIdempotencyKey } from "./skillPublishAttemptKey";
 export { buildSkillPublishAttemptIdempotencyKey } from "./skillPublishAttemptKey";
+import type { PublishSource } from "clawhub-schema";
 import {
   normalizeCatalogTopics,
-  normalizeContentType,
   normalizeSkillCategories,
   resolveSkillCategories,
-} from "clawhub-schema";
+} from "clawhub-schema/catalogMetadata";
+import { normalizeContentType } from "clawhub-schema/textFiles";
 import { decodeUtf8Text } from "clawhub-schema/textFiles";
 import { ConvexError } from "convex/values";
 import semver from "semver";
 import { api, internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
-import type { ActionCtx, MutationCtx } from "../_generated/server";
-import {
-  isDecodableSkillPresentationRaster,
-  storeSkillPresentationAsset,
-} from "../skillPresentationAssets";
-import { getSkillBadgeMap, isSkillHighlighted } from "./badges";
+import type { ActionCtx } from "../_generated/server";
+import { isSkillHighlighted } from "./badges";
 import { generateChangelogForPublish } from "./changelog";
 import { generateEmbedding } from "./embeddings";
 import { requireGitHubAccountAge } from "./githubAccount";
@@ -39,22 +36,25 @@ import {
   validateSkillPresentationIcon,
 } from "./skillPresentation";
 import {
+  isDecodableSkillPresentationRaster,
+  storeSkillPresentationAsset,
+} from "./skillPresentationAssetStorage";
+import {
   computeQualitySignals,
   evaluateQuality,
   getTrustTier,
   type QualityAssessment,
   toStructuralFingerprint,
 } from "./skillQuality";
+import { hashSkillFiles } from "./skills/fileHash";
+import { getFrontmatterValue } from "./skills/frontmatterValue";
 import {
   buildEmbeddingText,
   getFrontmatterMetadata,
-  getFrontmatterValue,
-  hashSkillFiles,
   isMacJunkPath,
-  parseClawdisMetadata,
   parseFrontmatter,
   sanitizePath,
-} from "./skills";
+} from "./skills/skillMarkdown";
 import { assertValidSkillSlug, normalizeSkillSlug } from "./skillSlugValidator";
 import { generateSkillSummary } from "./skillSummary";
 import { normalizeSkillTags } from "./skillTags";
@@ -124,15 +124,7 @@ export type PublishVersionArgs = {
   topics?: string[];
   summary?: string;
   forkOf?: { slug: string; ownerHandle?: string; version?: string };
-  source?: {
-    kind: "github";
-    url: string;
-    repo: string;
-    ref: string;
-    commit: string;
-    path: string;
-    importedAt: number;
-  };
+  source?: PublishSource;
   files: Array<{
     path: string;
     size: number;
@@ -265,6 +257,9 @@ export async function publishVersionForUser(
 
   const readmeText = await fetchText(ctx, readmeFile.storageId);
   const frontmatter = parseFrontmatter(readmeText);
+  // Only publication validates declared metadata with the schema library; loading it here
+  // keeps skill reads in modules that import this file from evaluating it.
+  const { parseClawdisMetadata } = await import("./skills");
   const clawdis = parseClawdisMetadata(frontmatter);
   const owner = (await ctx.runQuery(internal.users.getByIdInternal, {
     userId,
@@ -841,29 +836,6 @@ export const __test = {
   hostDirectSkillPresentationIcon,
 };
 
-export async function queueHighlightedWebhook(ctx: MutationCtx, skillId: Id<"skills">) {
-  const skill = await ctx.db.get(skillId);
-  if (!skill) return;
-  const owner = await ctx.db.get(skill.ownerUserId);
-  const latestVersion = skill.latestVersionId ? await ctx.db.get(skill.latestVersionId) : null;
-
-  const badges = await getSkillBadgeMap(ctx, skillId);
-  const payload: WebhookSkillPayload = {
-    slug: skill.slug,
-    displayName: skill.displayName,
-    summary: skill.summary ?? undefined,
-    version: latestVersion?.version ?? undefined,
-    ownerHandle: owner?.handle ?? owner?.name ?? undefined,
-    highlighted: isSkillHighlighted({ badges }),
-    tags: Object.keys(skill.tags ?? {}),
-  };
-
-  await ctx.scheduler.runAfter(0, internal.webhooks.sendDiscordWebhook, {
-    event: "skill.highlighted",
-    skill: payload,
-  });
-}
-
 async function hostDirectSkillPresentationIcon(
   ctx: Pick<ActionCtx, "runAction" | "runMutation" | "runQuery" | "storage">,
   files: SafePublishFile[],
@@ -914,7 +886,7 @@ async function fetchPreviewText(
   storageId: Id<"_storage">,
 ) {
   const blob = await ctx.storage.get(storageId);
-  if (!blob) throw new Error("File missing in storage");
+  if (!blob) throw new ConvexError("File missing in storage");
   if (blob.size > MAX_ANALYZED_FILE_BYTES) return null;
   const bytes = new Uint8Array(await blob.arrayBuffer());
   return decodeUtf8Text(bytes);

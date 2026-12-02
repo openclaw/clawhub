@@ -1,0 +1,20 @@
+.catalog-preview-identity {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+}
+.catalog-preview-icon {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  place-items: center;
+  border-radius: calc(10px * var(--detail-radius-scale, 1));
+  background: var(--catalog-icon-bg);
+  color: var(--detail-muted, var(--ink-soft));
+}
+.catalog-preview-icon svg {
+  width: 18px;
+  height: 18px;
+}

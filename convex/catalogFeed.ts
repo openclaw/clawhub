@@ -1,3 +1,8 @@
+import type {
+  CatalogFeedPluginEntry,
+  CatalogFeedSkillEntry,
+  ExperimentalTemplateFeedEntry,
+} from "clawhub-schema";
 import {
   CATALOG_FEED_GITHUB_SOURCE_REF,
   CATALOG_FEED_ID,
@@ -12,9 +17,6 @@ import {
   serializeCatalogFeed,
   serializeExperimentalTemplateFeed,
   parseExperimentalTemplateFeed,
-  type CatalogFeedPluginEntry,
-  type CatalogFeedSkillEntry,
-  type ExperimentalTemplateFeedEntry,
 } from "clawhub-schema";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
@@ -22,9 +24,8 @@ import type { Doc } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import type { QueryCtx } from "./_generated/server";
 import { isSkillHighlighted } from "./lib/badges";
-import { sha256Hex } from "./lib/clawpack";
 import { isOpenClawTemplateName, isOpenClawTemplatePublisher } from "./lib/experimentalTemplates";
-import { isPublicSkillDoc } from "./lib/globalStats";
+import { sha256Hex } from "./lib/hash";
 import { isOfficialPublisher } from "./lib/officialPublishers";
 import { getPackageReleaseArtifactSha256 } from "./lib/packageArtifacts";
 import { isPublishedPackageRelease } from "./lib/packageReleaseVisibility";
@@ -37,6 +38,7 @@ import {
   isPublicSkillVersionAvailableForSkill,
 } from "./lib/skillFileAccess";
 import { isHostedSkillPresentationIconPath, stripPresentationEmoji } from "./lib/skillPresentation";
+import { isPublicSkillDoc } from "./lib/skillSafety";
 import { TEMPLATE_FEED_STORAGE_ID } from "./lib/templateStorage";
 
 const CATALOG_FEED_DESCRIPTION = "Official OpenClaw plugins published on ClawHub.";

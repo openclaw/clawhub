@@ -1,8 +1,19 @@
 import { createHash } from "node:crypto";
 import { getVercelOidcToken, verifyVercelOidcToken, type VercelOidcPayload } from "@vercel/oidc";
 import { getClawHubRolloutCapabilities } from "clawhub-schema";
+import type { Infer } from "convex/values";
 import { parse, type DefaultTreeAdapterMap } from "parse5";
 import { buildGitHubApiHeaders } from "../convex/lib/githubAuth";
+import type { skillsShMirrorDetailValidator } from "../convex/lib/skillsShMirrorContract";
+import {
+  MAX_PROOF_SOURCE_ROWS,
+  SKILLS_SH_MIRROR_CONTROLLED_EXTERNAL_IDS,
+  SKILLS_SH_MIRROR_CONTROLLED_SUPPLEMENTS,
+  normalizeControlledSupplementIds,
+  type SkillsShCatalogPagination,
+  type SkillsShMirrorProofEvidence,
+  type SkillsShSourceWindow,
+} from "./skillsShMirrorProof";
 
 const SKILLS_SH_API_BASE = "https://skills.sh/api/v1";
 const MAX_SOURCE_PAGE_SIZE = 500;
@@ -18,10 +29,6 @@ const MAX_GITHUB_TREE_BYTES = 8 * 1024 * 1024;
 const MAX_GITHUB_TREE_ENTRIES = 100_000;
 const MAX_CONTROLLED_DETAIL_BYTES = 1024 * 1024;
 const MAX_PROOF_METADATA_BYTES = 1024 * 1024;
-const MAX_PROOF_SNAPSHOT_BYTES = 32 * 1024;
-// Hard capacity for any measured skills.sh source and proof snapshot. The mirror window below
-// must stay inside it; Convex enforces the same capacity on run totals and cursors.
-const MAX_PROOF_SOURCE_ROWS = 50_000;
 // skills.sh ranks the all-time view by installs and serves up to a 100k-row window (2026-10), and
 // ranks the trending view by recent growth. A mirrored leaderboard row costs ~0.4s of detail and
 // audit work, so the daily sync mirrors only the top rows of each view to finish in ~35 minutes.
@@ -36,35 +43,6 @@ const CLAWHUB_VERCEL_PROJECT_ID = "prj_UVAJPNPYrBwTEkPJwkpEySsge8Mc";
 const CLAWHUB_TEST_CONVEX_URL = "https://academic-chihuahua-392.convex.cloud";
 const CLAWHUB_PRODUCTION_CONVEX_URL = "https://wry-manatee-359.convex.cloud";
 
-const SKILLS_SH_MIRROR_CONTROLLED_SUPPLEMENTS = [
-  {
-    externalId: "patrick-erichsen/skills/html",
-    owner: "patrick-erichsen",
-    repo: "skills",
-    slug: "html",
-    displayName: "HTML Artifact Chooser",
-    sourceUrl: "https://www.skills.sh/patrick-erichsen/skills/html",
-    githubPath: "skills/html",
-    detailPath: "skills/html/SKILL.md",
-    githubCommit: "050daba89f6b6636470add5cb300aac46a412cf8",
-    sourceContentHash: "a47adb2c1ac33c088f664b5187971b63d2b958a7b9f01516d26005ca941a108f",
-    detailContentHash: "42d2e89358ea927441dfede45c3b0cf89a21603bc7c32246f098d24a9cbea1ff",
-  },
-  {
-    externalId: "steipete/clawdis/discrawl",
-    owner: "steipete",
-    repo: "clawdis",
-    slug: "discrawl",
-    displayName: "Discrawl",
-    sourceUrl: "https://www.skills.sh/steipete/clawdis/discrawl",
-    githubPath: ".agents/skills/discrawl",
-    detailPath: ".agents/skills/discrawl/SKILL.md",
-    githubCommit: "690ed564419291ca6e832dc69b53061300075b62",
-    sourceContentHash: "4d3c90262b309ee9ee0ef2f83397fc2a68e8c7d098a8a960fdcbf8908f077f10",
-    detailContentHash: "889dc43180b210dbca12f8291e007feb231250ecfdba90c4d3938a18125efb6d",
-  },
-] as const;
-
 type SkillsShMirrorControlledSupplement = {
   externalId: string;
   owner: string;
@@ -78,155 +56,6 @@ type SkillsShMirrorControlledSupplement = {
   sourceContentHash: string;
   detailContentHash: string;
 };
-
-export const SKILLS_SH_MIRROR_CONTROLLED_SUPPLEMENT_COUNT =
-  SKILLS_SH_MIRROR_CONTROLLED_SUPPLEMENTS.length;
-export const SKILLS_SH_MIRROR_CONTROLLED_EXTERNAL_IDS = SKILLS_SH_MIRROR_CONTROLLED_SUPPLEMENTS.map(
-  (row) => row.externalId,
-);
-const SKILLS_SH_MIRROR_PROOF_SNAPSHOT_PREFIX = "skills-sh:proof:";
-
-function normalizeControlledSupplementIds(values: unknown[]) {
-  const allowed = new Set<string>(SKILLS_SH_MIRROR_CONTROLLED_EXTERNAL_IDS);
-  const normalized = values.map((value) =>
-    typeof value === "string" ? value.trim().toLowerCase() : "",
-  );
-  if (
-    normalized.some((value) => !allowed.has(value)) ||
-    new Set(normalized).size !== normalized.length
-  ) {
-    throw new Error("skills.sh mirror controlled identities are invalid");
-  }
-  return SKILLS_SH_MIRROR_CONTROLLED_EXTERNAL_IDS.filter((externalId) =>
-    normalized.includes(externalId),
-  );
-}
-
-export function buildSkillsShMirrorProofSnapshotId(args: {
-  catalogTotal: number;
-  controlledExternalIds: string[];
-  controlledOverlayExternalIds?: string[];
-  controlledSupplementExternalIds?: string[];
-  evidence?: SkillsShMirrorProofEvidence;
-}) {
-  assertIntegerInRange("catalogTotal", args.catalogTotal, 1, MAX_PROOF_SOURCE_ROWS);
-  const controlledExternalIds = normalizeControlledSupplementIds(args.controlledExternalIds);
-  const controlledOverlayExternalIds = normalizeControlledSupplementIds(
-    args.controlledOverlayExternalIds ?? [],
-  );
-  const controlledSupplementExternalIds = normalizeControlledSupplementIds(
-    args.controlledSupplementExternalIds ?? controlledExternalIds,
-  );
-  if (
-    controlledOverlayExternalIds.some((externalId) =>
-      controlledSupplementExternalIds.includes(externalId),
-    ) ||
-    controlledExternalIds.some(
-      (externalId) =>
-        !controlledOverlayExternalIds.includes(externalId) &&
-        !controlledSupplementExternalIds.includes(externalId),
-    ) ||
-    controlledOverlayExternalIds.some(
-      (externalId) => !controlledExternalIds.includes(externalId),
-    ) ||
-    controlledSupplementExternalIds.some(
-      (externalId) => !controlledExternalIds.includes(externalId),
-    )
-  ) {
-    throw new Error("skills.sh mirror controlled proof partition is invalid");
-  }
-  const encodedPayload = Buffer.from(
-    JSON.stringify({
-      catalogTotal: args.catalogTotal,
-      controlledExternalIds,
-      controlledOverlayExternalIds,
-      controlledSupplementExternalIds,
-    }),
-  ).toString("base64url");
-  const compact = `${SKILLS_SH_MIRROR_PROOF_SNAPSHOT_PREFIX}${encodedPayload}`;
-  if (!args.evidence) return compact;
-  const evidence = validateSkillsShMirrorProofEvidence(args.evidence);
-  const serializedEvidence = JSON.stringify(evidence);
-  const snapshotId =
-    `${compact}.${sha256Hex(`${encodedPayload}.${serializedEvidence}`)}.` +
-    Buffer.from(serializedEvidence).toString("base64url");
-  if (Buffer.byteLength(snapshotId, "utf8") > MAX_PROOF_SNAPSHOT_BYTES) {
-    throw new Error("skills.sh mirror proof source metadata is too large");
-  }
-  return snapshotId;
-}
-
-export function parseSkillsShMirrorProofSnapshotId(snapshotId: string) {
-  if (!snapshotId.startsWith(SKILLS_SH_MIRROR_PROOF_SNAPSHOT_PREFIX)) {
-    throw new Error("skills.sh mirror run lacks proof source metadata");
-  }
-  let payload: unknown;
-  let evidence: SkillsShMirrorProofEvidence | undefined;
-  let sourceSnapshotHash: string | undefined;
-  try {
-    const [encodedPayload, snapshotHash, encodedEvidence, ...unexpected] = snapshotId
-      .slice(SKILLS_SH_MIRROR_PROOF_SNAPSHOT_PREFIX.length)
-      .split(".");
-    if (
-      unexpected.length > 0 ||
-      (snapshotHash !== undefined && encodedEvidence === undefined) ||
-      (snapshotHash === undefined && encodedEvidence !== undefined)
-    ) {
-      throw new Error("invalid proof snapshot segments");
-    }
-    payload = JSON.parse(Buffer.from(encodedPayload ?? "", "base64url").toString("utf8"));
-    if (snapshotHash && encodedEvidence) {
-      const serializedEvidence = Buffer.from(encodedEvidence, "base64url").toString("utf8");
-      if (
-        !/^[a-f0-9]{64}$/.test(snapshotHash) ||
-        sha256Hex(`${encodedPayload}.${serializedEvidence}`) !== snapshotHash
-      ) {
-        throw new Error("invalid proof snapshot hash");
-      }
-      evidence = validateSkillsShMirrorProofEvidence(JSON.parse(serializedEvidence));
-      sourceSnapshotHash = snapshotHash;
-    }
-  } catch {
-    throw new Error("skills.sh mirror proof source metadata is invalid");
-  }
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-    throw new Error("skills.sh mirror proof source metadata is invalid");
-  }
-  const record = payload as Record<string, unknown>;
-  if (
-    !Number.isInteger(record.catalogTotal) ||
-    Number(record.catalogTotal) < 1 ||
-    Number(record.catalogTotal) > MAX_PROOF_SOURCE_ROWS
-  ) {
-    throw new Error("skills.sh mirror proof catalog total is invalid");
-  }
-  if (!Array.isArray(record.controlledExternalIds)) {
-    throw new Error("skills.sh mirror proof controlled identities are invalid");
-  }
-  const controlledExternalIds = normalizeControlledSupplementIds(record.controlledExternalIds);
-  const controlledOverlayExternalIds = normalizeControlledSupplementIds(
-    Array.isArray(record.controlledOverlayExternalIds) ? record.controlledOverlayExternalIds : [],
-  );
-  const controlledSupplementExternalIds = normalizeControlledSupplementIds(
-    Array.isArray(record.controlledSupplementExternalIds)
-      ? record.controlledSupplementExternalIds
-      : controlledExternalIds,
-  );
-  buildSkillsShMirrorProofSnapshotId({
-    catalogTotal: Number(record.catalogTotal),
-    controlledExternalIds,
-    controlledOverlayExternalIds,
-    controlledSupplementExternalIds,
-  });
-  return {
-    catalogTotal: Number(record.catalogTotal),
-    controlledExternalIds,
-    controlledOverlayExternalIds,
-    controlledSupplementExternalIds,
-    ...(sourceSnapshotHash ? { sourceSnapshotHash } : {}),
-    ...(evidence ? { evidence } : {}),
-  };
-}
 
 export type SkillsShCatalogSourceEnv = {
   CLAWHUB_SKILLS_SH_ROLLOUT_MODE?: string;
@@ -284,84 +113,11 @@ export type SkillsShMirrorUpstreamScanners = {
 
 type SkillsShCatalogPage = {
   data: SkillsShCatalogListRow[];
-  pagination: {
-    page: number;
-    perPage: number;
-    total: number;
-    hasMore: boolean;
-  };
+  pagination: SkillsShCatalogPagination;
 };
 
 type SkillsShCatalogSearch = {
   data: SkillsShCatalogListRow[];
-};
-
-type SkillsShCatalogPagination = SkillsShCatalogPage["pagination"];
-
-type SkillsShSourceWindow = {
-  rows: number;
-  upstreamTotal: number;
-  truncated: boolean;
-};
-
-export type SkillsShMirrorProofEvidence = {
-  pagination: {
-    // False when the upstream total exceeded the mirror window and measurement stopped there.
-    endpointExhausted: boolean;
-    window?: SkillsShSourceWindow;
-    databaseCoverage: "leaderboard-only";
-    page0: SkillsShCatalogPagination;
-    requestedPages: Array<{
-      page: number;
-      count: number;
-      hasMore: boolean;
-      identityHash: string;
-      contentHash: string;
-      sourceBytes?: number;
-      serializedBytes?: number;
-    }>;
-    finalNonemptyPage: {
-      page: number;
-      count: number;
-      pagination: SkillsShCatalogPagination;
-    };
-    firstBeyondEndPage: {
-      page: number;
-      count: number;
-      pagination: SkillsShCatalogPagination;
-    } | null;
-    uniqueIds: number;
-    duplicateIds: number;
-  };
-  fields: {
-    sampledExternalId: string;
-    leaderboard: {
-      topLevelKeys: string[];
-      paginationKeys: string[];
-      rowKeys: string[];
-      taxonomyFields: string[];
-    };
-    search: {
-      topLevelKeys: string[];
-      rowKeys: string[];
-      taxonomyFields: string[];
-    };
-    detail: {
-      topLevelKeys: string[];
-      fileKeys: string[];
-      taxonomyFields: string[];
-    };
-    page: {
-      url: string;
-      jsonLdDocuments: Array<{ type: string | null; keys: string[] }>;
-      taxonomyFields: string[];
-    };
-    rsc: {
-      objectKeys: string[];
-      taxonomyFields: string[];
-    };
-    normalizedUpstreamTaxonomyFields: string[];
-  };
 };
 
 export type SkillsShMirrorCapturedSourcePage = {
@@ -516,6 +272,14 @@ function isRetryableSkillsShHttpStatus(status: number) {
   return status === 408 || status === 429 || status >= 500;
 }
 
+async function deferSkillsShRateLimit(response: Response, attempt: number) {
+  if (response.status !== 429) return;
+  const retryAfterMs = skillsShRetryAfterMs(response, attempt);
+  if (attempt < MAX_SOURCE_ATTEMPTS - 1 && retryAfterMs <= MAX_INLINE_RETRY_AFTER_MS) return;
+  await cancelResponseBody(response);
+  throw new SkillsShSourceHttpError(429, Math.max(1, Math.ceil(retryAfterMs / 1_000)));
+}
+
 async function fetchSkillsShApiResponse(
   path: string,
   options: SkillsShFetchOptions,
@@ -535,17 +299,10 @@ async function fetchSkillsShApiResponse(
       await cancelResponseBody(response);
       return null;
     }
-    const retryAfterMs = response.status === 429 ? skillsShRetryAfterMs(response, attempt) : null;
-    if (
-      !isRetryableSkillsShHttpStatus(response.status) ||
-      attempt === MAX_SOURCE_ATTEMPTS - 1 ||
-      (retryAfterMs !== null && retryAfterMs > MAX_INLINE_RETRY_AFTER_MS)
-    ) {
+    await deferSkillsShRateLimit(response, attempt);
+    if (!isRetryableSkillsShHttpStatus(response.status) || attempt === MAX_SOURCE_ATTEMPTS - 1) {
       await cancelResponseBody(response);
-      throw new SkillsShSourceHttpError(
-        response.status,
-        retryAfterMs === null ? null : Math.max(1, Math.ceil(retryAfterMs / 1_000)),
-      );
+      throw new SkillsShSourceHttpError(response.status, null);
     }
     await cancelResponseBody(response);
     await waitForSkillsShRetry(response, attempt);
@@ -916,19 +673,7 @@ async function fetchSkillsShIdentityPage(
       }
       if (!response.ok) {
         if (isRetryableSkillsShHttpStatus(response.status)) {
-          const retryAfterMs =
-            response.status === 429 ? skillsShRetryAfterMs(response, attempt) : null;
-          if (
-            response.status === 429 &&
-            (attempt === MAX_SOURCE_ATTEMPTS - 1 ||
-              (retryAfterMs !== null && retryAfterMs > MAX_INLINE_RETRY_AFTER_MS))
-          ) {
-            await cancelResponseBody(response);
-            throw new SkillsShSourceHttpError(
-              response.status,
-              retryAfterMs === null ? null : Math.max(1, Math.ceil(retryAfterMs / 1_000)),
-            );
-          }
+          await deferSkillsShRateLimit(response, attempt);
           if (attempt < MAX_SOURCE_ATTEMPTS - 1) {
             await cancelResponseBody(response);
             await waitForSkillsShRetry(response, attempt);
@@ -1656,28 +1401,6 @@ function windowSkillsShSourcePage(
   };
 }
 
-function validateSkillsShMirrorProofEvidence(value: unknown): SkillsShMirrorProofEvidence {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("skills.sh mirror proof evidence is invalid");
-  }
-  const serialized = JSON.stringify(value);
-  if (Buffer.byteLength(serialized, "utf8") > MAX_PROOF_SNAPSHOT_BYTES) {
-    throw new Error("skills.sh mirror proof evidence is too large");
-  }
-  const record = value as Record<string, unknown>;
-  if (
-    !record.pagination ||
-    typeof record.pagination !== "object" ||
-    Array.isArray(record.pagination) ||
-    !record.fields ||
-    typeof record.fields !== "object" ||
-    Array.isArray(record.fields)
-  ) {
-    throw new Error("skills.sh mirror proof evidence is invalid");
-  }
-  return value as SkillsShMirrorProofEvidence;
-}
-
 function sortedObjectKeys(value: unknown) {
   return value && typeof value === "object" && !Array.isArray(value)
     ? Object.keys(value).sort()
@@ -1863,19 +1586,9 @@ async function fetchSkillsShProofText(
       }
       return new TextDecoder().decode(body.bytes);
     }
-    const retryAfterMs = response.status === 429 ? skillsShRetryAfterMs(response, attempt) : null;
-    if (
-      !isRetryableSkillsShHttpStatus(response.status) ||
-      attempt === MAX_SOURCE_ATTEMPTS - 1 ||
-      (retryAfterMs !== null && retryAfterMs > MAX_INLINE_RETRY_AFTER_MS)
-    ) {
+    await deferSkillsShRateLimit(response, attempt);
+    if (!isRetryableSkillsShHttpStatus(response.status) || attempt === MAX_SOURCE_ATTEMPTS - 1) {
       await cancelResponseBody(response);
-      if (response.status === 429) {
-        throw new SkillsShSourceHttpError(
-          response.status,
-          retryAfterMs === null ? null : Math.max(1, Math.ceil(retryAfterMs / 1_000)),
-        );
-      }
       throw new Error(`skills.sh proof metadata returned HTTP ${response.status}`);
     }
     await cancelResponseBody(response);
@@ -2271,15 +1984,7 @@ export async function fetchSkillsShMirrorBatch(
     | (ReturnType<typeof buildSkillsShMirrorObservation> & {
         upstreamScanners: SkillsShMirrorUpstreamScanners;
         sourceContentHash?: string;
-        detail?: {
-          contentKind: "skill-md" | "readme";
-          path: string;
-          content: string;
-          contentBytes: number;
-          sourceBytes: number;
-          sourceFileCount: number;
-          truncated: boolean;
-        };
+        detail?: Infer<typeof skillsShMirrorDetailValidator>;
       })
     | ReturnType<typeof safeMirrorIdentityError>
   >({ length: listRows.length });
@@ -2431,19 +2136,7 @@ export async function fetchSkillsShMirrorControlledBatch(
           );
         }
         if (response) {
-          const retryAfterMs =
-            response.status === 429 ? skillsShRetryAfterMs(response, attempt) : null;
-          if (
-            response.status === 429 &&
-            (attempt === MAX_SOURCE_ATTEMPTS - 1 ||
-              (retryAfterMs !== null && retryAfterMs > MAX_INLINE_RETRY_AFTER_MS))
-          ) {
-            await cancelResponseBody(response);
-            throw new SkillsShSourceHttpError(
-              response.status,
-              retryAfterMs === null ? null : Math.max(1, Math.ceil(retryAfterMs / 1_000)),
-            );
-          }
+          await deferSkillsShRateLimit(response, attempt);
           if (attempt === MAX_SOURCE_ATTEMPTS - 1) {
             await cancelResponseBody(response);
             break;
@@ -2737,48 +2430,6 @@ async function authorizeSkillsShCatalogTestRequest(
       ownerId: verified.payload.owner_id,
       projectId: verified.payload.project_id,
       environment: verified.payload.environment,
-    },
-  };
-}
-
-export async function fetchSkillsShCatalogTestPage(options: {
-  env?: SkillsShCatalogSourceEnv;
-  fetchImpl?: typeof fetch;
-  getOidcToken?: () => Promise<string>;
-  verifyOidcToken?: VerifyVercelOidc;
-  readConvexControl: () => Promise<SkillsShCatalogTestControl>;
-}) {
-  const authorization = await authorizeSkillsShCatalogTestRequest(options);
-  const control = await options.readConvexControl();
-  if (
-    control.mode !== "staging-live" ||
-    !control.discoveryEnabled ||
-    !control.writesEnabled ||
-    !control.scanPlanningEnabled ||
-    control.maxEntriesPerRun < 1 ||
-    control.maxEntriesPerRun > authorization.maxDiscoveryRows ||
-    control.publicVisibilityEnabled
-  ) {
-    throw new Error("skills.sh live Test discovery requires the dark Convex staging control");
-  }
-  const page = await fetchSkillsShCatalogPage(
-    { page: 0, perPage: authorization.maxDiscoveryRows },
-    {
-      env: options.env,
-      fetchImpl: options.fetchImpl,
-      oidcToken: authorization.oidcToken,
-    },
-  );
-  if (page.data.length > control.maxEntriesPerRun) {
-    throw new Error("skills.sh live Test discovery exceeded the Convex run budget");
-  }
-  return {
-    page,
-    verifiedIdentity: authorization.verifiedIdentity,
-    controls: {
-      maxDiscoveryRows: control.maxEntriesPerRun,
-      maxRealScanAdmissions: authorization.maxRealScanAdmissions,
-      publicVisibilityEnabled: false,
     },
   };
 }

@@ -190,6 +190,7 @@ export const seedFeaturedLineup = internalAction({
     fixture: string;
     actorUserId: Id<"users">;
     editorialRevision: number;
+    ownerHandle: string;
     pluginIds: string[];
     skillIds: string[];
     periodEnd: number;
@@ -212,6 +213,7 @@ export const seedFeaturedLineup = internalAction({
       fixture: seeded.fixture,
       actorUserId: seeded.actorUserId,
       editorialRevision: saved.revision,
+      ownerHandle: seeded.ownerHandle,
       pluginIds: seeded.pluginIds,
       skillIds: seeded.skillIds,
       periodEnd: seeded.periodEnd,
@@ -223,8 +225,9 @@ export const seedFeaturedLineupInternal = internalMutation({
   handler: async (ctx, { storageId }) => {
     assertLocal();
     const now = Date.now();
+    const ownerHandle = `lineup-fixture-${now}`;
     const ownerId = await ctx.db.insert("users", {
-      handle: `lineup-fixture-${now}`,
+      handle: ownerHandle,
       role: "admin",
     });
     const file = { path: "index.js", size: 1, storageId, sha256: "a".repeat(64) };
@@ -238,7 +241,7 @@ export const seedFeaturedLineupInternal = internalMutation({
         name,
         normalizedName: name,
         displayName: `Local monthly tool ${index + 1}`,
-        summary: "Disposable monthly install evidence fixture.",
+        summary: "Disposable monthly download evidence fixture.",
         ownerUserId: ownerId,
         family: "code-plugin",
         channel: "community",
@@ -266,6 +269,8 @@ export const seedFeaturedLineupInternal = internalMutation({
         createdAt: now,
       });
       await ctx.db.patch(packageId, { latestReleaseId: releaseId, tags: { latest: releaseId } });
+      // Swap two automatic choices so browser proof distinguishes download from install order.
+      const downloadRank = index === 5 ? 6 : index === 6 ? 5 : index;
       for (const [age, installs] of [
         [20, 70 - index * 2],
         [1, index >= 18 ? 1000 : 30 - index],
@@ -274,7 +279,7 @@ export const seedFeaturedLineupInternal = internalMutation({
           packageId,
           day: endDay - age,
           installs,
-          downloads: index * 1000,
+          downloads: 100 - downloadRank * 3,
           updatedAt: now,
         });
       if (index === 0 || index === 16)
@@ -332,6 +337,7 @@ export const seedFeaturedLineupInternal = internalMutation({
     return {
       fixture: "local-monthly-featured-lineup",
       actorUserId: ownerId,
+      ownerHandle,
       editorial,
       pluginIds,
       skillIds,

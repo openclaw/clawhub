@@ -156,6 +156,18 @@ GitHub imports validate publish metadata and resolve the owner before storing
 selected files. They use the same persistence signal to end request cleanup;
 failed stores or pre-persistence publication remove only that import's uploads.
 
+The reusable skill-publish workflow keeps its tooling files outside the caller's
+publish input, including when the skill lives at the repository root. The original
+tooling checkout retains its `.git` directory for `actions/checkout` post-action
+cleanup. Relocation failures stop the workflow before publishing; moving tooling
+does not change caller content or source provenance.
+
+The reusable package-publish workflow keeps tooling files outside local package
+inputs, including repository-root packages. It retains the original tooling
+checkout `.git` for post-action cleanup and stops before publishing if relocation
+fails. Inspector and identity verification use the relocated tooling; caller
+content, source provenance, and authorization remain unchanged.
+
 Local fixture data lives in `convex/devSeed.ts` and `fixtures/public-corpus/`.
 
 ## Versioning + tags
@@ -166,6 +178,10 @@ Local fixture data lives in `convex/devSeed.ts` and `fixtures/public-corpus/`.
 - Tag movement requires personal ownership or org owner/admin membership, records an audit event,
   and may target only an available version of the same skill.
 - Changelog is optional.
+- Skill and plugin publish previews fill an untouched changelog draft only. A manual edit,
+  including clearing the field, keeps control of that draft for the rest of the form session.
+  Changing the selected files or version invalidates pending previews and clears generated text,
+  but preserves manual text. A stale file read or preview response must not replace the current draft.
 
 ## Search
 
@@ -234,6 +250,22 @@ Local fixture data lives in `convex/devSeed.ts` and `fixtures/public-corpus/`.
 - Upload/edit: file picker + version + tag + changelog.
 - Account settings: name + delete account (permanent, non-recoverable; published skills stay public).
 - Admin: user role management + badge approvals + audit log.
+
+Skill and plugin version rows keep version/date and expand controls on the first
+mobile row, followed by any tags, release badges, and download actions without
+overlap. Desktop keeps the shared column layout. Keyboard expansion and version
+download links work in both layouts.
+
+Management view selection defaults to Publisher abuse when `view` is absent or
+unsupported, including raw search values retained by the router. A selected
+skill takes precedence over a selected plugin; both take precedence over `view`.
+View selection does not rewrite the URL.
+
+The skill README request belongs to the current stored version. Equivalent live
+skill snapshots and publishing loading/result state must not restart it. Reuse
+SSR text (including an empty string) or errors for the matching version; reject
+late responses after leaving that version. GitHub-backed skills keep displaying
+their cached source content.
 
 Public skill-detail metadata is registered in `publicSkillPage:getBySlug` so
 reads do not initialize publishing or schema compilation. The legacy

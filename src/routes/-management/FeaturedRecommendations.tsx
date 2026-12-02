@@ -4,8 +4,8 @@ import { insightTime as date } from "./insightTime";
 type Report = typeof FeaturedIntelligenceReportSchema.infer;
 type Candidate = Report["recommendations"]["lineup"]["proposed"][number];
 const reasonLabels: Record<string, string> = {
-  "discovery-excluded:channels": "Channels belong in setup and direct browsing",
-  "discovery-excluded:models": "Model providers belong in setup and direct browsing",
+  "discovery-excluded:channels": "Channels require an explicit Featured selection",
+  "discovery-excluded:models": "Model providers require an explicit Featured selection",
   "discovery-excluded:agent-runtimes": "Agent runtimes belong in setup and direct browsing",
   "no-public-version": "No public version",
   "security-not-clean": "Security review is not clean",
@@ -19,12 +19,21 @@ function reasons(values: string[]) {
 }
 
 function CandidateCard({ candidate }: { candidate: Candidate }) {
+  const evidence = candidate.adoption;
+  const downloads = evidence?.source === "package-daily-downloads";
+  const metricLabel = downloads ? "metered ClawHub downloads" : "recorded installs";
+  const count30d = downloads ? evidence.downloads30d : evidence?.installs30d;
+  const count7d = downloads ? evidence.downloads7d : evidence?.installs7d;
   return (
     <article className="featured-recommendation-card" data-slot={candidate.slot + 1}>
       <div>
         <small>
           Slot {candidate.slot + 1} ·{" "}
-          {candidate.selectionBasis === "editorial" ? "Editorial" : "Recorded installs"}
+          {candidate.selectionBasis === "editorial"
+            ? "Editorial"
+            : downloads
+              ? "Metered ClawHub downloads"
+              : "Recorded installs"}
         </small>
         <h3>
           <a href={candidate.url}>{candidate.displayName}</a>
@@ -40,12 +49,11 @@ function CandidateCard({ candidate }: { candidate: Candidate }) {
       {candidate.adoption ? (
         <div className="featured-install-evidence">
           <strong>
-            {candidate.adoption.installs30d.toLocaleString()}{" "}
-            <span>recorded installs / 30 days</span>
+            {count30d?.toLocaleString()} <span>{metricLabel} / 30 days</span>
           </strong>
           <p>
-            {candidate.adoption.installs7d.toLocaleString()} in the final 7 days · install rank #
-            {candidate.adoption.rank}
+            {count7d?.toLocaleString()} in the final 7 days · {downloads ? "download" : "install"}{" "}
+            rank #{candidate.adoption.rank}
           </p>
           <details>
             <summary>Counts, periods and source</summary>
@@ -71,9 +79,7 @@ function CandidateCard({ candidate }: { candidate: Candidate }) {
           </details>
         </div>
       ) : (
-        <p>
-          No recorded install evidence in this report. Editorial membership does not imply adoption.
-        </p>
+        <p>No ranking evidence in this report. Editorial membership does not imply adoption.</p>
       )}
     </article>
   );
@@ -83,6 +89,7 @@ export function FeaturedRecommendations({ report }: { report: Report }) {
   const { recommendations, adoption } = report;
   const lineup = recommendations.lineup;
   const catalog = report.searchReport.artifactKind === "plugin" ? "plugins" : "skills";
+  const plugins = catalog === "plugins";
   const telemetry = lineup.proposed.filter((candidate) => candidate.selectionBasis === "telemetry");
   const selectedBySlot = new Map(lineup.proposed.map((candidate) => [candidate.slot, candidate]));
   return (
@@ -93,14 +100,19 @@ export function FeaturedRecommendations({ report }: { report: Report }) {
         pending reservations · {lineup.telemetryShortfall} open telemetry places.
       </p>
       <p>
-        Telemetry ranks eligible entries by recorded installs over 30 completed UTC days, then
-        final-seven-day installs, then stable identity. Downloads, search-result associations,
-        publisher status and current Featured membership add no ranking bonus.
+        {plugins
+          ? "The eight automatic plugin slots rank eligible entries by metered ClawHub downloads"
+          : "Eligible skills rank by recorded installs"}{" "}
+        over 30 completed UTC days, then the same metric in the final seven days, then stable
+        identity. Search-result associations, publisher status and current Featured membership add
+        no ranking bonus.
       </p>
       <p>
         Review usefulness, quality, security and category coverage before approving publication.
-        This report does not publish Featured changes. Recorded installs are events, not unique
-        users or proof of successful runtime installation.
+        This report does not publish Featured changes.{" "}
+        {plugins
+          ? "Downloads measure ClawHub activity, not unique users or successful installs; npm traffic is separate."
+          : "Recorded installs are events, not unique users or proof of successful runtime installation."}
       </p>
       {lineup.staleEditorial ? (
         <p role="alert">
@@ -159,7 +171,8 @@ export function FeaturedRecommendations({ report }: { report: Report }) {
         </>
       ) : null}
       <h3>
-        Install-ranked selection · {telemetry.length} of {lineup.telemetryTarget}
+        {plugins ? "Download-ranked selection" : "Install-ranked selection"} · {telemetry.length} of{" "}
+        {lineup.telemetryTarget}
       </h3>
       <div className="featured-recommendations-grid">
         {telemetry.map((candidate) => (
@@ -169,7 +182,7 @@ export function FeaturedRecommendations({ report }: { report: Report }) {
       {lineup.telemetryShortfall > 0 ? (
         <p role="status">
           {lineup.telemetryShortfall} open telemetry places. We do not pad the selection with
-          ineligible entries or missing install evidence.
+          ineligible entries or missing {plugins ? "download" : "install"} evidence.
         </p>
       ) : null}
       {lineup.removals.length > 0 ? (

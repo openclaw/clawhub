@@ -1,11 +1,14 @@
 import { authTables } from "@convex-dev/auth/server";
-import { createTemplateManifestSummarySchema } from "clawhub-schema";
 import { defineSchema, defineTable } from "convex/server";
-import { type GenericValidator, v } from "convex/values";
+import { v } from "convex/values";
 import {
   canonicalTrendingCardValidator,
   canonicalTrendingSourceRefValidator,
 } from "./lib/canonicalTrending";
+import {
+  catalogClassificationConfidenceValidator,
+  catalogClassificationResultValidator,
+} from "./lib/catalogClassificationContract";
 import { displayManifestStatusValidator, displayManifestValidator } from "./lib/displayManifest";
 import { analyticsBuildValidator, analyticsSnapshotValidator } from "./lib/downloadAnalytics";
 import { EMBEDDING_DIMENSIONS } from "./lib/embeddings";
@@ -13,15 +16,32 @@ import { endorAnalysisValidator } from "./lib/endorAnalysis";
 import { editorialSelection, featuredPublication } from "./lib/featuredSelections";
 import { storedFilesValidator } from "./lib/fileValidators";
 import {
+  packageLeaderboardEntryValidator,
+  skillLeaderboardEntryValidator,
+} from "./lib/leaderboardEntry";
+import { packageInspectorIssueInputValidator } from "./lib/packageInspectorFinding";
+import {
   packageInspectorFailureValidator,
   packageInspectorOutcomeValidator,
 } from "./lib/packageInspectorOutcome";
+import { packagePublishTokenFields } from "./lib/packagePublishTokenValidators";
+import {
+  bundleManifestFormatValidator,
+  packagePublishActorValidator,
+  packageTemplateInventoryValidator,
+} from "./lib/packageReleaseValidators";
 import { sdkUsageEntry, sdkUsageScan } from "./lib/packageSdkUsageContract";
 import {
   pluginCategoryClassificationValidator,
   pluginCategoryReviewValidator,
 } from "./lib/pluginCategoryClassificationContract";
+import { pluginPortalFormat, pluginPortalReceipt } from "./lib/pluginPortalContract";
 import { storedTemporalBenchmarkValidator } from "./lib/publisherAbuseBenchmark";
+import { publisherAbusePortfolioEvidenceValidator } from "./lib/publisherAbuseOwnerSynchronyContract";
+import {
+  publisherAbuseModelConfigValidator,
+  publisherAbuseTemporalScoreValidator,
+} from "./lib/publisherAbuseScoreContract";
 import { searchDigestValidator } from "./lib/searchDigestContract";
 import {
   searchArtifactKind,
@@ -39,10 +59,39 @@ import {
 import { skillEvaluationMetricsValidator } from "./lib/skillEvaluationMetrics";
 import { skillPresentationValidator } from "./lib/skillPresentationValidator";
 import { qualityAssessmentValidator } from "./lib/skillQualityContract";
+import {
+  skillsShMirrorDetailValidator,
+  skillsShMirrorSourceRowValidator,
+  skillsShMirrorStoredRowValidator,
+} from "./lib/skillsShMirrorContract";
+import {
+  clawManifestSummaryValidator,
+  templateDisplayBindingValidator,
+  templateDisplayDataValidator,
+} from "./lib/templateDisplayData";
 
 export { skillSpectorAnalysisValidator } from "./lib/securityAnalysisValidators";
 
 const PLATFORM_SKILL_LICENSE = "MIT-0" as const;
+
+export const skillParsedMetadataValidator = v.object({
+  frontmatter: v.record(v.string(), v.any()),
+  metadata: v.optional(v.any()),
+  clawdis: v.optional(v.any()),
+  moltbot: v.optional(v.any()),
+  license: v.optional(v.literal(PLATFORM_SKILL_LICENSE)),
+  presentation: v.optional(skillPresentationValidator),
+});
+
+export const skillSourceProvenanceValidator = v.object({
+  kind: v.literal("github"),
+  url: v.string(),
+  repo: v.string(),
+  ref: v.string(),
+  commit: v.string(),
+  path: v.optional(v.string()),
+  importedAt: v.number(),
+});
 
 const manualModerationOverride = v.object({
   verdict: v.literal("clean"),
@@ -589,25 +638,6 @@ const publisherAbuseTriageStatusValidator = v.union(
   v.literal("candidate_for_future_action"),
 );
 
-const publisherAbuseModelConfigValidator = v.object({
-  modelVersion: v.string(),
-  skillPivot: v.number(),
-  installsPerSkillPivot: v.number(),
-  starsPerSkillPivot: v.number(),
-  downloadsPerSkillPivot: v.number(),
-  outputElasticity: v.number(),
-  engagementElasticity: v.optional(v.number()),
-  minPublishedSkillsForAggregateLabel: v.optional(v.number()),
-  installTrustElasticity: v.number(),
-  starTrustElasticity: v.number(),
-  downloadDemandElasticity: v.number(),
-  minInstallsPerSkill: v.number(),
-  minStarsPerSkill: v.number(),
-  minDownloadsPerSkill: v.number(),
-  reviewZThreshold: v.number(),
-  potentialBanCandidateZThreshold: v.number(),
-});
-
 const packageStatsValidator = v.object({
   downloads: v.number(),
   installs: v.number(),
@@ -695,17 +725,14 @@ export const pluginManifestSummaryValidator = v.object({
   ),
 });
 
-const clawManifestSummaryValidator = createTemplateManifestSummarySchema<GenericValidator>({
-  literalOne: v.literal(1),
-  string: v.string(),
-  number: v.number(),
-  boolean: v.boolean(),
-  stringArray: v.array(v.string()),
-  // Convex validators cannot express string lengths; publication must validate with the shared schema.
-  boundedString: () => v.string(),
-  optional: (validator) => v.optional(validator),
-  object: (fields) => v.object(fields),
-});
+// This immutable display projection is deliberately separate from release files and mutable trust.
+const templateDisplaySnapshots = defineTable({
+  schemaVersion: v.literal(1),
+  packageId: v.id("packages"),
+  releaseId: v.id("packageReleases"),
+  binding: templateDisplayBindingValidator,
+  data: templateDisplayDataValidator,
+}).index("by_release", ["releaseId"]);
 
 const packageVerificationValidator = v.optional(
   v.object({
@@ -728,23 +755,6 @@ const packageVerificationValidator = v.optional(
       ),
     ),
   }),
-);
-
-const packagePublishActorValidator = v.optional(
-  v.union(
-    v.object({
-      kind: v.literal("user"),
-      userId: v.id("users"),
-    }),
-    v.object({
-      kind: v.literal("github-actions"),
-      repository: v.string(),
-      workflow: v.string(),
-      runId: v.string(),
-      runAttempt: v.string(),
-      sha: v.string(),
-    }),
-  ),
 );
 
 const packageScanStatusValidator = v.optional(
@@ -806,12 +816,6 @@ const skillCardGenerationJobSourceValidator = v.union(
 
 const packageFilesValidator = storedFilesValidator;
 
-const catalogClassificationConfidenceValidator = v.union(
-  v.literal("high"),
-  v.literal("medium"),
-  v.literal("low"),
-);
-
 const catalogClassificationApplyStatusValidator = v.union(
   v.literal("preview"),
   v.literal("applied"),
@@ -820,30 +824,6 @@ const catalogClassificationApplyStatusValidator = v.union(
   v.literal("error"),
 );
 
-const catalogCategoryCandidateValidator = v.object({
-  category: v.string(),
-  score: v.number(),
-  sources: v.array(v.string()),
-  evidence: v.array(v.string()),
-  strongEvidence: v.optional(v.boolean()),
-  primaryEvidence: v.optional(v.boolean()),
-  strongPrimaryEvidence: v.optional(v.boolean()),
-  primaryEvidenceCount: v.optional(v.number()),
-});
-
-const catalogTopicCandidateValidator = v.object({
-  topic: v.string(),
-  slug: v.string(),
-  score: v.number(),
-  sources: v.array(v.string()),
-  evidence: v.array(v.string()),
-  primaryEvidence: v.boolean(),
-  primarySourceCount: v.number(),
-  strongEvidence: v.boolean(),
-  confidence: catalogClassificationConfidenceValidator,
-  suppressedBy: v.optional(v.string()),
-});
-
 const skillScanRequestSourceKindValidator = v.union(
   v.literal("upload"),
   v.literal("published"),
@@ -851,29 +831,21 @@ const skillScanRequestSourceKindValidator = v.union(
   v.literal("skills-sh-catalog"),
 );
 
-const skills = defineTable({
+// Fields mirrored by the search digest use the source skill validators.
+const skillSearchDigestSharedFields = {
   slug: v.string(),
   displayName: v.string(),
   summary: v.optional(v.string()),
+  // Keep icons on the digest so card/list hydration avoids reading the full skill row.
   icon: v.optional(v.string()),
-  resourceId: v.optional(v.string()),
   ownerUserId: v.id("users"),
   ownerPublisherId: v.optional(v.id("publishers")),
   canonicalSkillId: v.optional(v.id("skills")),
   forkOf: forkOfValidator,
   installKind: v.optional(v.literal("github")),
-  githubSourceId: v.optional(v.id("githubSkillSources")),
-  githubCurrentRepo: v.optional(v.string()),
-  githubPath: v.optional(v.string()),
   githubHasSkillCard: v.optional(v.boolean()),
-  githubCurrentCommit: v.optional(v.string()),
-  githubCurrentContentHash: v.optional(v.string()),
   githubCurrentStatus: v.optional(githubSkillCurrentStatusValidator),
-  githubCurrentCheckedAt: v.optional(v.number()),
   githubScanStatus: v.optional(githubSkillScanStatusValidator),
-  githubRemovedAt: v.optional(v.number()),
-  githubCurrentCandidateId: v.optional(v.id("githubSkillCandidates")),
-  githubPendingCandidateId: v.optional(v.id("githubSkillCandidates")),
   latestVersionId: v.optional(v.id("skillVersions")),
   latestVersionSummary: v.optional(
     v.object({
@@ -888,6 +860,38 @@ const skills = defineTable({
   tags: v.record(v.string(), v.id("skillVersions")),
   categories: v.optional(v.array(v.string())),
   topics: v.optional(v.array(v.string())),
+  softDeletedAt: v.optional(v.number()),
+  badges: badgesValidator,
+  moderationStatus: moderationStatusValidator,
+  moderationReason: v.optional(v.string()),
+  moderationVerdict: v.optional(
+    v.union(v.literal("clean"), v.literal("suspicious"), v.literal("malicious")),
+  ),
+  isSuspicious: v.optional(v.boolean()),
+  moderationFlags: v.optional(v.array(v.string())),
+  statsDownloads: v.optional(v.number()),
+  statsStars: v.optional(v.number()),
+  statsInstallsCurrent: v.optional(v.number()),
+  statsInstallsAllTime: v.optional(v.number()),
+  statsSkillsShInstalls: v.optional(v.number()),
+  statsGithubStars: v.optional(v.number()),
+  stats: statsValidator,
+  createdAt: v.number(),
+  updatedAt: v.number(),
+};
+
+const skills = defineTable({
+  ...skillSearchDigestSharedFields,
+  resourceId: v.optional(v.string()),
+  githubSourceId: v.optional(v.id("githubSkillSources")),
+  githubCurrentRepo: v.optional(v.string()),
+  githubPath: v.optional(v.string()),
+  githubCurrentCommit: v.optional(v.string()),
+  githubCurrentContentHash: v.optional(v.string()),
+  githubCurrentCheckedAt: v.optional(v.number()),
+  githubRemovedAt: v.optional(v.number()),
+  githubCurrentCandidateId: v.optional(v.id("githubSkillCandidates")),
+  githubPendingCandidateId: v.optional(v.id("githubSkillCandidates")),
   inferredCategories: v.optional(v.array(v.string())),
   inferredTopics: v.optional(v.array(v.string())),
   inferredFromVersionId: v.optional(v.id("skillVersions")),
@@ -898,14 +902,7 @@ const skills = defineTable({
   inferredInputHash: v.optional(v.string()),
   inferredTopicInputHash: v.optional(v.string()),
   inferredAt: v.optional(v.number()),
-  softDeletedAt: v.optional(v.number()),
-  badges: badgesValidator,
-  moderationStatus: moderationStatusValidator,
   moderationNotes: v.optional(v.string()),
-  moderationReason: v.optional(v.string()),
-  moderationVerdict: v.optional(
-    v.union(v.literal("clean"), v.literal("suspicious"), v.literal("malicious")),
-  ),
   moderationReasonCodes: v.optional(v.array(v.string())),
   moderationEvidence: v.optional(
     v.array(
@@ -927,8 +924,6 @@ const skills = defineTable({
   // values before this field and its validator are removed in a follow-up.
   manualOverride: v.optional(manualModerationOverride),
   quality: v.optional(qualityAssessmentValidator.extend({ evaluatedAt: v.number() })),
-  isSuspicious: v.optional(v.boolean()),
-  moderationFlags: v.optional(v.array(v.string())),
   lastReviewedAt: v.optional(v.number()),
   // Retired VirusTotal polling bookkeeping. No longer written or read; kept
   // optional until existing rows are cleared and the fields can be dropped.
@@ -942,12 +937,6 @@ const skills = defineTable({
   reportCount: v.optional(v.number()),
   lastReportedAt: v.optional(v.number()),
   batch: v.optional(v.string()),
-  statsDownloads: v.optional(v.number()),
-  statsStars: v.optional(v.number()),
-  statsInstallsCurrent: v.optional(v.number()),
-  statsInstallsAllTime: v.optional(v.number()),
-  statsSkillsShInstalls: v.optional(v.number()),
-  statsGithubStars: v.optional(v.number()),
   installBackfill: v.optional(
     v.object({
       modelVersion: v.string(),
@@ -988,9 +977,6 @@ const skills = defineTable({
       appliedAt: v.number(),
     }),
   ),
-  stats: statsValidator,
-  createdAt: v.number(),
-  updatedAt: v.number(),
 })
   .index("by_slug", ["slug"])
   .index("by_owner", ["ownerUserId"])
@@ -1081,30 +1067,13 @@ const skillVersions = defineTable({
   finalizationRecovery: v.optional(operationalPublishRetryValidator),
   pendingPublication: v.optional(v.any()),
   fingerprint: v.optional(v.string()),
-  sourceProvenance: v.optional(
-    v.object({
-      kind: v.literal("github"),
-      url: v.string(),
-      repo: v.string(),
-      ref: v.string(),
-      commit: v.string(),
-      path: v.optional(v.string()),
-      importedAt: v.number(),
-    }),
-  ),
+  sourceProvenance: v.optional(skillSourceProvenanceValidator),
   changelog: v.string(),
   changelogSource: v.optional(v.union(v.literal("auto"), v.literal("user"))),
   icon: v.optional(v.string()),
   files: storedFilesValidator,
   skillCardGeneration: v.optional(v.object({ inputHash: v.string(), cardSha256: v.string() })),
-  parsed: v.object({
-    frontmatter: v.record(v.string(), v.any()),
-    metadata: v.optional(v.any()),
-    clawdis: v.optional(v.any()),
-    moltbot: v.optional(v.any()),
-    license: v.optional(v.literal(PLATFORM_SKILL_LICENSE)),
-    presentation: v.optional(skillPresentationValidator),
-  }),
+  parsed: skillParsedMetadataValidator,
   createdBy: v.id("users"),
   createdAt: v.number(),
   softDeletedAt: v.optional(v.number()),
@@ -1174,6 +1143,20 @@ const publishAttemptCheckStateValidator = v.object({
   summary: v.optional(v.string()),
   redactedFindings: v.optional(v.array(v.string())),
 });
+
+const readyDiscoveryPosition = v.object({
+  createdAt: v.number(),
+  creationTime: v.number(),
+  id: v.id("publishAttempts"),
+});
+const publishFinalizationCursors = defineTable({
+  scope: v.string(),
+  after: readyDiscoveryPosition,
+  through: readyDiscoveryPosition,
+  expirationTime: v.number(),
+})
+  .index("by_scope", ["scope"])
+  .index("by_expiration_time", ["expirationTime"]);
 
 const publishAttempts = defineTable({
   kind: v.union(v.literal("skill"), v.literal("package")),
@@ -1327,68 +1310,23 @@ const embeddingSkillMap = defineTable({
 // Lightweight projection of skill docs for search hydration (~800 bytes vs ~3-5KB).
 // Contains exactly the fields needed by toPublicSkill() + isPublicSkillDoc() + isSkillSuspicious().
 const skillSearchDigest = defineTable({
+  ...skillSearchDigestSharedFields,
   skillId: v.id("skills"),
-  slug: v.string(),
   normalizedSlug: v.optional(v.string()),
   normalizedSlugFirstToken: v.optional(v.string()),
-  displayName: v.string(),
   normalizedDisplayName: v.optional(v.string()),
   normalizedDisplayNameFirstToken: v.optional(v.string()),
-  summary: v.optional(v.string()),
-  // Mirrors `skills.icon`. Kept on the digest so card/list hydration paths
-  // can render the icon without reading the full skill row.
-  icon: v.optional(v.string()),
-  ownerUserId: v.id("users"),
-  ownerPublisherId: v.optional(v.id("publishers")),
   ownerHandle: v.optional(v.string()),
   ownerKind: v.optional(v.union(v.literal("user"), v.literal("org"))),
   ownerName: v.optional(v.string()),
   ownerDisplayName: v.optional(v.string()),
   ownerImage: v.optional(v.string()),
-  canonicalSkillId: v.optional(v.id("skills")),
-  forkOf: forkOfValidator,
-  latestVersionId: v.optional(v.id("skillVersions")),
   latestVersionSkillId: v.optional(v.id("skills")),
   // Missing means the rollout backfill has not reached this row. New writes
   // always store an explicit available or unavailable public-version state.
   publicVersion: v.optional(publicBrowseVersionStateValidator),
-  installKind: v.optional(v.literal("github")),
-  githubHasSkillCard: v.optional(v.boolean()),
-  githubCurrentStatus: v.optional(githubSkillCurrentStatusValidator),
-  githubScanStatus: v.optional(githubSkillScanStatusValidator),
-  latestVersionSummary: v.optional(
-    v.object({
-      version: v.string(),
-      createdAt: v.number(),
-      changelog: v.string(),
-      changelogSource: v.optional(v.union(v.literal("auto"), v.literal("user"))),
-      description: v.optional(v.string()),
-      clawdis: v.optional(v.any()),
-    }),
-  ),
-  tags: v.record(v.string(), v.id("skillVersions")),
-  categories: v.optional(v.array(v.string())),
-  topics: v.optional(v.array(v.string())),
-  badges: badgesValidator,
-  stats: statsValidator,
-  statsDownloads: v.optional(v.number()),
-  statsStars: v.optional(v.number()),
-  statsInstallsCurrent: v.optional(v.number()),
-  statsInstallsAllTime: v.optional(v.number()),
-  statsSkillsShInstalls: v.optional(v.number()),
-  statsGithubStars: v.optional(v.number()),
   recommendedScore: v.optional(v.number()),
   recommendedScoreVersion: v.optional(v.number()),
-  softDeletedAt: v.optional(v.number()),
-  moderationStatus: moderationStatusValidator,
-  moderationFlags: v.optional(v.array(v.string())),
-  moderationVerdict: v.optional(
-    v.union(v.literal("clean"), v.literal("suspicious"), v.literal("malicious")),
-  ),
-  moderationReason: v.optional(v.string()),
-  isSuspicious: v.optional(v.boolean()),
-  createdAt: v.number(),
-  updatedAt: v.number(),
 })
   .index("by_skill", ["skillId"])
   .index("by_active_updated", ["softDeletedAt", "updatedAt"])
@@ -1598,6 +1536,7 @@ const skillTopicSearchDigest = defineTable({
   ]);
 
 const packages = defineTable({
+  templateRankIndexed: v.optional(v.literal(true)),
   name: v.string(),
   normalizedName: v.string(),
   displayName: v.string(),
@@ -1677,6 +1616,7 @@ const packages = defineTable({
     "stats.installs",
     "updatedAt",
   ])
+  .index("by_family_rank_coverage", ["family", "templateRankIndexed", "softDeletedAt"])
   .index("by_family_updated", ["family", "updatedAt"])
   .index("by_family_channel_updated", ["family", "channel", "updatedAt"])
   .index("by_family_official_updated", ["family", "isOfficial", "updatedAt"])
@@ -1771,29 +1711,13 @@ const packageReleases = defineTable({
   extractedPackageJson: v.optional(v.any()),
   extractedPluginManifest: v.optional(v.any()),
   normalizedBundleManifest: v.optional(v.any()),
+  bundleManifestFormat: bundleManifestFormatValidator,
   manifestSearchTerms: v.optional(v.array(v.string())),
   pluginManifestSummary: v.optional(pluginManifestSummaryValidator),
   categoryClassification: v.optional(pluginCategoryClassificationValidator),
   // Preserve published releases and immutable archive lineage; expose templateManifestSummary on the wire.
   clawManifestSummary: v.optional(clawManifestSummaryValidator),
-  templateInventory: v.optional(
-    v.array(
-      v.union(
-        v.object({
-          kind: v.union(v.literal("skill"), v.literal("plugin")),
-          source: v.literal("clawhub"),
-          ref: v.string(),
-          version: v.string(),
-        }),
-        v.object({
-          kind: v.union(v.literal("skill"), v.literal("plugin")),
-          source: v.literal("bundled"),
-          path: v.string(),
-          name: v.optional(v.string()),
-        }),
-      ),
-    ),
-  ),
+  templateInventory: packageTemplateInventoryValidator,
   compatibility: packageCompatibilityValidator,
   runtimeId: v.optional(v.string()),
   sourceRepo: v.optional(v.string()),
@@ -1861,26 +1785,7 @@ const pluginCategoryRefreshes = defineTable({
   .index("by_status", ["status"]);
 
 const catalogClassificationResults = defineTable({
-  targetKind: v.union(v.literal("skill"), v.literal("plugin")),
-  skillId: v.optional(v.id("skills")),
-  packageId: v.optional(v.id("packages")),
-  skillVersionId: v.optional(v.id("skillVersions")),
-  packageReleaseId: v.optional(v.id("packageReleases")),
-  categories: v.array(v.string()),
-  topics: v.array(v.string()),
-  categoryCandidates: v.array(catalogCategoryCandidateValidator),
-  topicCandidates: v.array(catalogTopicCandidateValidator),
-  categoryCandidateCount: v.number(),
-  topicCandidateCount: v.number(),
-  categoryConfidence: catalogClassificationConfidenceValidator,
-  topicConfidence: catalogClassificationConfidenceValidator,
-  categoryNeedsReview: v.boolean(),
-  topicNeedsReview: v.boolean(),
-  unknownSignals: v.array(v.string()),
-  classifierVersion: v.string(),
-  topicClassifierVersion: v.string(),
-  inputHash: v.string(),
-  topicInputHash: v.string(),
+  ...catalogClassificationResultValidator.fields,
   applyStatus: catalogClassificationApplyStatusValidator,
   error: v.optional(v.string()),
   classifiedAt: v.number(),
@@ -1903,25 +1808,7 @@ const packageInspectorWarnings = defineTable({
   scanSource: v.optional(v.union(v.literal("publish"), v.literal("nightly"))),
   inspectorVersion: v.optional(v.string()),
   targetOpenClawVersion: v.optional(v.string()),
-  code: v.string(),
-  severity: v.optional(v.string()),
-  level: v.optional(v.string()),
-  issueClass: v.optional(v.string()),
-  compatStatus: v.optional(v.string()),
-  deprecated: v.optional(v.boolean()),
-  deprecatedApi: v.optional(v.string()),
-  replacement: v.optional(v.string()),
-  removeAfter: v.optional(v.string()),
-  message: v.string(),
-  evidence: v.optional(v.array(v.string())),
-  authorRemediation: v.optional(
-    v.object({
-      summary: v.string(),
-      docsUrl: v.optional(v.string()),
-    }),
-  ),
-  fixture: v.optional(v.string()),
-  decision: v.optional(v.string()),
+  ...packageInspectorIssueInputValidator.omit("id").fields,
   inspectorFindingId: v.optional(v.string()),
   createdAt: v.number(),
 })
@@ -2110,16 +1997,7 @@ const skillScanRequests = defineTable({
   files: packageFilesValidator,
   fileChunkCount: v.optional(v.number()),
   fileManifestBytes: v.optional(v.number()),
-  parsed: v.optional(
-    v.object({
-      frontmatter: v.record(v.string(), v.any()),
-      metadata: v.optional(v.any()),
-      clawdis: v.optional(v.any()),
-      moltbot: v.optional(v.any()),
-      license: v.optional(v.literal(PLATFORM_SKILL_LICENSE)),
-      presentation: v.optional(skillPresentationValidator),
-    }),
-  ),
+  parsed: v.optional(skillParsedMetadataValidator),
   sha256hash: v.optional(v.string()),
   // Retired VirusTotal / static publish scan results. Historical rows only.
   vtAnalysis: v.optional(vtAnalysisValidator),
@@ -2224,14 +2102,7 @@ const packageLeaderboards = defineTable({
   rangeEndDay: v.number(),
   rangeStartAt: v.optional(v.number()),
   rangeEndAt: v.optional(v.number()),
-  items: v.array(
-    v.object({
-      packageId: v.id("packages"),
-      score: v.number(),
-      installs: v.number(),
-      downloads: v.number(),
-    }),
-  ),
+  items: v.array(packageLeaderboardEntryValidator),
 }).index("by_kind", ["kind", "generatedAt"]);
 
 const packageTrustedPublishers = defineTable({
@@ -2252,41 +2123,8 @@ const packageTrustedPublishers = defineTable({
   .index("by_repository", ["repository", "workflowFilename"]);
 
 const packagePublishTokens = defineTable({
-  packageId: v.id("packages"),
-  version: v.string(),
-  prefix: v.string(),
-  tokenHash: v.string(),
-  provider: v.literal("github-actions"),
-  repository: v.string(),
-  repositoryId: v.string(),
-  repositoryOwner: v.string(),
-  repositoryOwnerId: v.string(),
-  workflowFilename: v.string(),
-  environment: v.optional(v.string()),
-  runId: v.string(),
-  runAttempt: v.string(),
-  sha: v.string(),
-  ref: v.string(),
-  refType: v.optional(v.string()),
-  actor: v.optional(v.string()),
-  actorId: v.optional(v.string()),
-  scope: v.optional(v.union(v.literal("upload"), v.literal("publish"))),
-  inventoryDigest: v.optional(v.string()),
-  authorizationVersion: v.optional(v.literal(2)),
-  authorizationRoute: v.optional(v.string()),
-  authorizationTransactionKey: v.optional(v.string()),
-  authorizationKey: v.optional(v.string()),
-  authorizationArtifactId: v.optional(v.string()),
-  authorizationArtifactDigest: v.optional(v.string()),
-  trustedToolingIdentityJson: v.optional(v.string()),
-  candidateRepository: v.optional(v.string()),
-  candidateSha: v.optional(v.string()),
-  parentRepository: v.optional(v.string()),
-  parentWorkflow: v.optional(v.string()),
-  parentRunId: v.optional(v.string()),
-  parentRunAttempt: v.optional(v.string()),
+  ...packagePublishTokenFields,
   consumedAt: v.optional(v.number()),
-  expiresAt: v.number(),
   lastUsedAt: v.optional(v.number()),
   revokedAt: v.optional(v.number()),
   createdAt: v.number(),
@@ -2294,6 +2132,20 @@ const packagePublishTokens = defineTable({
   .index("by_hash", ["tokenHash"])
   .index("by_package", ["packageId", "version", "createdAt"])
   .index("by_package_revoked_created", ["packageId", "revokedAt", "createdAt"]);
+
+const pluginPortalUploads = defineTable({
+  userId: v.id("users"),
+  reference: v.string(),
+  format: pluginPortalFormat,
+  size: v.number(),
+  sha256: v.string(),
+  contentType: v.string(),
+  expirationTime: v.number(),
+  storageId: v.optional(v.id("_storage")),
+  target: v.optional(v.string()),
+  claimUntil: v.optional(v.number()),
+  receipt: v.optional(pluginPortalReceipt),
+});
 
 const packagePublishUploadTickets = defineTable({
   kind: v.union(v.literal("user"), v.literal("github-actions")),
@@ -2306,7 +2158,7 @@ const packagePublishUploadTickets = defineTable({
   storageId: v.optional(v.id("_storage")),
 }).index("by_publish_token", ["publishTokenId"]);
 
-const packageSearchDigest = defineTable({
+const packageSearchDigestSharedFields = {
   packageId: v.id("packages"),
   name: v.string(),
   normalizedName: v.string(),
@@ -2325,7 +2177,6 @@ const packageSearchDigest = defineTable({
   categories: v.optional(v.array(v.string())),
   topics: v.optional(v.array(v.string())),
   pluginCategoryTags: v.optional(v.array(v.string())),
-  manifestSearchTerms: v.optional(v.array(v.string())),
   verificationTier: v.optional(packageVerificationTierValidator),
   stats: v.optional(packageStatsValidator),
   recommendedScore: v.optional(v.number()),
@@ -2334,7 +2185,18 @@ const packageSearchDigest = defineTable({
   softDeletedAt: v.optional(v.number()),
   createdAt: v.number(),
   updatedAt: v.number(),
+};
+
+// Monotone, never-reused handles for frozen ranked pages; not credentials or package IDs.
+const templateRankSequence = defineTable({ high: v.number() });
+
+const packageSearchDigest = defineTable({
+  ...packageSearchDigestSharedFields,
+  templateRankTicket: v.optional(v.number()),
+  templateFeaturedAt: v.optional(v.number()),
+  manifestSearchTerms: v.optional(v.array(v.string())),
 })
+  .index("by_template_rank_ticket", ["templateRankTicket"])
   .index("by_package", ["packageId"])
   .index("by_active_updated", ["softDeletedAt", "updatedAt"])
   .index("by_active_channel_updated", ["softDeletedAt", "channel", "updatedAt"])
@@ -2372,33 +2234,8 @@ const packageSearchDigest = defineTable({
   });
 
 const packageTopicSearchDigest = defineTable({
-  packageId: v.id("packages"),
-  name: v.string(),
-  normalizedName: v.string(),
-  displayName: v.string(),
-  family: packageFamilyValidator,
-  channel: packageChannelValidator,
-  isOfficial: v.boolean(),
-  ownerUserId: v.id("users"),
-  ownerPublisherId: v.optional(v.id("publishers")),
-  ownerHandle: v.optional(v.string()),
-  ownerKind: v.optional(v.union(v.literal("user"), v.literal("org"))),
-  summary: v.optional(v.string()),
-  icon: v.optional(v.string()),
-  latestVersion: v.optional(v.string()),
-  runtimeId: v.optional(v.string()),
-  categories: v.optional(v.array(v.string())),
-  topics: v.optional(v.array(v.string())),
-  pluginCategoryTags: v.optional(v.array(v.string())),
+  ...packageSearchDigestSharedFields,
   topic: v.string(),
-  verificationTier: v.optional(packageVerificationTierValidator),
-  stats: v.optional(packageStatsValidator),
-  recommendedScore: v.optional(v.number()),
-  recommendedScoreVersion: v.optional(v.number()),
-  scanStatus: packageScanStatusValidator,
-  softDeletedAt: v.optional(v.number()),
-  createdAt: v.number(),
-  updatedAt: v.number(),
 })
   .index("by_package", ["packageId", "topic"])
   .index("by_active_topic_updated", ["softDeletedAt", "topic", "updatedAt"])
@@ -2504,33 +2341,8 @@ const packageTopicSearchDigest = defineTable({
   ]);
 
 const packagePluginCategorySearchDigest = defineTable({
-  packageId: v.id("packages"),
-  name: v.string(),
-  normalizedName: v.string(),
-  displayName: v.string(),
-  family: packageFamilyValidator,
-  channel: packageChannelValidator,
-  isOfficial: v.boolean(),
-  ownerUserId: v.id("users"),
-  ownerPublisherId: v.optional(v.id("publishers")),
-  ownerHandle: v.optional(v.string()),
-  ownerKind: v.optional(v.union(v.literal("user"), v.literal("org"))),
-  summary: v.optional(v.string()),
-  icon: v.optional(v.string()),
-  latestVersion: v.optional(v.string()),
-  runtimeId: v.optional(v.string()),
-  categories: v.optional(v.array(v.string())),
-  topics: v.optional(v.array(v.string())),
-  pluginCategoryTags: v.optional(v.array(v.string())),
+  ...packageSearchDigestSharedFields,
   pluginCategory: v.string(),
-  verificationTier: v.optional(packageVerificationTierValidator),
-  stats: v.optional(packageStatsValidator),
-  recommendedScore: v.optional(v.number()),
-  recommendedScoreVersion: v.optional(v.number()),
-  scanStatus: packageScanStatusValidator,
-  softDeletedAt: v.optional(v.number()),
-  createdAt: v.number(),
-  updatedAt: v.number(),
 })
   .index("by_package", ["packageId", "pluginCategory"])
   .index("by_active_category_downloads_name", [
@@ -2739,14 +2551,7 @@ const skillLeaderboards = defineTable({
   generatedAt: v.number(),
   rangeStartDay: v.number(),
   rangeEndDay: v.number(),
-  items: v.array(
-    v.object({
-      skillId: v.id("skills"),
-      score: v.number(),
-      installs: v.number(),
-      downloads: v.number(),
-    }),
-  ),
+  items: v.array(skillLeaderboardEntryValidator),
 }).index("by_kind", ["kind", "generatedAt"]);
 
 const skillStatBackfillState = defineTable({
@@ -3488,34 +3293,11 @@ const skillsShMirrorSourcePages = defineTable({
   contentHash: v.string(),
   sourceBytes: v.number(),
   serializedBytes: v.number(),
-  rows: v.array(
-    v.object({
-      id: v.string(),
-      installUrl: v.union(v.string(), v.null()),
-      installs: v.number(),
-      name: v.string(),
-      slug: v.string(),
-      source: v.string(),
-      sourceType: v.string(),
-      url: v.string(),
-    }),
-  ),
+  rows: v.array(skillsShMirrorSourceRowValidator),
   createdAt: v.number(),
 })
   .index("by_snapshot_hash_and_page", ["snapshotHash", "page"])
   .index("by_source_view_and_page_and_created_at", ["sourceView", "page", "createdAt"]);
-
-const skillsShMirrorUpstreamScannerValidator = v.object({
-  status: v.string(),
-  sourceCheckedAt: v.optional(v.string()),
-  sourceUrl: v.optional(v.string()),
-});
-
-const skillsShMirrorClassificationConfidenceValidator = v.union(
-  v.literal("high"),
-  v.literal("medium"),
-  v.literal("low"),
-);
 
 const skillsShMirrorClaimStatusValidator = v.union(
   v.literal("pending"),
@@ -3524,45 +3306,18 @@ const skillsShMirrorClaimStatusValidator = v.union(
 );
 
 const skillsShMirrorDigests = defineTable({
-  externalId: v.string(),
-  sourceType: v.union(v.literal("github"), v.literal("well-known")),
-  upstreamSourceType: v.optional(v.string()),
-  owner: v.optional(v.string()),
-  repo: v.optional(v.string()),
-  sourceHost: v.optional(v.string()),
-  slug: v.string(),
+  ...skillsShMirrorStoredRowValidator.fields,
   normalizedSlug: v.string(),
   normalizedSlugFirstToken: v.string(),
-  displayName: v.string(),
   normalizedDisplayName: v.string(),
   normalizedDisplayNameFirstToken: v.string(),
   searchSummary: v.optional(v.string()),
   searchText: v.string(),
-  sourceUrl: v.string(),
-  canonicalRepoUrl: v.optional(v.string()),
-  githubPath: v.optional(v.string()),
-  githubCommit: v.optional(v.string()),
-  sourceContentHash: v.optional(v.string()),
-  upstreamInstalls: v.number(),
   trendingRank: v.optional(v.number()),
   trendingLifetimeInstalls: v.optional(v.number()),
   trendingObservedAt: v.optional(v.number()),
   trendingSnapshotId: v.optional(v.string()),
   trendingObservedRunId: v.optional(v.id("skillsShMirrorRuns")),
-  upstreamScanners: v.object({
-    genAgentTrustHub: skillsShMirrorUpstreamScannerValidator,
-    socket: skillsShMirrorUpstreamScannerValidator,
-    snyk: skillsShMirrorUpstreamScannerValidator,
-  }),
-  inferredCategories: v.optional(v.array(v.string())),
-  inferredTopics: v.optional(v.array(v.string())),
-  inferredCategoryConfidence: v.optional(skillsShMirrorClassificationConfidenceValidator),
-  inferredTopicConfidence: v.optional(skillsShMirrorClassificationConfidenceValidator),
-  inferredClassifierVersion: v.optional(v.string()),
-  inferredTopicClassifierVersion: v.optional(v.string()),
-  inferredInputHash: v.optional(v.string()),
-  inferredTopicInputHash: v.optional(v.string()),
-  inferredAt: v.optional(v.number()),
   sourceFreshnessStatus: v.union(v.literal("observed-only"), v.literal("stale")),
   staleQuarantineReason: v.optional(v.string()),
   detailStatus: v.union(v.literal("available"), v.literal("missing")),
@@ -3654,13 +3409,7 @@ const skillsShMirrorDigests = defineTable({
 const skillsShMirrorDetails = defineTable({
   externalId: v.string(),
   digestId: v.id("skillsShMirrorDigests"),
-  contentKind: v.union(v.literal("skill-md"), v.literal("readme")),
-  path: v.string(),
-  content: v.string(),
-  contentBytes: v.number(),
-  sourceBytes: v.number(),
-  sourceFileCount: v.number(),
-  truncated: v.boolean(),
+  ...skillsShMirrorDetailValidator.fields,
   sourceContentHash: v.optional(v.string()),
   sourceSnapshotId: v.string(),
   lastObservedRunId: v.id("skillsShMirrorRuns"),
@@ -3824,27 +3573,11 @@ const publisherAbuseTemporalScanSamples = defineTable({
   .index("by_run_id_and_excess7_downloads", ["runId", "excess7Downloads"])
   .index("by_expiration_time", ["expirationTime"]);
 
+// Historical scan rows can omit fields required by newly computed scores.
 const publisherAbuseTemporalScanScoreValidator = v.object({
-  spike: v.boolean(),
-  sustained: v.boolean(),
-  nearConversion: v.boolean(),
-  pressure: v.number(),
-  recent7Downloads: v.number(),
-  recent7Installs: v.number(),
-  previous30Downloads: v.number(),
-  baseline7Downloads: v.number(),
-  spikeMultiplier: v.number(),
+  ...publisherAbuseTemporalScoreValidator.fields,
   expected7Downloads: v.optional(v.number()),
   excess7Downloads: v.optional(v.number()),
-  recent30Downloads: v.number(),
-  recent30Installs: v.number(),
-  downloadInstallRatio30: v.number(),
-  downloads30dCohortBand: v.optional(v.union(v.literal("p95"), v.literal("p99"))),
-  spikeMultiplierCohortBand: v.optional(v.union(v.literal("p95"), v.literal("p99"))),
-  excess7DownloadsCohortBand: v.optional(v.union(v.literal("p95"), v.literal("p99"))),
-  downloads30dVsPeerP95: v.optional(v.number()),
-  spikeMultiplierVsPeerP95: v.optional(v.number()),
-  excess7DownloadsVsPeerP95: v.optional(v.number()),
   sustainedDaysAboveThreshold: v.optional(v.number()),
   sustainedWindowDays: v.optional(v.number()),
   sustainedDailyDownloadThreshold: v.optional(v.number()),
@@ -3852,17 +3585,6 @@ const publisherAbuseTemporalScanScoreValidator = v.object({
   sustainedWindowDownloads: v.optional(v.number()),
   sustainedWindowInstalls: v.optional(v.number()),
   sustainedDailyDownloads: v.optional(v.array(v.number())),
-  installDownloadRatio7: v.number(),
-  installDownloadRatio30: v.number(),
-  installDownloadExcessZScore7: v.number(),
-  installDownloadExcessZScore30: v.number(),
-  spikeWindowStartDay: v.optional(v.number()),
-  spikeWindowEndDay: v.optional(v.number()),
-  sustainedWindowStartDay: v.optional(v.number()),
-  sustainedWindowEndDay: v.optional(v.number()),
-  nearConversionWindowStartDay: v.optional(v.number()),
-  nearConversionWindowEndDay: v.optional(v.number()),
-  reasonCodes: v.array(v.string()),
 });
 
 const publisherAbuseTemporalScanCandidates = defineTable({
@@ -4080,20 +3802,7 @@ const publisherAbuseSignals = defineTable({
   sustainedWindowDownloads: v.optional(v.number()),
   sustainedWindowInstalls: v.optional(v.number()),
   reasonCodes: v.optional(v.array(v.string())),
-  portfolioEvidence: v.optional(
-    v.object({
-      skillCount: v.number(),
-      publisherSkillCount: v.number(),
-      allPublisherSkills: v.boolean(),
-      correlationFloor: v.number(),
-      correlationMedian: v.number(),
-      peak7DownloadsMin: v.number(),
-      peak7DownloadsMax: v.number(),
-      catalogCoverage: v.number(),
-      windowStartDay: v.number(),
-      windowEndDay: v.number(),
-    }),
-  ),
+  portfolioEvidence: v.optional(publisherAbusePortfolioEvidenceValidator),
   // The workflow is retired, but production rows keep this data until a
   // separately approved migration exports or removes it.
   reviewStatus: v.optional(publisherAbuseSignalReviewStatusValidator),
@@ -4461,7 +4170,11 @@ const searchReportRuns = defineTable({
   request: reportRequest,
   requestKey: v.string(),
   sourceRevision: v.string(),
-  reportVersion: v.union(v.literal("search-report-v1"), v.literal("search-report-v2")),
+  reportVersion: v.union(
+    v.literal("search-report-v1"),
+    v.literal("search-report-v2"),
+    v.literal("search-report-v3"),
+  ),
   refreshOf: v.optional(v.id("searchReportRuns")),
   workId: v.optional(v.string()),
   requestedAt: v.number(),
@@ -4534,14 +4247,18 @@ export default defineSchema({
   packageTrustedPublishers,
   packagePublishTokens,
   packagePublishUploadTickets,
+  pluginPortalUploads,
   packageBadges,
   featuredSelections,
   packageSearchDigest,
+  templateRankSequence,
+  templateDisplaySnapshots,
   packageTopicSearchDigest,
   packagePluginCategorySearchDigest,
   skillVersions,
   skillPresentationAssets,
   publishAttempts,
+  publishFinalizationCursors,
   skillVersionFingerprints,
   skillBadges,
   skillEmbeddings,

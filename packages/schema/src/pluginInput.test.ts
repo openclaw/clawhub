@@ -20,14 +20,24 @@ describe.each([
     ).toThrow("does not match");
   });
 
-  it("requires one supported bundle marker and an explicit known family", () => {
-    for (const paths of [
-      [],
-      ["openclaw.plugin.json"],
-      ["plugin.json"],
-      PLUGIN_BUNDLE_MANIFESTS.map((marker) => marker.path),
-    ]) {
-      expect(() => select({ family: "bundle-plugin", paths })).toThrow("exactly one supported");
+  it("uses OpenClaw's host precedence regardless of the order of the uploaded files", () => {
+    const claude = ".claude-plugin/plugin.json";
+    const codex = ".codex-plugin/plugin.json";
+    const cursor = ".cursor-plugin/plugin.json";
+    const paths = [claude, cursor, codex, "skills/a/SKILL.md"];
+    expect(select({ family: "bundle-plugin", paths })).toEqual({ path: codex, format: "codex" });
+    expect(select({ family: "bundle-plugin", paths: [claude, cursor] })).toEqual({
+      path: cursor,
+      format: "cursor",
+    });
+    expect(() => select({ family: "bundle-plugin", paths, bundleFormat: "claude" })).toThrow(
+      "does not match",
+    );
+  });
+
+  it("requires a supported bundle marker and an explicit known family", () => {
+    for (const paths of [[], ["openclaw.plugin.json"], ["plugin.json"]]) {
+      expect(() => select({ family: "bundle-plugin", paths })).toThrow("supported bundle manifest");
     }
     expect(() => select({ family: "unknown", paths: ["openclaw.plugin.json"] })).toThrow(
       "Unsupported",

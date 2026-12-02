@@ -14,6 +14,7 @@ type DownloadSummary = {
   downloadsAllTime: number | null;
   countingPaused: boolean;
   refreshInProgress?: boolean;
+  refreshExpiresAt?: number | null;
   staleAfterAt?: number | null;
   lastError?: string | null;
   counterLagNote?: string;
@@ -28,7 +29,8 @@ export function DownloadsPage() {
   const convex = useConvex();
   const requestRefresh = useMutation(api.downloadAnalytics.refresh);
   const [summary, setSummary] = useState<DownloadSummary | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [now, setNow] = useState(Date.now);
 
@@ -40,13 +42,15 @@ export function DownloadsPage() {
         .then((value) => {
           if (active) {
             setSummary(value);
-            setError(null);
+            setSummaryError(null);
             setNow(Date.now());
           }
         })
         .catch(() => {
           if (active)
-            setError("Could not load the download summary. Retry or check your admin access.");
+            setSummaryError(
+              "Could not load the download summary. Retry or check your admin access.",
+            );
         });
     };
     read();
@@ -59,12 +63,15 @@ export function DownloadsPage() {
 
   const refresh = async () => {
     setRefreshing(true);
-    setError(null);
+    setRefreshError(null);
     try {
       setSummary(await requestRefresh({}));
+      setSummaryError(null);
       setNow(Date.now());
     } catch {
-      setError("Could not refresh the download summary. The last available numbers are unchanged.");
+      setRefreshError(
+        "Could not refresh the download summary. The last available numbers are unchanged.",
+      );
     } finally {
       setRefreshing(false);
     }
@@ -73,7 +80,11 @@ export function DownloadsPage() {
   const stale =
     summary?.generatedAt != null &&
     now > (summary.staleAfterAt ?? summary.generatedAt + 30 * 60_000);
-  const refreshRequested = summary?.refreshInProgress;
+  // The server allows a retry once the build expires, even if it has not cleared it yet.
+  const refreshInProgress =
+    summary?.refreshInProgress &&
+    (summary.refreshExpiresAt == null || now < summary.refreshExpiresAt);
+  const refreshDisabled = refreshing || refreshInProgress;
   const count = (value: number | null | undefined) =>
     ready && value != null ? numbers.format(value) : "—";
 
@@ -86,13 +97,22 @@ export function DownloadsPage() {
             Recorded downloads across public, undeleted Templates.
           </p>
         </div>
-        <Button variant="outline" disabled={refreshing} onClick={() => void refresh()}>
-          {refreshing ? "Requesting refresh…" : "Refresh summary"}
+        <Button variant="outline" disabled={refreshDisabled} onClick={() => void refresh()}>
+          {refreshing
+            ? "Requesting refresh…"
+            : refreshInProgress
+              ? "Refresh in progress…"
+              : "Refresh summary"}
         </Button>
       </header>
-      {error ? (
+      {refreshError ? (
         <p role="alert" className="text-destructive">
-          {error}
+          {refreshError}
+        </p>
+      ) : null}
+      {summaryError ? (
+        <p role="alert" className="text-destructive">
+          {summaryError}
         </p>
       ) : null}
       {summary?.lastError ? <p role="alert">{summary.lastError}</p> : null}
@@ -103,7 +123,7 @@ export function DownloadsPage() {
           </p>
         </Card>
       ) : null}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2" aria-busy={!summary && !error}>
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2" aria-busy={!summary && !summaryError}>
         <Card>
           <h2 className="text-sm text-muted-foreground">Past 24 hours</h2>
           <p className="text-4xl font-semibold tabular-nums">{count(summary?.downloadsLast24h)}</p>
@@ -121,10 +141,11 @@ export function DownloadsPage() {
       </div>
       <Card>
         <h2 className="text-base font-semibold">Summary freshness</h2>
-        {!summary && !error ? <p role="status">Loading summary…</p> : null}
+        {!summary && !summaryError ? <p role="status">Loading summary…</p> : null}
         {summary?.status === "pending" ? (
           <p role="status">
-            The first summary is not ready. Request a refresh or wait for the next scheduled run.
+            The first summary is not ready.
+            {refreshDisabled ? null : " Request a refresh or wait for the next scheduled run."}
           </p>
         ) : null}
         {summary?.generatedAt != null ? (
@@ -142,12 +163,13 @@ export function DownloadsPage() {
         ) : null}
         {stale ? (
           <p role="status">
-            This summary is older than 30 minutes. Request a refresh to update it.
+            This summary is older than 30 minutes.
+            {refreshDisabled ? null : " Request a refresh to update it."}
           </p>
         ) : null}
-        {refreshRequested ? (
+        {refreshInProgress ? (
           <p role="status">
-            Refresh requested. Background processing may take a few minutes; this page checks for
+            Refresh in progress. Background processing may take a few minutes; this page checks for
             updates automatically.
           </p>
         ) : null}

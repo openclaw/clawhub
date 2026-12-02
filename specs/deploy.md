@@ -99,6 +99,65 @@ Production deploy notes:
 - Required `Production` environment secret: `CONVEX_DEPLOY_KEY`.
 - Optional `Production` environment secret: `PLAYWRIGHT_AUTH_STORAGE_STATE_JSON` for authenticated smoke coverage.
 
+### Permanent Test deploys
+
+Permanent Test is the non-production deployment `academic-chihuahua-392`, the
+GitHub `Test` environment, and the stable Vercel alias in that environment's
+`SITE_URL`. It deploys from the `next` branch through `deploy-test.yml`.
+Merging to `main` does not deploy Test, and pull requests do not deploy it.
+Production still deploys only from `main` through the manual `deploy.yml`; the
+two workflows share no trigger, environment, or concurrency group.
+
+- Pushing `next` starts CI and Deploy Test at that commit. Deploy Test waits up
+  to 30 minutes for the successful CI push run of the same commit, confirms
+  `next` has not advanced, then deploys the backend and the frontend.
+- A manual dispatch deploys the current `next` head without waiting for CI. It
+  is the operator override, for example after a transient deploy failure:
+
+  ```bash
+  next_sha="$(git ls-remote origin refs/heads/next | awk '{print $1}')"
+  gh workflow run deploy-test.yml --repo openclaw/clawhub --ref next \
+    -f expected_sha="$next_sha"
+  ```
+
+- Both paths refuse any ref other than `next`, and any commit other than the
+  current `next` head. A push that a newer push has superseded fails at the
+  revision step instead of deploying an older commit.
+- A push runs the workflow file from `next`, so `next` must contain this
+  workflow and the CI trigger for `next`. Create `next` from a `main` commit
+  that has both.
+- The deploy order is unchanged: set both external-skill rollout modes to
+  `test`, deploy Convex, stamp `APP_BUILD_SHA` and `APP_DEPLOYED_AT`, verify the
+  contract and rollout capabilities, apply the additive `seed:test` fixtures,
+  deploy an unpromoted Vercel candidate, smoke its API and UI, assign the stable
+  alias, and verify the stable URL.
+- Deploy Test and `Reserve Test` share the `deploy-test` concurrency group, so a
+  reservation still holds back a Test deploy.
+
+One-time configuration: follow the OpenClaw ID staging branch policy. Protect
+`next` against deletion and non-fast-forward updates before granting it access
+to the GitHub `Test` environment. Ordinary repository writers can push; there
+is no separate deploy team. Writers can change the workflow that uses Test
+credentials, so this policy applies to Test only. Keep `main` permitted: the
+Test workers, `Reserve Test`, `Preview Proof`, and the Test template canary
+run from `main` in that environment.
+
+Because Test no longer tracks `main`, automation that runs from `main` against
+Test has these limits:
+
+- The Test security-scan and pre-publication workers run the worker code on
+  `main` against the backend deployed from `next`. They check the deployment
+  and its environment marker, not its commit.
+- `test-template-canary-prepublication.yml` requires the Test backend commit to
+  equal the `main` commit it runs from. It fails closed unless `next` is at that
+  exact commit and deployed.
+- A production release does not require a Deploy Test run for the selected
+  `main` SHA. Leave `next` unchanged and follow the
+  [production release skill](../.agents/skills/clawhub-production-release/SKILL.md)
+  for authorization, validation, and live verification.
+- The CLAW-563, 577, 583, 589, and 590 proof jobs in `deploy-test.yml` are
+  retired. Their branches are merged and deleted, and the jobs cannot run.
+
 ### Staging branch deploys
 
 Pushing `staging` starts the same CI as `main` and a separate staging deploy
@@ -273,7 +332,9 @@ receipt because their recipe is unknown. Activated workers certify reuse only
 after a successful generation with the current semantic inputs. Deploying source
 does not itself prove the configured model is available to worker credentials.
 
-Before changing the worker model, dispatch `Skill Card Worker` at the candidate
+Automatic Skill Card generation is off. Security scans still run and publish their verdicts; completing a scan must not queue a card. Disabling generation does not delete prior cards, existing archives or queued history. The GitHub workflow has no automatic triggers.
+
+If the workflow is deliberately re-enabled for a worker model change, dispatch `Skill Card Worker` at the candidate
 ref with `fixture-only=true`. This generates one benign card with the Production
 OpenAI credential and the real renderer. It does not receive Convex credentials
 or claim production jobs; the regular drain shards are excluded from that run.
