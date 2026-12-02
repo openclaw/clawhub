@@ -33,6 +33,7 @@ import { Container } from "../../components/layout/Container";
 import "./-plugin-catalog-detail.css";
 import { MarketplaceIcon } from "../../components/MarketplaceIcon";
 import { OfficialBadge } from "../../components/OfficialBadge";
+import { OpenClawInstall } from "../../components/OpenClawInstall";
 import { PluginCatalogOverview } from "../../components/PluginCatalogOverview";
 import { PluginCatalogRail } from "../../components/PluginCatalogRail";
 import {
@@ -849,16 +850,12 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
   const cliInstallTarget =
     isPlugin && !installTarget.includes("/") ? `${installTarget}@latest` : installTarget;
   const installCommand = `openclaw ${isPlugin ? "plugins" : "skills"} install ${isPlugin ? "clawhub:" : ""}${cliInstallTarget}`;
-  const installCommandCard = (
+  const canInstallInDesktop = isPlugin && Boolean(pkg.latestVersion) && !isDownloadBlocked;
+  const fallbackInstallCard = !canInstallInDesktop && !isDownloadBlocked && (
     <InstallCommandCard
       cliCommand={installCommand}
       prompt={formatOpenClawPrompt(installTarget, isPlugin ? "package" : "skill")}
       cliCopyAriaLabel={isPlugin ? "Copy plugin install command" : "Copy skill install command"}
-      desktopInstall={
-        isPlugin && pkg.latestVersion && !isDownloadBlocked
-          ? { family: "plugins", name: pkg.name }
-          : undefined
-      }
     />
   );
 
@@ -1145,6 +1142,11 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
           />
         }
         title={title}
+        headerAction={
+          canInstallInDesktop && (
+            <OpenClawInstall family="plugins" name={pkg.name} cliCommand={installCommand} />
+          )
+        }
         publisher={
           heroCreatorPublisher || publisherHandle || showOfficialBadge ? (
             <>
@@ -1172,7 +1174,7 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
         }
         sidebar={
           <>
-            {!isDownloadBlocked && installCommandCard}
+            {fallbackInstallCard}
             <PluginCatalogRail
               releaseDetails={
                 <PluginPackageDetails

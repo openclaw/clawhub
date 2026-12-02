@@ -154,6 +154,19 @@ function getInstallCard() {
   return within(screen.getByRole("complementary")).getByRole("article", { name: "Install" });
 }
 
+function getPluginHeader() {
+  return within(screen.getByRole("heading", { level: 1 }).closest("header")!);
+}
+
+function getInstallMenuTrigger() {
+  return getPluginHeader().getByRole("button", { name: "More install options" });
+}
+
+function openInstallMenu() {
+  fireEvent.keyDown(getInstallMenuTrigger(), { key: "ArrowDown" });
+  return within(screen.getByRole("menu")).getByRole("menuitem", { name: "Copy CLI command" });
+}
+
 function openVersions(name: string | RegExp = /^View releases?\b/) {
   const metadata = screen.getByRole("group", { name: "Plugin metadata" });
   fireEvent.click(within(metadata).getByRole("button", { name }));
@@ -252,7 +265,7 @@ describe("plugin detail route", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows Desktop first and a CLI fallback inline for published plugins", async () => {
+  it("offers the desktop link and a separate keyboard-accessible install menu in the plugin header", async () => {
     loaderDataMock.detail.package = {
       ...loaderDataMock.detail.package!,
       name: "@owner/scoped-plugin",
@@ -261,32 +274,36 @@ describe("plugin detail route", () => {
 
     render(<DetailPage />);
 
-    const card = getInstallCard();
-    expect(screen.queryByRole("dialog")).toBeNull();
-    const options = within(card).getByRole("group", { name: "Install option" });
-    expect(
-      within(options)
-        .getAllByRole("button")
-        .map((button) => button.textContent),
-    ).toEqual(["Desktop", "CLI"]);
-    expect(within(card).getByRole("button", { name: "Desktop", pressed: true })).toBeTruthy();
-    expect(
-      within(card).getByRole("link", { name: "Install in OpenClaw" }).getAttribute("href"),
-    ).toBe("openclaw://plugins/install?name=%40owner%2Fscoped-plugin");
-    expect(screen.queryByRole("dialog")).toBeNull();
+    const header = getPluginHeader();
+    const install = header.getByRole("link", {
+      name: "Install in OpenClaw",
+      description: "Requires OpenClaw desktop app",
+    });
+    expect(install.getAttribute("href")).toBe(
+      "openclaw://plugins/install?name=%40owner%2Fscoped-plugin",
+    );
+    expect(header.getByRole("link", { name: "OpenClaw desktop app" }).getAttribute("href")).toBe(
+      "https://openclaw.ai/install",
+    );
+    const trigger = getInstallMenuTrigger();
+    expect(install.contains(trigger)).toBe(false);
+    expect(trigger.getAttribute("aria-haspopup")).toBe("menu");
+    expect(screen.queryByRole("menu")).toBeNull();
+    trigger.focus();
+    const item = openInstallMenu();
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(item, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
-  it("renders one inline install card, the README, and a release button in the metadata rail", async () => {
+  it("keeps the README and release metadata without a duplicate install card", async () => {
     loaderDataMock.detail.package!.latestVersion = "1.0.0";
     loaderDataMock.readme = "Getting started with Demo";
     render(<DetailPage />);
 
-    const heading = screen.getByRole("heading", { level: 1, name: "Demo Plugin" });
-    const hero = heading.closest<HTMLElement>(".catalog-detail__hero");
-    expect(hero?.closest(".catalog-detail")).toBeTruthy();
-    expect(within(hero!).queryByRole("button", { name: /^(?:Add|Install)$/i })).toBeNull();
-    expect(within(hero!).queryByRole("link", { name: /^(?:Add|Install|Download)$/i })).toBeNull();
-    expect(screen.getAllByRole("article", { name: "Install" })).toEqual([getInstallCard()]);
+    expect(screen.queryByRole("article", { name: "Install" })).toBeNull();
     expect(screen.queryByText("Package details")).toBeNull();
     expect(screen.queryByRole("tablist")).toBeNull();
     expect(screen.getByText("Getting started with Demo")).toBeTruthy();
@@ -318,10 +335,8 @@ describe("plugin detail route", () => {
         latestVersion: "1.0.0",
       };
       render(<DetailPage />);
-      const card = getInstallCard();
-      fireEvent.click(within(card).getByRole("button", { name: "Desktop" }));
       expect(
-        within(card).getByRole("link", { name: "Install in OpenClaw" }).getAttribute("href"),
+        getPluginHeader().getByRole("link", { name: "Install in OpenClaw" }).getAttribute("href"),
       ).toBe(href);
     },
   );
@@ -358,6 +373,8 @@ describe("plugin detail route", () => {
         };
       }
       render(<DetailPage />);
+      expect(screen.queryByRole("link", { name: "Install in OpenClaw" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "More install options" })).toBeNull();
       if (state !== "skill") {
         const releaseButton =
           state === "unpublished"
@@ -375,13 +392,16 @@ describe("plugin detail route", () => {
         expect(screen.queryByRole("button", { name: "Install" })).toBeNull();
         expect(screen.queryByRole("button", { name: /Copy plugin install/ })).toBeNull();
         expect(screen.queryByRole("dialog")).toBeNull();
-        expect(screen.queryByRole("link", { name: "Install in OpenClaw" })).toBeNull();
         return;
       }
       const card = getInstallCard();
       expect(within(card).queryByRole("button", { name: "Desktop" })).toBeNull();
-      expect(within(card).queryByRole("link", { name: "Install in OpenClaw" })).toBeNull();
       expect(within(card).getByRole("button", { name: "CLI", pressed: true })).toBeTruthy();
+      expect(
+        within(card).getByRole("button", {
+          name: `Copy ${state === "skill" ? "skill" : "plugin"} install command`,
+        }),
+      ).toBeTruthy();
       fireEvent.click(within(card).getByRole("button", { name: "Prompt" }));
       expect(within(card).getByRole("button", { name: "Prompt", pressed: true })).toBeTruthy();
     },
@@ -400,21 +420,39 @@ describe("plugin detail route", () => {
     async ({ family, name, target }) => {
       const writeText = vi.fn().mockResolvedValue(undefined);
       vi.stubGlobal("navigator", { clipboard: { writeText } });
-      loaderDataMock.detail.package = { ...loaderDataMock.detail.package!, family, name };
+      loaderDataMock.detail.package = {
+        ...loaderDataMock.detail.package!,
+        family,
+        name,
+        latestVersion: "1.0.0",
+      };
 
       render(<DetailPage />);
 
-      const card = getInstallCard();
-      fireEvent.click(within(card).getByRole("button", { name: "CLI" }));
+      const item = openInstallMenu();
       const command = `openclaw plugins install clawhub:${target}`;
-      expect(card.querySelector("pre")?.textContent).toBe(command);
-      expect(within(card).getByRole("button", { name: "CLI" }).getAttribute("aria-pressed")).toBe(
-        "true",
-      );
-      fireEvent.click(within(card).getByRole("button", { name: "Copy plugin install command" }));
-      await waitFor(() => expect(writeText).toHaveBeenCalledWith(command));
+      expect(item.querySelector("code")?.textContent).toBe(command);
+      fireEvent.click(item);
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith("CLI command copied"));
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(command);
+      expect(screen.queryByRole("menu")).toBeNull();
     },
   );
+
+  it("reports a failed CLI copy without claiming success", async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error("Clipboard denied"));
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    loaderDataMock.detail.package!.latestVersion = "1.0.0";
+    render(<DetailPage />);
+
+    fireEvent.click(openInstallMenu());
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Could not copy CLI command"));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(
+      "openclaw plugins install clawhub:demo-plugin@latest",
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+  });
 
   it.each([488, 1280])("preserves the skill command at viewport width %i", async (width) => {
     setViewportWidth(width);
@@ -1938,9 +1976,7 @@ describe("plugin detail route", () => {
     expect(within(dialog).getByText("demo-plugin-1.0.0.tgz")).toBeTruthy();
     expect(within(dialog).getByText("sha512-demo")).toBeTruthy();
     closeDialog();
-    const card = getInstallCard();
-    fireEvent.click(within(card).getByRole("button", { name: "CLI" }));
-    expect(card.querySelector("pre")?.textContent).toBe(
+    expect(openInstallMenu().querySelector("code")?.textContent).toBe(
       "openclaw plugins install clawhub:demo-plugin@latest",
     );
   });
@@ -2062,7 +2098,7 @@ describe("plugin detail route", () => {
     ).toBeNull();
     expect(screen.queryByRole("region", { name: "OpenClaw API updates" })).toBeNull();
     expect(screen.queryByText("API details")).toBeNull();
-    expect(getInstallCard()).toBeTruthy();
+    expect(getPluginHeader().getByRole("link", { name: "Install in OpenClaw" })).toBeTruthy();
     openVersions();
     expect(screen.queryByRole("tab", { name: /Validation/ })).toBeNull();
     expect(screen.queryByText("missing-expected-seam")).toBeNull();

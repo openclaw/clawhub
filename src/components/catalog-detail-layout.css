@@ -104,6 +104,13 @@
   flex: 1 1 0;
   min-width: 0;
 }
+.catalog-detail__header-action {
+  flex: none;
+  width: 190px;
+}
+.catalog-detail__header-action .openclaw-install-button[data-slot="button"] {
+  min-height: 36px;
+}
 .catalog-detail__title-row h1 {
   min-width: 0;
   margin: 0;
@@ -208,6 +215,9 @@
   }
 }
 @container (max-width: 560px) {
+  .catalog-detail__header-action {
+    width: 100%;
+  }
   .catalog-detail__hero {
     flex-wrap: wrap;
     gap: 14px 12px;

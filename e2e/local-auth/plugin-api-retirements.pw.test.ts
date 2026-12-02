@@ -23,7 +23,9 @@ test("retirement notices stay off plugin pages and remain available in the manag
   ]);
   await page.goto("/local/plugins/local-api-retirement-plugin", { waitUntil: "domcontentloaded" });
   await waitForHydration(page);
-  const install = page.getByRole("complementary").getByRole("article", { name: "Install" });
+  const install = page
+    .locator(".catalog-detail header")
+    .getByRole("link", { name: "Install in OpenClaw", exact: true });
   const notice = page.getByRole("region", { name: "OpenClaw API updates" });
   await expect(page.getByRole("heading", { name: "Local API Retirement Example" })).toBeVisible();
   await expect(install).toBeVisible();

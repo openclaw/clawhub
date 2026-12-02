@@ -281,7 +281,7 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
-test("plugin catalog rail keeps browse links and audit reachable at phone and desktop widths", async ({
+test("plugin header install menu and catalog rail stay usable at phone and desktop widths", async ({
   page,
 }) => {
   const errors = trackRuntimeErrors(page);
@@ -290,29 +290,41 @@ test("plugin catalog rail keeps browse links and audit reachable at phone and de
   await waitForHydration(page);
   const detail = page.locator(".catalog-detail");
   const rail = detail.locator("aside");
-  const install = rail.getByRole("article", { name: "Install" });
-  await expect(detail.getByRole("button", { name: /^(Add|Install)$/ })).toHaveCount(0);
+  const header = detail.locator("header").filter({ has: page.getByRole("heading", { level: 1 }) });
+  const install = header.getByRole("link", { name: "Install in OpenClaw" });
+  const more = header.getByRole("button", { name: "More install options" });
+  await expect(install).toHaveAttribute(
+    "href",
+    "openclaw://plugins/install?name=%40openclaw%2Fcodex",
+  );
+  await expect(install).toHaveAccessibleDescription("Requires OpenClaw desktop app");
+  await expect(header.getByRole("link", { name: "OpenClaw desktop app" })).toHaveAttribute(
+    "href",
+    "https://openclaw.ai/install",
+  );
+  await expect(rail.getByRole("article", { name: "Install" })).toHaveCount(0);
   await expect(rail.getByLabel("Categories").getByRole("link").first()).toBeVisible();
   await expect(rail.getByLabel("Topics").getByRole("link").first()).toBeVisible();
-  await expect(install.getByRole("button", { name: "Desktop", pressed: true })).toBeVisible();
   for (const width of [320, 600, 1280]) {
     await page.setViewportSize({ width, height: 900 });
-    await expect(install).toBeVisible();
-    await install.getByRole("button", { name: "Desktop" }).click();
-    const button = install.getByRole("link", { name: "Install in OpenClaw" });
-    await expect(button).toHaveCSS("height", "36px");
-    await install.getByRole("button", { name: "CLI" }).click();
-    await expect(install.locator(".skill-install-command-shell-cli")).toHaveCSS("height", "36px");
-    const command = install.locator("pre code");
+    await expect(install).toBeInViewport();
+    await expect(install).toHaveCSS("background-color", "rgb(209, 60, 60)");
+    await expect(more).toBeInViewport();
+    await more.click();
+    const menu = page.getByRole("menu");
+    const command = menu.getByRole("menuitem", { name: "Copy CLI command" }).locator("code");
+    await expect(command).toBeVisible();
+    await expect(command).toHaveText("openclaw plugins install clawhub:@openclaw/codex");
     await expect(command).toHaveCSS("white-space", "nowrap");
     await expect(command).toHaveCSS("text-overflow", "ellipsis");
-    const verb = command.locator(".skill-install-command-verb");
-    const target = command.locator(".skill-install-command-target");
-    await expect(verb).toHaveCSS("text-overflow", "ellipsis");
-    await expect(target).toHaveCSS("text-overflow", "ellipsis");
-    if (width === 1280) {
-      expect(await verb.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
-    }
+    await expect(menu.getByRole("menuitem")).toHaveAccessibleDescription(
+      "openclaw plugins install clawhub:@openclaw/codex",
+    );
+    const menuBounds = await menu.boundingBox();
+    expect(menuBounds!.x).toBeGreaterThanOrEqual(0);
+    expect(menuBounds!.x + menuBounds!.width).toBeLessThanOrEqual(width + 1);
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
     const main = await detail.locator(".catalog-detail__main").boundingBox();
     const facts = await rail.boundingBox();
     expect(main).not.toBeNull();
