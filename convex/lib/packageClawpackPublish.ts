@@ -103,7 +103,7 @@ async function storeClawPackFile(
 const CLAWPACK_STORE_BATCH_BYTES = 8 * 1024 * 1024;
 const CLAWPACK_STORE_BATCH_FILES = 16;
 
-async function storeClawPackFiles(
+export async function storePackageArchiveFiles(
   ctx: ActionCtx,
   entries: Array<{ path: string; bytes: Uint8Array }>,
   requestStorageIds: Set<Id<"_storage">>,
@@ -164,7 +164,7 @@ export async function buildPackagePublishRequestFromClawPack(
     npmUnpackedSize: parsed.unpackedSize,
     npmFileCount: parsed.fileCount,
   };
-  const files = await storeClawPackFiles(ctx, parsed.entries, requestStorageIds);
+  const files = await storePackageArchiveFiles(ctx, parsed.entries, requestStorageIds);
   return { ...metadata, files, artifact };
 }
 

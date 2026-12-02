@@ -1766,13 +1766,13 @@ Validation highlights:
   [Template packages](./templates.md) for the full manifest contract.
 - Code plugins require `openclaw.plugin.json` with their native `id`. ClawPack
   `.tgz` uploads must contain it at `package/openclaw.plugin.json`.
-- Bundle plugins require exactly one of `.codex-plugin/plugin.json`,
-  `.claude-plugin/plugin.json`, or `.cursor-plugin/plugin.json`, with a non-empty
-  `name`. Their runtime identity is OpenClaw's lowercase, hyphen-normalized name,
+- Bundle plugins require at least one supported host manifest. When several are present,
+  ClawHub selects `.codex-plugin/plugin.json`, then `.cursor-plugin/plugin.json`, then
+  `.claude-plugin/plugin.json`, matching OpenClaw. The selected manifest must have a non-empty
+  `name`. Its runtime identity is OpenClaw's lowercase, hyphen-normalized name,
   never a native envelope, upload hint, or temporary directory name. Path-like,
   control-character, or unidentifiable names are rejected. A supplied bundle
-  `format` or `id` must match the selected manifest. Multiple bundle markers and
-  unknown formats are rejected. Native package entrypoints require `code-plugin`.
+  `format` or `id` must match the selected manifest. Unknown formats are rejected. Native package entrypoints require `code-plugin`.
 - Plugin metadata files are bounded to 256 KiB and must be UTF-8 JSON objects.
   Selecting a manifest does not remove any files from security inspection.
 - Code plugins require `package.json`, source repo metadata, source commit

@@ -3,6 +3,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { DocsLinks } from "clawhub-schema";
 import { getFunctionName } from "convex/server";
+import { unzipSync, zipSync, strToU8 } from "fflate";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -30,7 +31,7 @@ vi.mock("sonner", () => ({
   },
 }));
 
-const generateUploadUrl = vi.fn();
+const beginUpload = vi.fn();
 const publishRelease = vi.fn();
 const generateChangelogPreview = vi.fn();
 const fetchMock = vi.fn();
@@ -42,10 +43,15 @@ const originalFetch = globalThis.fetch;
 
 vi.mock("convex/react", () => ({
   ConvexReactClient: class {},
-  useMutation: () => generateUploadUrl,
+  useMutation: (fn: Parameters<typeof getFunctionName>[0]) => {
+    expect(getFunctionName(fn)).toBe("pluginPortalUploads:begin");
+    return beginUpload;
+  },
   useAction: (fn: unknown) => {
     const name = fn ? getFunctionName(fn as Parameters<typeof getFunctionName>[0]) : "";
-    return name === "packages:generateChangelogPreview" ? generateChangelogPreview : publishRelease;
+    if (name === "packages:generateChangelogPreview") return generateChangelogPreview;
+    expect(name).toBe("pluginPortalUploads:publish");
+    return publishRelease;
   },
   useQuery: (...args: unknown[]) => useQueryMock(...args),
 }));
@@ -107,7 +113,7 @@ function uploadCodePluginPackage(
       ),
     );
   }
-  fireEvent.change(getFileInput(), { target: { files } });
+  fireEvent.change(getFolderInput(), { target: { files } });
 }
 
 function makeVintageAyuMembership(
@@ -125,8 +131,8 @@ function makeVintageAyuMembership(
   };
 }
 
-function getFileInput() {
-  const input = document.querySelector('input[type="file"]');
+function getFolderInput() {
+  const input = document.querySelector("input[webkitdirectory]");
   if (!(input instanceof HTMLInputElement)) throw new Error("Missing file input");
   return input;
 }
@@ -135,9 +141,29 @@ function getFileInputs() {
   return Array.from(document.querySelectorAll('input[type="file"]')) as HTMLInputElement[];
 }
 
+async function uploadedZipPaths() {
+  const body = fetchMock.mock.calls.at(-1)?.[1]?.body as File;
+  return Object.keys(unzipSync(new Uint8Array(await body.arrayBuffer()))).sort();
+}
+
+function bundleZip() {
+  return new File(
+    [
+      Uint8Array.from(
+        zipSync({
+          ".claude-plugin/plugin.json": strToU8('{"name":"other-host"}'),
+          ".codex-plugin/plugin.json": strToU8('{"name":"Release Kit","version":"0.4.2"}'),
+          "plugin.json": strToU8('{"name":"not-the-host"}'),
+        }),
+      ),
+    ],
+    "bundle.zip",
+  );
+}
+
 describe("plugins publish route", () => {
   beforeEach(() => {
-    generateUploadUrl.mockReset();
+    beginUpload.mockReset();
     publishRelease.mockReset();
     generateChangelogPreview.mockReset();
     fetchMock.mockReset();
@@ -167,7 +193,11 @@ describe("plugins publish route", () => {
       if (name !== "publishers:listMine") return null;
       return [makeVintageAyuMembership()];
     });
-    generateUploadUrl.mockResolvedValue("https://upload.local");
+    beginUpload.mockResolvedValue({
+      ticket: "ticket-1",
+      uploadUrl: "https://upload.local",
+      contentType: "application/x-ticket-1",
+    });
     publishRelease.mockResolvedValue({ ok: true, packageId: "pkg:1", releaseId: "rel:1" });
     generateChangelogPreview.mockResolvedValue({ changelog: "- Updated package." });
     fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => ({
@@ -232,7 +262,9 @@ describe("plugins publish route", () => {
     renderPublishRoute();
 
     expect(screen.getByText(/Upload plugin first/i)).toBeTruthy();
-    expect(screen.getByText("Drop a plugin file or folder here.")).toBeTruthy();
+    expect(
+      screen.getByText("Drop one plugin folder or a .zip, .tgz, or .tar.gz archive here."),
+    ).toBeTruthy();
     expect(screen.queryByPlaceholderText("Plugin name")).toBeNull();
     expect(screen.queryByPlaceholderText("Display name")).toBeNull();
     expect(screen.queryByPlaceholderText("Version")).toBeNull();
@@ -298,7 +330,7 @@ describe("plugins publish route", () => {
       "demo-plugin/dist/index.js",
     );
 
-    fireEvent.change(getFileInput(), { target: { files: [packageJson, manifest, dist] } });
+    fireEvent.change(getFolderInput(), { target: { files: [packageJson, manifest, dist] } });
 
     await waitFor(() => {
       expect(screen.getByDisplayValue("demo-plugin")).toBeTruthy();
@@ -329,10 +361,18 @@ describe("plugins publish route", () => {
       ).toBeTruthy();
     });
 
-    expect(generateUploadUrl).toHaveBeenCalledTimes(3);
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(await uploadedZipPaths()).toEqual([
+      "dist/index.js",
+      "openclaw.plugin.json",
+      "package.json",
+    ]);
+    expect(publishRelease.mock.calls[0][0].metadata).not.toHaveProperty("files");
+    expect(beginUpload).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(publishRelease).toHaveBeenCalledWith({
-      payload: expect.objectContaining({
+      ticket: "ticket-1",
+      storageId: "storage:plugin.zip",
+      metadata: expect.objectContaining({
         name: "demo-plugin",
         displayName: "Demo Plugin",
         family: "code-plugin",
@@ -346,13 +386,148 @@ describe("plugins publish route", () => {
           commit: "abc123",
           path: ".",
         }),
-        files: expect.arrayContaining([
-          expect.objectContaining({ path: "package.json" }),
-          expect.objectContaining({ path: "openclaw.plugin.json" }),
-          expect.objectContaining({ path: "dist/index.js" }),
-        ]),
       }),
     });
+  });
+
+  it("uploads the exact archive once and retries a failed release using the same staged ID", async () => {
+    renderPublishRoute();
+    const file = bundleZip();
+    fireEvent.change(getFileInputs()[0], { target: { files: [file] } });
+    expect(await screen.findByDisplayValue("release-kit")).toBeTruthy();
+    expect(screen.getByDisplayValue("0.4.2")).toBeTruthy();
+    expect(screen.getByDisplayValue("codex")).toBeTruthy();
+    expect(screen.getByText("Bundle plugin")).toBeTruthy();
+    expect(screen.queryByText("Missing metadata")).toBeNull();
+    publishRelease.mockRejectedValueOnce(new Error("Temporary release failure"));
+    fireEvent.click(screen.getByRole("button", { name: "Publish plugin" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Release failed");
+    expect(beginUpload).toHaveBeenCalledWith({
+      format: "zip",
+      size: file.size,
+      sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+      reference: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    });
+    const reference = beginUpload.mock.calls[0][0].reference;
+    expect(alert.textContent).toContain(reference);
+    fireEvent.click(within(alert).getByRole("button", { name: "Copy reference" }));
+    expect(writeTextMock).toHaveBeenCalledWith(reference);
+    expect(fetchMock).toHaveBeenCalledWith("https://upload.local", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-ticket-1" },
+      body: file,
+    });
+    expect(fetchMock.mock.calls[0][1].body).toBe(file);
+    const release = publishRelease.mock.calls[0][0];
+    expect(release).toMatchObject({
+      ticket: "ticket-1",
+      storageId: "storage:bundle.zip",
+      metadata: {
+        family: "bundle-plugin",
+        name: "release-kit",
+        version: "0.4.2",
+        bundle: { format: "codex" },
+      },
+    });
+    expect(release.metadata).not.toHaveProperty("files");
+    fireEvent.click(screen.getByRole("button", { name: "Retry release" }));
+    expect(await screen.findByRole("heading", { name: "Plugin submitted" })).toBeTruthy();
+    expect(beginUpload).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(publishRelease.mock.calls[1][0]).toEqual(release);
+  });
+
+  it("retains the prepared archive after a storage failure and prevents changing the selection mid-upload", async () => {
+    renderPublishRoute();
+    const file = bundleZip();
+    fireEvent.change(getFileInputs()[0], { target: { files: [file] } });
+    await screen.findByDisplayValue("release-kit");
+    let rejectUpload!: (err: Error) => void;
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectUpload = reject;
+        }),
+    );
+    const submit = screen.getByRole("button", { name: "Publish plugin" });
+    act(() => {
+      submit.click();
+      submit.click();
+    });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(
+      (screen.getByRole("button", { name: "Clear package" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "Replace package" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    fireEvent.change(getFolderInput(), { target: { files: [new File(["x"], "wrong-file")] } });
+    await act(async () => rejectUpload(new Error("Network unavailable")));
+    expect((await screen.findByRole("alert")).textContent).toContain("Upload failed");
+    expect(publishRelease).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Retry upload" }));
+    expect(await screen.findByRole("heading", { name: "Plugin submitted" })).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(beginUpload.mock.calls[1][0]).toEqual(beginUpload.mock.calls[0][0]);
+    expect(fetchMock.mock.calls[1][1].body).toBe(file);
+    expect(publishRelease).toHaveBeenCalledTimes(1);
+  });
+
+  it("can retry an upload setup failure without reading the selected archive again", async () => {
+    renderPublishRoute();
+    const file = bundleZip();
+    fireEvent.change(getFileInputs()[0], { target: { files: [file] } });
+    await screen.findByDisplayValue("release-kit");
+    const read = vi.spyOn(file, "arrayBuffer");
+    beginUpload.mockRejectedValueOnce(new Error("Upload service unavailable"));
+    fireEvent.click(screen.getByRole("button", { name: "Publish plugin" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Upload setup failed.");
+    expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Retry upload" }));
+    await screen.findByRole("heading", { name: "Plugin submitted" });
+    expect(read).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not report success or re-upload if the release reply is missing a receipt", async () => {
+    renderPublishRoute();
+    fireEvent.change(getFileInputs()[0], { target: { files: [bundleZip()] } });
+    await screen.findByDisplayValue("release-kit");
+    publishRelease.mockResolvedValueOnce(null);
+    fireEvent.click(screen.getByRole("button", { name: "Publish plugin" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "did not return a release receipt",
+    );
+    expect(screen.queryByRole("heading", { name: "Plugin submitted" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry release" }));
+    await screen.findByRole("heading", { name: "Plugin submitted" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not describe a pending publication receipt as published", async () => {
+    publishRelease.mockResolvedValueOnce({
+      ok: true,
+      packageId: "pkg:1",
+      releaseId: "rel:1",
+      publicationStatus: "pending",
+    });
+    renderPublishRoute();
+    fireEvent.change(getFileInputs()[0], { target: { files: [bundleZip()] } });
+    await screen.findByDisplayValue("release-kit");
+    fireEvent.click(screen.getByRole("button", { name: "Publish plugin" }));
+    expect(await screen.findByText("Publish received. Security checks are running.")).toBeTruthy();
+    expect(screen.queryByText(/^Published\./)).toBeNull();
+  });
+
+  it("shows preparation failures before metadata is visible and never begins an upload", async () => {
+    renderPublishRoute();
+    fireEvent.change(getFileInputs()[0], {
+      target: { files: [new File(["broken"], "plugin.zip")] },
+    });
+    expect((await screen.findByRole("alert")).textContent).toContain("Preparation failed.");
+    expect(screen.queryByRole("button", { name: "Publish plugin" })).toBeNull();
+    expect(beginUpload).not.toHaveBeenCalled();
   });
 
   it("retains metadata across clear and publishes only the replacement package", async () => {
@@ -378,7 +553,9 @@ describe("plugins publish route", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Clear package" }));
 
-    expect(screen.getByText("Drop a plugin file or folder here.")).toBeTruthy();
+    expect(
+      screen.getByText("Drop one plugin folder or a .zip, .tgz, or .tar.gz archive here."),
+    ).toBeTruthy();
     expect(screen.queryByText("README")).toBeNull();
     expect(screen.queryByPlaceholderText("Plugin name")).toBeNull();
     expect(publishRelease).not.toHaveBeenCalled();
@@ -389,7 +566,7 @@ describe("plugins publish route", () => {
       expect(screen.getByDisplayValue("2.0.0")).toBeTruthy();
       expect(screen.getByDisplayValue("First Plugin")).toBeTruthy();
       expect(screen.getByDisplayValue("openclaw/first-plugin")).toBeTruthy();
-      expect(screen.getByRole("button", { name: "Replace package" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Replace folder" })).toBeTruthy();
       expect(screen.getByText("Package manifest")).toBeTruthy();
       expect(screen.getByText("Plugin manifest")).toBeTruthy();
     });
@@ -399,18 +576,17 @@ describe("plugins publish route", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Publish plugin" }));
     await waitFor(() => expect(publishRelease).toHaveBeenCalledTimes(1));
-    expect(generateUploadUrl).toHaveBeenCalledTimes(2);
+    expect(beginUpload).toHaveBeenCalledTimes(1);
+    expect(await uploadedZipPaths()).toEqual(["openclaw.plugin.json", "package.json"]);
     expect(publishRelease).toHaveBeenCalledWith({
-      payload: expect.objectContaining({
+      ticket: "ticket-1",
+      storageId: "storage:plugin.zip",
+      metadata: expect.objectContaining({
         name: "replacement-plugin",
         displayName: "First Plugin",
         version: "2.0.0",
         family: "code-plugin",
         source: expect.objectContaining({ repo: "openclaw/first-plugin", commit: "abc123" }),
-        files: [
-          expect.objectContaining({ path: "package.json" }),
-          expect.objectContaining({ path: "openclaw.plugin.json" }),
-        ],
       }),
     });
   });
@@ -475,7 +651,9 @@ describe("plugins publish route", () => {
     const viewPlugin = screen.getByRole("link", { name: "View plugin" });
     expect(viewPlugin.getAttribute("href")).toBe("/vintageayu/plugins/demo-plugin");
     expect(publishRelease).toHaveBeenCalledWith({
-      payload: expect.objectContaining({ ownerHandle: "vintageayu" }),
+      ticket: "ticket-1",
+      storageId: "storage:plugin.zip",
+      metadata: expect.objectContaining({ ownerHandle: "vintageayu" }),
     });
     expect(screen.queryByRole("link", { name: /Share on Discord/i })).toBeNull();
     expect(screen.queryByRole("link", { name: /Share on Twitter/i })).toBeNull();
@@ -652,7 +830,7 @@ describe("plugins publish route", () => {
       new File(['{"id":"demo.plugin"}'], "openclaw.plugin.json", { type: "application/json" }),
       "demo-plugin/openclaw.plugin.json",
     );
-    fireEvent.change(getFileInput(), { target: { files: [packageJson, manifest] } });
+    fireEvent.change(getFolderInput(), { target: { files: [packageJson, manifest] } });
 
     await waitFor(() => {
       expect(screen.getByPlaceholderText("Plugin name").getAttribute("disabled")).toBeNull();
@@ -665,13 +843,13 @@ describe("plugins publish route", () => {
     await waitFor(() => {
       expect(publishRelease).toHaveBeenCalledTimes(1);
     });
-    const payload = publishRelease.mock.calls[0]?.[0].payload;
+    const payload = publishRelease.mock.calls[0]?.[0].metadata;
     if (expected === undefined) {
       expect(payload).not.toHaveProperty("topics");
     } else {
       expect(payload.topics).toEqual(expected);
     }
-    expect(publishRelease.mock.calls[0]?.[0].payload).not.toHaveProperty("categories");
+    expect(publishRelease.mock.calls[0]?.[0].metadata).not.toHaveProperty("categories");
   });
 
   it("auto-fills a package changelog preview from the uploaded README", async () => {
@@ -868,7 +1046,7 @@ describe("plugins publish route", () => {
       new File(['{"id":"demo.plugin"}'], "openclaw.plugin.json", { type: "application/json" }),
       "demo-plugin/openclaw.plugin.json",
     );
-    fireEvent.change(getFileInput(), { target: { files: [packageJson, manifest] } });
+    fireEvent.change(getFolderInput(), { target: { files: [packageJson, manifest] } });
 
     await waitFor(() => {
       expect(
@@ -890,11 +1068,13 @@ describe("plugins publish route", () => {
       expect(publishRelease).toHaveBeenCalledTimes(1);
     });
     expect(publishRelease).toHaveBeenCalledWith({
-      payload: expect.objectContaining({
+      ticket: "ticket-1",
+      storageId: "storage:plugin.zip",
+      metadata: expect.objectContaining({
         topics: [],
       }),
     });
-    expect(publishRelease.mock.calls[0]?.[0].payload).not.toHaveProperty("categories");
+    expect(publishRelease.mock.calls[0]?.[0].metadata).not.toHaveProperty("categories");
   });
 
   it("shows backend publish failures inline on the upload form", async () => {
@@ -929,7 +1109,7 @@ describe("plugins publish route", () => {
       "demo-plugin/dist/index.js",
     );
 
-    fireEvent.change(getFileInput(), { target: { files: [packageJson, manifest, dist] } });
+    fireEvent.change(getFolderInput(), { target: { files: [packageJson, manifest, dist] } });
 
     await waitFor(() => {
       expect(screen.getByDisplayValue("demo-plugin")).toBeTruthy();
@@ -985,7 +1165,7 @@ describe("plugins publish route", () => {
       "demo-plugin/openclaw.plugin.json",
     );
 
-    fireEvent.change(getFileInput(), { target: { files: [packageJson, manifest] } });
+    fireEvent.change(getFolderInput(), { target: { files: [packageJson, manifest] } });
 
     await waitFor(() => {
       expect(screen.getByText(/Fix package metadata:/i)).toBeTruthy();
@@ -1023,7 +1203,7 @@ describe("plugins publish route", () => {
       "dronzer/openclaw.plugin.json",
     );
 
-    fireEvent.change(getFileInput(), { target: { files: [packageJson, manifest] } });
+    fireEvent.change(getFolderInput(), { target: { files: [packageJson, manifest] } });
 
     await waitFor(() => {
       expect(screen.getByDisplayValue("@openclaw/dronzer")).toBeTruthy();
@@ -1050,17 +1230,17 @@ describe("plugins publish route", () => {
       type: "application/octet-stream",
     });
 
-    fireEvent.change(getFileInput(), { target: { files: [bigFile] } });
+    fireEvent.change(getFolderInput(), { target: { files: [bigFile] } });
 
     await waitFor(() => {
-      expect(screen.getAllByText(/Each file must be 10MB or smaller/i).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/file exceeds 10 MiB limit/i).length).toBeGreaterThan(0);
     });
 
     const summaryBorders = document.querySelectorAll(".border-emerald-300\\/45");
     expect(summaryBorders.length).toBe(0);
   });
 
-  it("does not expose the staged bundle plugin publish mode", async () => {
+  it("keeps native entrypoints on the code-plugin path even when a bundle marker exists", async () => {
     renderPublishRoute();
 
     const packageJson = withRelativePath(
@@ -1090,7 +1270,7 @@ describe("plugins publish route", () => {
       "demo-bundle/dist/plugin.wasm",
     );
 
-    fireEvent.change(getFileInput(), {
+    fireEvent.change(getFolderInput(), {
       target: { files: [packageJson, manifest, bundleMarker, binary] },
     });
 
@@ -1102,7 +1282,7 @@ describe("plugins publish route", () => {
       expect(screen.queryByText("Bundle plugin")).toBeNull();
       expect(screen.getByText("Agent metadata")).toBeTruthy();
       expect(screen.queryByPlaceholderText("Bundle format")).toBeNull();
-      expect(screen.getByText(/Replace package/i)).toBeTruthy();
+      expect(screen.getByText(/Replace folder/i)).toBeTruthy();
       expect(screen.getByText(/Clear package/i)).toBeTruthy();
     });
     expect(publishRelease).not.toHaveBeenCalled();
@@ -1144,7 +1324,7 @@ describe("plugins publish route", () => {
       type: "text/markdown",
     });
 
-    fireEvent.change(getFileInput(), { target: { files: [packageJson, manifest, readme] } });
+    fireEvent.change(getFolderInput(), { target: { files: [packageJson, manifest, readme] } });
 
     await waitFor(() => {
       expect(screen.getByDisplayValue("@opik/opik-openclaw")).toBeTruthy();
@@ -1194,10 +1374,9 @@ describe("plugins publish route", () => {
       "demo-plugin/dist/index.js",
     );
 
-    fireEvent.change(getFileInput(), {
+    fireEvent.change(getFolderInput(), {
       target: { files: [packageJson, ignoreFile, manifest, kept, ignoredNodeModules, ignoredDist] },
     });
-
     await waitFor(() => {
       expect(screen.getByText(/Ignored: node_modules\/dep\/index\.js/i)).toBeTruthy();
     });
@@ -1215,11 +1394,8 @@ describe("plugins publish route", () => {
       expect(publishRelease).toHaveBeenCalledTimes(1);
     });
 
-    expect(generateUploadUrl).toHaveBeenCalledTimes(5);
-    const payload = publishRelease.mock.calls[0]?.[0]?.payload as {
-      files: Array<{ path: string }>;
-    };
-    expect(payload.files.map((file) => file.path).sort()).toEqual([
+    expect(beginUpload).toHaveBeenCalledTimes(1);
+    expect(await uploadedZipPaths()).toEqual([
       ".gitignore",
       "dist/index.js",
       "openclaw.plugin.json",
@@ -1254,16 +1430,12 @@ describe("plugins publish route", () => {
       configurable: true,
     });
 
-    fireEvent.change(getFileInput(), { target: { files: [packageJson, manifest, huge] } });
+    fireEvent.change(getFolderInput(), { target: { files: [packageJson, manifest, huge] } });
 
     await waitFor(() => {
-      expect(
-        screen.getAllByText(/Each file must be 10MB or smaller: plugin\.wasm/i).length,
-      ).toBeGreaterThan(0);
+      expect(screen.getAllByText(/file exceeds 10 MiB limit/i).length).toBeGreaterThan(0);
     });
-    expect(
-      screen.getByRole("button", { name: "Publish plugin" }).getAttribute("disabled"),
-    ).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Publish plugin" })).toBeNull();
     expect(publishRelease).not.toHaveBeenCalled();
   });
 
@@ -1296,7 +1468,7 @@ describe("plugins publish route", () => {
       "demo-plugin/dist/index.js",
     );
 
-    fireEvent.change(getFileInput(), { target: { files: [packageJson, manifest, dist] } });
+    fireEvent.change(getFolderInput(), { target: { files: [packageJson, manifest, dist] } });
     await waitFor(() => {
       expect(screen.getByDisplayValue("demo-plugin")).toBeTruthy();
     });

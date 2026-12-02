@@ -158,6 +158,28 @@ with public, non-sensitive proof. See
 [Org and Namespace Claims](./namespace-claims.md) for what to include and what
 to keep out of public issues.
 
+### Upload a plugin in the web portal
+
+On [Publish Plugin](https://clawhub.ai/plugins/publish), choose the plugin folder
+that contains the manifest, even if it is a subfolder of a larger repository.
+The browser packs the selected files into one upload. If you already have a
+supported `.zip`, `.tgz`, or `.tar.gz`, choose the file instead; the portal sends
+the original archive without repacking it. The unpacked files must still fit
+the 10 MiB per-file and 50 MiB total limits.
+
+A bundle can ship manifests for several hosts alongside one set of skills.
+ClawHub reads the first manifest present in this order: `.codex-plugin/plugin.json`,
+`.cursor-plugin/plugin.json`, then `.claude-plugin/plugin.json`. The other
+manifests and companion files stay in the bundle for validation and scanning.
+You don’t need to remove a manifest, split up the skills, or add an npm
+`package.json` just to publish a bundle.
+
+If the transfer is interrupted, choose **Retry upload**. If storage accepted
+the archive but the release submission failed, keep the page open and choose
+**Retry release** to reuse that upload. Include the support reference shown
+with the error when reporting a problem. A submission receipt means ClawHub
+received the release, not that it has passed review or is publicly available.
+
 ### Before Publishing a Plugin
 
 - Pick an owner that matches the package scope.
@@ -166,7 +188,7 @@ to keep out of public issues.
   package names. Choose the explicit scoped name to install a community package;
   known bare OpenClaw aliases select the official package. One OpenClaw
   installation still uses one plugin for each runtime id.
-- Include `openclaw.plugin.json`. Code plugins also need `package.json` with
+- For a native code plugin, include `openclaw.plugin.json` and `package.json` with
   `openclaw.compat.pluginApi` and `openclaw.build.openclawVersion`.
 - Publish every entrypoint `package.json` declares. ClawHub rejects a code
   plugin when a file named by `openclaw.extensions`, `openclaw.runtimeExtensions`,
@@ -176,7 +198,7 @@ to keep out of public issues.
   as `dist/index.js`. Build first, then publish the folder or `.tgz`.
 - To show a custom plugin catalog icon, include `assets/icon.png` at the package
   root in the published archive. Use a valid PNG no larger than 512 KiB.
-- Include source repository and exact commit metadata, or use the CLI from a
+- For a code plugin, include source repository and exact commit metadata, or use the CLI from a
   GitHub-backed checkout so it can detect them.
 - Run `clawhub package validate <source>` before publishing. For package,
   manifest, SDK import, or artifact findings, see

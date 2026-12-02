@@ -818,10 +818,11 @@ clawhub publisher create opik --display-name "Opik"
 - Code-plugin folders are packed into a ClawPack npm tarball before upload so
   OpenClaw installs can verify the exact artifact. Bundle-plugin folders still
   use the extracted-file publish path.
-- Bundles need exactly one supported bundle marker with a non-empty `name`, not
-  an added `openclaw.plugin.json` envelope. The name determines the canonical
-  bundle runtime identity. `--bundle-format` must match the marker's `codex`,
-  `claude`, or `cursor` format. Multiple bundle markers are rejected. Explicit
+- A bundle can contain manifests for several hosts. ClawHub selects the first
+  present in OpenClaw's order: Codex, Cursor, then Claude. The selected manifest
+  must declare a non-empty `name`, which determines the canonical runtime identity.
+  No added `openclaw.plugin.json` envelope is required. If supplied,
+  `--bundle-format` must match the selected manifest. Explicit
   native entrypoints take precedence during family detection; use the matching
   family rather than rewriting a manifest. All original files remain uploaded
   and inspected, including companion skill and native manifests.

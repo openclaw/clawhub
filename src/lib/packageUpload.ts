@@ -1,148 +1,56 @@
-import { normalizeContentType } from "clawhub-schema/textFiles";
+import { isSafeTemplatePackagePath } from "clawhub-schema/templatePaths";
 import ignore from "ignore";
 
-type NormalizePackageUploadPathOptions = {
-  stripTopLevelFolder?: boolean;
-};
+export type PluginFileEntry = { path: string; file: File };
 
-type UploadablePackageFile = {
-  name: string;
-  size: number;
-  type: string;
-  webkitRelativePath?: string;
-};
-
-type NormalizedPackageUploadFile<TFile extends UploadablePackageFile = UploadablePackageFile> = {
-  file: TFile;
-  path: string;
-};
-
-const KNOWN_PACKAGE_ROOT_PATHS = new Set([
-  "package.json",
-  "openclaw.plugin.json",
-  ".codex-plugin/plugin.json",
-  ".claude-plugin/plugin.json",
-  ".cursor-plugin/plugin.json",
-  "README.md",
-  "readme.md",
-  "README.mdx",
-  "readme.mdx",
-]);
-const DOT_DIR = ".clawhub";
-const LEGACY_DOT_DIR = ".clawdhub";
-const DOT_IGNORE = ".clawhubignore";
-const LEGACY_DOT_IGNORE = ".clawdhubignore";
-const PACKAGE_IGNORE_FILES = new Set([DOT_IGNORE, LEGACY_DOT_IGNORE]);
-const DEFAULT_PACKAGE_IGNORE_PATTERNS = [
-  ".git/",
-  "node_modules/",
-  `${DOT_DIR}/`,
-  `${LEGACY_DOT_DIR}/`,
-];
-
-export function normalizePackageUploadPath(
-  path: string,
-  options: NormalizePackageUploadPathOptions = {},
-) {
-  const trimmed = path.trim().replace(/^\/+|\/+$/g, "");
-  if (!trimmed) return "";
-  const parts = trimmed.split("/").filter(Boolean);
-  if (parts.length <= 1) return parts[0] ?? "";
-  if (!options.stripTopLevelFolder) return parts.join("/");
-  return parts.slice(1).join("/") || (parts.at(-1) ?? "");
-}
-
-function getRawUploadPath(file: UploadablePackageFile) {
-  return file.webkitRelativePath?.trim() || file.name;
-}
-
-function getNormalizedUploadPath(
-  file: UploadablePackageFile,
-  options: NormalizePackageUploadPathOptions = {},
-) {
-  return normalizePackageUploadPath(getRawUploadPath(file), options) || file.name;
-}
-
-function shouldStripSharedTopLevelFolder(files: UploadablePackageFile[]) {
-  if (files.length === 0) return false;
-  const partsList = files
-    .map((file) => getNormalizedUploadPath(file))
-    .filter(Boolean)
-    .map((path) => path.split("/").filter(Boolean));
-  if (partsList.length === 0 || partsList.some((parts) => parts.length < 2)) return false;
-
-  const firstSegment = partsList[0]?.[0];
-  if (!firstSegment) return false;
-  if (!partsList.every((parts) => parts[0] === firstSegment)) return false;
-
-  return partsList
-    .map((parts) => parts.slice(1).join("/"))
-    .some((path) => KNOWN_PACKAGE_ROOT_PATHS.has(path));
-}
-
-export function normalizePackageUploadFiles<TFile extends UploadablePackageFile>(
-  files: TFile[],
-): NormalizedPackageUploadFile<TFile>[] {
-  const stripTopLevelFolder = shouldStripSharedTopLevelFolder(files);
-  return files.map((file) => ({
+// Directory pickers include the selected directory itself. Validate before
+// removing that one component; never turn an absolute or traversing path into a safe one.
+export function pluginFolderEntries(files: File[]): PluginFileEntry[] {
+  const paths = files.map((file) => file.webkitRelativePath || file.name);
+  for (const path of paths) {
+    if (!isSafeTemplatePackagePath(path)) throw new Error(`Unsafe plugin folder path: ${path}`);
+  }
+  const root = paths[0]?.split("/")[0] + "/";
+  const stripRoot = paths.length > 0 && paths.every((path) => path.startsWith(root));
+  return files.map((file, index) => ({
     file,
-    path: getNormalizedUploadPath(file, { stripTopLevelFolder }),
+    path: stripRoot ? paths[index].slice(root.length) : paths[index],
   }));
 }
 
-export async function filterIgnoredPackageFiles<
-  TFile extends UploadablePackageFile & Pick<File, "text">,
->(files: TFile[]) {
-  const normalized = normalizePackageUploadFiles(files);
-  const ig = ignore();
-  ig.add(DEFAULT_PACKAGE_IGNORE_PATTERNS);
+const localMetadata = /(?:^|\/)(?:\.git|__macosx)(?:\/|$)|(?:^|\/)(?:\.ds_store|\._[^/]*)$/i;
 
-  for (const entry of normalized) {
-    if (!PACKAGE_IGNORE_FILES.has(entry.path)) continue;
-    ig.add((await entry.file.text()).split(/\r?\n/));
-  }
-
-  const kept: TFile[] = [];
-  const ignoredPaths: string[] = [];
-  for (const entry of normalized) {
-    if (ig.ignores(entry.path)) {
-      ignoredPaths.push(entry.path);
-      continue;
-    }
-    kept.push(entry.file);
-  }
-
-  return { files: kept, ignoredPaths };
-}
-
-export async function buildPackageUploadEntries<TFile extends UploadablePackageFile>(
-  files: TFile[],
-  options: {
-    generateUploadUrl: () => Promise<string>;
-    hashFile: (file: TFile) => Promise<string>;
-    uploadFile: (uploadUrl: string, file: TFile) => Promise<string>;
-  },
+export async function filterIgnoredPackageFiles(
+  entries: PluginFileEntry[],
+  archiveWrapper?: string,
 ) {
-  const uploaded: Array<{
-    path: string;
-    size: number;
-    storageId: string;
-    sha256: string;
-    contentType?: string;
-  }> = [];
-
-  for (const { file, path } of normalizePackageUploadFiles(files)) {
-    const sha256 = await options.hashFile(file);
-    const uploadUrl = await options.generateUploadUrl();
-    const storageId = await options.uploadFile(uploadUrl, file);
-    uploaded.push({
-      path,
-      size: file.size,
-      storageId,
-      sha256,
-      contentType: normalizeContentType(file.type),
-    });
+  const defaults = [".git/", "node_modules/", ".clawhub/", ".clawdhub/"];
+  const ig = ignore().add(defaults);
+  // A normalized archive wrapper might itself have been local-only (e.g. __MACOSX/plugin.json).
+  const ignoredWrapper =
+    archiveWrapper &&
+    (localMetadata.test(archiveWrapper) ||
+      ignore()
+        .add(defaults)
+        .ignores(archiveWrapper + "/"));
+  for (const { path, file } of entries) {
+    if (path !== ".clawhubignore" && path !== ".clawdhubignore") continue;
+    // Unlike ordinary package content, ignore rules run against every candidate path.
+    if (file.size > 256 * 1024) throw new Error(path + " exceeds the 256KB ignore-file limit.");
+    const patterns = (await file.text()).split(/\r?\n/);
+    if (patterns.length > 2048 || patterns.some((pattern) => pattern.length > 1024)) {
+      throw new Error(
+        path + " exceeds the ignore pattern limit (2,048 lines; 1,024 characters per line).",
+      );
+    }
+    ig.add(patterns);
   }
-
-  return uploaded;
+  const kept: PluginFileEntry[] = [];
+  const ignoredPaths: string[] = [];
+  for (const entry of entries) {
+    if (ignoredWrapper || localMetadata.test(entry.path) || ig.ignores(entry.path))
+      ignoredPaths.push(entry.path);
+    else kept.push(entry);
+  }
+  return { kept, ignoredPaths };
 }

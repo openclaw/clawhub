@@ -2503,12 +2503,21 @@ export async function resolveClawScanTarget(workspace: string, job: ClaimedJob) 
   if (job.job.targetKind === "packageRelease") {
     const pkg = job.target.package as Record<string, unknown> | undefined;
     if (pkg?.family === "template" || pkg?.family === "claw") return root;
-    // Scan jobs contain already-admitted immutable artifacts. Older bundles may
-    // carry multiple harness manifests or only the native envelope. Preserve
-    // their prior selection order; strict new-publish admission lives separately
-    // in selectPluginManifest. Selecting a manifest still scans the full root.
     if (pkg?.family === "bundle-plugin") {
-      const marker = PLUGIN_BUNDLE_MANIFESTS.find((_, index) => present[index + 2]);
+      const available = PLUGIN_BUNDLE_MANIFESTS.filter((_, index) => present[index + 2]);
+      const admitted = job.target.release?.bundleManifestFormat;
+      if (admitted !== undefined) {
+        const selected = available[0]; // OpenClaw host precedence, independent of archive order.
+        if (!selected || selected.format !== admitted) {
+          throw new Error("Bundle scan manifest does not match its admitted format");
+        }
+        return `${root}/${selected.path}`;
+      }
+      // Unversioned historical jobs retain their original Codex/Claude/Cursor
+      // selection and native-envelope fallback. All paths still scan the full root.
+      const marker = (["codex", "claude", "cursor"] as const)
+        .map((format) => available.find((entry) => entry.format === format))
+        .find((entry) => entry !== undefined);
       if (marker) return `${root}/${marker.path}`;
       if (present[1]) return `${root}/openclaw.plugin.json`;
       throw new Error("Bundle scan requires a supported manifest or legacy native envelope");

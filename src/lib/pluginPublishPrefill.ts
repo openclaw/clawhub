@@ -4,11 +4,16 @@ import {
   validateOpenClawExternalCodePluginPackageJson,
 } from "clawhub-schema/openclawContract";
 import { derivePluginCategoryTags } from "clawhub-schema/pluginCategories";
+import {
+  bundlePluginRuntimeId,
+  PLUGIN_BUNDLE_MANIFESTS,
+  selectPluginManifest,
+} from "clawhub-schema/pluginInput";
 
 type JsonRecord = Record<string, unknown>;
 
 type PluginPublishPrefill = {
-  family?: "code-plugin" | "bundle-plugin";
+  family: "code-plugin" | "bundle-plugin";
   name?: string;
   displayName?: string;
   version?: string;
@@ -19,12 +24,6 @@ type PluginPublishPrefill = {
   suggestedCategories?: string[];
   missingRequiredFields?: string[];
 };
-
-const REAL_BUNDLE_MANIFESTS = [
-  { path: ".codex-plugin/plugin.json", format: "codex" },
-  { path: ".claude-plugin/plugin.json", format: "claude" },
-  { path: ".cursor-plugin/plugin.json", format: "cursor" },
-] as const;
 
 function isRecord(value: unknown): value is JsonRecord {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -49,22 +48,18 @@ async function readJsonUploadFile(
   files: Array<{ file: File; path: string }>,
   expectedPath: string,
 ): Promise<JsonRecord | null> {
-  const normalizedExpectedPath = expectedPath.toLowerCase();
-  const expectedFileName = normalizedExpectedPath.split("/").at(-1);
-  const entry =
-    files.find((file) => file.path.toLowerCase() === normalizedExpectedPath) ??
-    files.find((file) => file.path.toLowerCase().endsWith(`/${normalizedExpectedPath}`)) ??
-    files.find((file) => {
-      const normalizedPath = file.path.toLowerCase();
-      return expectedFileName ? normalizedPath.split("/").at(-1) === expectedFileName : false;
-    });
+  const entry = files.find((file) => file.path === expectedPath);
   if (!entry) return null;
+  if (entry.file.size > 256 * 1024)
+    throw new Error(`${expectedPath} exceeds the 256KB manifest limit.`);
   try {
-    const parsed = JSON.parse((await entry.file.text()).replace(/^\uFEFF/, "")) as unknown;
-    return isRecord(parsed) ? parsed : null;
+    const json = new TextDecoder("utf-8", { fatal: true }).decode(await entry.file.arrayBuffer());
+    const parsed: unknown = JSON.parse(json);
+    if (isRecord(parsed)) return parsed;
   } catch {
-    return null;
+    // The selected manifest must be valid; never fall back to another host's metadata.
   }
+  throw new Error(`${expectedPath} must contain a valid JSON object.`);
 }
 
 function normalizeGitHubRepo(value: string) {
@@ -107,47 +102,49 @@ export async function derivePluginPrefill(
   files: Array<{ file: File; path: string }>,
 ): Promise<PluginPublishPrefill> {
   const packageJson = await readJsonUploadFile(files, "package.json");
-  const pluginManifest = await readJsonUploadFile(files, "openclaw.plugin.json");
-  let bundleManifest: JsonRecord | null = null;
-  let bundleFormat: string | undefined;
-  for (const marker of REAL_BUNDLE_MANIFESTS) {
-    bundleManifest = await readJsonUploadFile(files, marker.path);
-    if (bundleManifest) {
-      bundleFormat = marker.format;
-      break;
-    }
-  }
+  const paths = files.map(({ path }) => path);
   const openclaw = isRecord(packageJson?.openclaw) ? packageJson.openclaw : undefined;
-  const hostTargets = [...new Set(getStringList(openclaw?.hostTargets))];
-
+  // A native package entrypoint must stay on the code-plugin validation path,
+  // even when it ships optional host manifests alongside its OpenClaw manifest.
+  const hasEntrypoints = Array.isArray(openclaw?.extensions) && openclaw.extensions.length > 0;
+  const family =
+    hasEntrypoints || !PLUGIN_BUNDLE_MANIFESTS.some(({ path }) => paths.includes(path))
+      ? "code-plugin"
+      : "bundle-plugin";
+  if (!paths.includes("openclaw.plugin.json") && family === "code-plugin" && !hasEntrypoints) {
+    throw new Error(
+      "Choose a plugin with openclaw.plugin.json or a supported bundle manifest at its root.",
+    );
+  }
+  const selected = selectPluginManifest({ family, paths });
+  const manifest = await readJsonUploadFile(files, selected.path);
+  if (!manifest) throw new Error(`Missing manifest: ${selected.path}`);
+  if (family === "bundle-plugin") {
+    const runtimeId = bundlePluginRuntimeId(manifest);
+    const hostTargets = [...new Set(getStringList(openclaw?.hostTargets))];
+    return {
+      family,
+      name: getString(packageJson?.name) ?? runtimeId,
+      displayName:
+        getString(manifest.displayName) ??
+        (isRecord(manifest.interface) ? getString(manifest.interface.displayName) : undefined) ??
+        getString(manifest.name),
+      version: getString(manifest.version) ?? getString(packageJson?.version),
+      sourceRepo: extractSourceRepo(manifest) ?? extractSourceRepo(packageJson),
+      bundleFormat: selected.format,
+      hostTargets: hostTargets.length > 0 ? hostTargets.join(", ") : undefined,
+    };
+  }
   return {
-    family: pluginManifest ? (bundleManifest ? "bundle-plugin" : "code-plugin") : undefined,
-    name:
-      getString(packageJson?.name) ??
-      getString(pluginManifest?.id) ??
-      getString(bundleManifest?.id),
-    displayName:
-      getString(pluginManifest?.name) ??
-      getString(packageJson?.displayName) ??
-      getString(bundleManifest?.name),
+    family,
+    name: getString(packageJson?.name) ?? getString(manifest.id),
+    displayName: getString(manifest.name) ?? getString(packageJson?.displayName),
     version: getString(packageJson?.version),
     sourceRepo: extractSourceRepo(packageJson),
-    bundleFormat:
-      getString(bundleManifest?.format) ?? getString(openclaw?.bundleFormat) ?? bundleFormat,
-    hostTargets: hostTargets.length > 0 ? hostTargets.join(", ") : undefined,
-    compatibility: pluginManifest
-      ? normalizeOpenClawExternalPluginCompatibility(packageJson)
-      : undefined,
-    suggestedCategories: pluginManifest
-      ? derivePluginCategoryTags({
-          family: bundleManifest ? "bundle-plugin" : "code-plugin",
-          pluginManifest,
-        })
-      : undefined,
-    missingRequiredFields: pluginManifest
-      ? validateOpenClawExternalCodePluginPackageJson(packageJson).issues.map(
-          (issue) => issue.fieldPath,
-        )
-      : undefined,
+    compatibility: normalizeOpenClawExternalPluginCompatibility(packageJson),
+    suggestedCategories: derivePluginCategoryTags({ family, pluginManifest: manifest }),
+    missingRequiredFields: validateOpenClawExternalCodePluginPackageJson(packageJson).issues.map(
+      (issue) => issue.fieldPath,
+    ),
   };
 }

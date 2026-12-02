@@ -273,6 +273,11 @@ export const RETENTION_POLICIES = {
     prune: "usage-time validation plus pending retention cleanup",
     retention: "Publish token expiry.",
   }),
+  pluginPortalUploads: ephemeral("Actor-bound plugin archive staging and retry receipts.", {
+    expirationField: "expirationTime",
+    prune: "pluginPortalUploads.expire (one scheduled deletion per ticket)",
+    retention: "One hour. Only the staged input is deleted; releases own separate artifacts.",
+  }),
   packagePublishUploadTickets: ephemeral("Upload tickets expire shortly after creation.", {
     expirationField: "expiresAt",
     prune: "usage-time validation plus pending retention cleanup",
