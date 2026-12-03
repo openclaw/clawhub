@@ -131,7 +131,16 @@ export function DownloadsPage() {
             Recorded downloads across public, undeleted Templates.
           </p>
         </div>
-        <Button variant="outline" disabled={refreshDisabled} onClick={() => void refresh()}>
+        <Button
+          type="button"
+          variant="outline"
+          aria-disabled={refreshDisabled || undefined}
+          className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+          onClick={() => {
+            // Keep keyboard focus on the control without admitting another refresh.
+            if (!refreshDisabled) void refresh();
+          }}
+        >
           {refreshing
             ? "Requesting refresh…"
             : refreshInProgress
