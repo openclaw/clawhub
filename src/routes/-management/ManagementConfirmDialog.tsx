@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "../../components/ui/button";
 import {
   Dialog,
@@ -31,6 +31,8 @@ export function ManagementConfirmDialog({
   request: (ManagementConfirmRequest & { opener: HTMLButtonElement }) | null;
   onClose: () => void;
 }) {
+  const reasonId = useId();
+  const reasonErrorId = `${reasonId}-error`;
   const [reason, setReason] = useState("");
   const dismissedOpener = useRef<HTMLButtonElement | null>(null);
   const dismiss = () => {
@@ -43,7 +45,11 @@ export function ManagementConfirmDialog({
   }, [request]);
 
   const reasonRequired = request?.reason?.required ?? false;
-  const canConfirm = !reasonRequired || reason.trim().length > 0;
+  const trimmedReason = reason.trim();
+  const maxLength = request?.reason?.maxLength;
+  // Validate what we send; a native maxLength silently drops the end of a paste.
+  const reasonTooLong = maxLength !== undefined && trimmedReason.length > maxLength;
+  const canConfirm = !reasonTooLong && (!reasonRequired || trimmedReason.length > 0);
 
   return (
     <Dialog
@@ -74,17 +80,24 @@ export function ManagementConfirmDialog({
           {request?.body ? <DialogDescription>{request.body}</DialogDescription> : null}
         </DialogHeader>
         {request?.reason ? (
-          <label className="management-confirm-field">
-            <span>{request.reason.label}</span>
+          <div className="management-confirm-field">
+            <label htmlFor={reasonId}>{request.reason.label}</label>
             <Textarea
+              id={reasonId}
               autoFocus
               rows={3}
-              maxLength={request.reason.maxLength}
+              aria-invalid={reasonTooLong || undefined}
+              aria-describedby={reasonTooLong ? reasonErrorId : undefined}
               placeholder={request.reason.placeholder}
               value={reason}
               onChange={(event) => setReason(event.target.value)}
             />
-          </label>
+            {reasonTooLong ? (
+              <span id={reasonErrorId} className="text-status-error-fg" role="alert">
+                Shorten the reason to {maxLength} characters or fewer.
+              </span>
+            ) : null}
+          </div>
         ) : null}
         <DialogFooter>
           <Button type="button" variant="outline" onClick={dismiss}>
@@ -96,7 +109,7 @@ export function ManagementConfirmDialog({
             disabled={!canConfirm}
             onClick={() => {
               dismissedOpener.current = null;
-              request?.onConfirm(reason.trim() || undefined);
+              request?.onConfirm(trimmedReason || undefined);
               onClose();
             }}
           >
