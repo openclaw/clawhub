@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { Doc, Id } from "../../../convex/_generated/dataModel";
 import { Badge } from "../../components/ui/badge";
@@ -158,6 +158,7 @@ export function SkillsPage({
   onSetOfficialBadge: (skillId: Id<"skills">, official: boolean) => Promise<unknown>;
   onToggleSkillHidden: (skill: Doc<"skills">, opener: HTMLButtonElement) => void;
 }) {
+  const ownerSearchId = useId();
   const skillId = selectedSkill?.skill?._id;
   const selection = useMemo(() => ({ slug: selectedSlug, skillId }), [selectedSlug, skillId]);
   const activeSelection = useRef<typeof selection | null>(null);
@@ -294,6 +295,11 @@ export function SkillsPage({
               canonicalSlug !== "" &&
               canonicalSlug.toLowerCase() !== currentDuplicateSlug?.toLowerCase();
             const ownerUserId = skill.ownerUserId ?? null;
+            // A new search can remove the draft recipient from the picker.
+            const visibleOwnerId = ownerOptions.find(
+              (option) => option.userId === selectedOwner,
+            )?.userId;
+            const transferTarget = visibleOwnerId !== ownerUserId ? visibleOwnerId : undefined;
             const ownerHandle = owner?.handle ?? owner?.displayName ?? "user";
             const ownerRecord = ownerUsers.find((user) => user._id === ownerUserId);
             const isOwnerAdmin = ownerRecord?.role === "admin";
@@ -435,21 +441,26 @@ export function SkillsPage({
                     </div>
                     {admin ? (
                       <>
-                        <label className="management-control management-control-stack">
-                          <span className="mono">owner search</span>
+                        <div className="management-control management-control-stack">
+                          <label className="mono" htmlFor={ownerSearchId}>
+                            owner search
+                          </label>
                           <input
+                            id={ownerSearchId}
                             className="management-field"
                             type="search"
                             placeholder="Search users by handle"
                             value={ownerSearch}
                             onChange={(event) => onChangeOwnerSearch(event.target.value)}
                           />
-                          <span className="management-count">{ownerSummary}</span>
-                        </label>
+                          <span className="management-count" role="status">
+                            {ownerSummary}
+                          </span>
+                        </div>
                         <label className="management-control management-control-stack">
                           <span className="mono">owner</span>
                           <Select
-                            value={selectedOwner}
+                            value={visibleOwnerId ?? ""}
                             disabled={Boolean(changeOwnerBusy)}
                             onValueChange={(value) => {
                               const option = ownerOptions.find(
@@ -459,7 +470,7 @@ export function SkillsPage({
                             }}
                           >
                             <SelectTrigger className="management-field">
-                              <SelectValue />
+                              <SelectValue placeholder="Select an owner" />
                             </SelectTrigger>
                             <SelectContent>
                               {ownerOptions.map((user) => (
@@ -475,20 +486,16 @@ export function SkillsPage({
                           <Button
                             className="management-action-btn"
                             type="button"
-                            disabled={
-                              !selectedOwner ||
-                              selectedOwner === ownerUserId ||
-                              Boolean(changeOwnerBusy)
-                            }
+                            disabled={!transferTarget || Boolean(changeOwnerBusy)}
                             aria-busy={Boolean(changeOwnerBusy)}
                             aria-describedby={describedBy("owner")}
                             onClick={() => {
-                              if (!selectedOwner || selectedOwner === ownerUserId) return;
+                              if (!transferTarget) return;
                               void runAction(
                                 "owner",
                                 "Changing owner…",
                                 "Skill owner changed.",
-                                () => onChangeOwner(skill._id, selectedOwner),
+                                () => onChangeOwner(skill._id, transferTarget),
                               );
                             }}
                           >

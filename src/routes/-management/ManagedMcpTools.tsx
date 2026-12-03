@@ -38,7 +38,10 @@ type PublicationReceipt = Pick<
 export function ManagedMcpTools({ packageName }: { packageName?: string }) {
   const getDefinition = useAction(api.managedMcp.getDefinition);
   const unpublish = useAction(api.managedMcp.unpublish);
-  const [editor, setEditor] = useState<{ definition?: ManagedMcpDefinition } | null>(null);
+  const [editor, setEditor] = useState<{
+    opener: HTMLButtonElement;
+    definition?: ManagedMcpDefinition;
+  } | null>(null);
   const [unpublishTarget, setUnpublishTarget] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [openingEditor, setOpeningEditor] = useState(false);
@@ -47,6 +50,8 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
   const [managedId, setManagedId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const editRequestRef = useRef<symbol | null>(null);
+  const editorDismissalTargetRef = useRef<HTMLButtonElement>(null);
+  const editorPointerDismissRef = useRef(false);
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const unpublishTriggerRef = useRef<HTMLButtonElement>(null);
   const unpublishOpenerRef = useRef<HTMLButtonElement>(null);
@@ -98,7 +103,7 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
       unpublishErrorRef.current?.focus();
   }, [confirmUnpublish, error]);
 
-  async function edit() {
+  async function edit(opener: HTMLButtonElement) {
     // Keep the launcher focusable with aria-disabled; guard the action itself as well.
     if (!id || managedId !== id || busy || editRequestRef.current) return;
     const request = Symbol();
@@ -111,7 +116,8 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
       const definition = await getDefinition({ id });
       if (editRequestRef.current !== request) return;
       if (!definition) throw new Error("Managed integration not found.");
-      setEditor({ definition });
+      editorDismissalTargetRef.current = null;
+      setEditor({ definition, opener });
     } catch (caught) {
       if (editRequestRef.current === request) setError(message(caught));
     } finally {
@@ -143,13 +149,14 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
       <div className="flex flex-wrap items-center gap-2">
         <Button
           ref={addButtonRef}
-          onClick={() => {
+          onClick={(event) => {
             editRequestRef.current = null;
             setOpeningEditor(false);
             setError("");
             setStatus("");
             setPublication(null);
-            setEditor({});
+            editorDismissalTargetRef.current = null;
+            setEditor({ opener: event.currentTarget });
           }}
         >
           Add MCP integration
@@ -160,7 +167,7 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
             disabled={busy}
             aria-disabled={openingEditor || undefined}
             className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
-            onClick={() => void edit()}
+            onClick={(event) => void edit(event.currentTarget)}
           >
             Edit MCP integration
           </Button>
@@ -251,10 +258,34 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
       <Dialog
         open={editor !== null}
         onOpenChange={(open) => {
-          if (!open) setEditor(null);
+          if (open) return;
+          editorDismissalTargetRef.current = editorPointerDismissRef.current
+            ? null
+            : (editor?.opener ?? null);
+          setEditor(null);
         }}
       >
-        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+        <DialogContent
+          className="max-h-[85vh] overflow-y-auto sm:max-w-2xl"
+          onPointerDownOutside={() => {
+            // Radix dismisses the dialog in the same event. Preserve backdrop behavior.
+            editorPointerDismissRef.current = true;
+            queueMicrotask(() => {
+              editorPointerDismissRef.current = false;
+            });
+          }}
+          onCloseAutoFocus={(event) => {
+            const opener = editorDismissalTargetRef.current;
+            editorDismissalTargetRef.current = null;
+            if (!opener) return;
+            // The controlled editor has two launchers; Radix only tracks one DialogTrigger.
+            event.preventDefault();
+            // The exit animation may finish after focus has moved to another control.
+            if (document.activeElement !== document.body) return;
+            if (opener.isConnected && !opener.disabled) opener.focus();
+            else addButtonRef.current?.focus();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>
               {editor?.definition ? "Publish an updated MCP integration" : "Add MCP integration"}
@@ -268,6 +299,7 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
             <ManagedMcpForm
               initial={editor.definition}
               onPublished={(receipt) => {
+                editorDismissalTargetRef.current = null;
                 setEditor(null);
                 setPublication(receipt);
                 setStatus(

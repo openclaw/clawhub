@@ -200,13 +200,94 @@ describe("SearchInsightsPage", () => {
     expect(screen.queryByText("33")).toBeNull();
     expect(screen.queryByText("searches in 7 days")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    const retry = screen.getByRole("button", { name: "Retry loading report" });
+    fireEvent.click(retry);
     await screen.findByRole("table");
-    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByText("33")).toBeNull();
     expect(screen.getAllByText("7")).toHaveLength(2);
     expect(getReport.mock.lastCall?.[0].source).toBe("openclaw-control-ui");
-    expect(startReport.mock.lastCall?.[0].refreshOf).toBe("report-2");
+    expect(getResult.mock.calls.map(([args]) => args.reportId)).toEqual([
+      "report-1",
+      "report-2",
+      "report-2",
+    ]);
+    expect(startReport).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(startReport.mock.lastCall?.[0].refreshOf).toBe("report-2"));
+  });
+
+  it("clears the load failure when a status update reads the same ready report again", async () => {
+    const start = startReport.getMockImplementation()!;
+    startReport.mockImplementationOnce(async (input) => ({
+      ...(await start(input)),
+      status: "running",
+    }));
+    getReport.mockRejectedValueOnce(new Error("Result unavailable")).mockResolvedValue(report);
+    const page = render(<SearchInsightsPage />);
+    await screen.findByRole("button", { name: "Retry loading report" });
+    const ready = statuses.get("report-1")!;
+    // A fresh status subscription can briefly fall back to the original admission status.
+    statuses.delete("report-1");
+    page.rerender(<SearchInsightsPage />);
+    statuses.set("report-1", ready);
+    page.rerender(<SearchInsightsPage />);
+    await screen.findByRole("table");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(startReport).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps recovery busy after a failed second read of a displayed report", async () => {
+    const start = startReport.getMockImplementation()!;
+    startReport.mockImplementationOnce(async (input) => ({
+      ...(await start(input)),
+      status: "running",
+    }));
+    let finish = (_result: SearchInsightReport) => {};
+    getReport
+      .mockResolvedValueOnce(report)
+      .mockRejectedValueOnce(new Error("Read failed"))
+      .mockImplementationOnce(
+        () =>
+          new Promise<SearchInsightReport>((resolve) => {
+            finish = resolve;
+          }),
+      );
+    const page = render(<SearchInsightsPage />);
+    await screen.findByRole("table");
+    const ready = statuses.get("report-1")!;
+    statuses.delete("report-1");
+    page.rerender(<SearchInsightsPage />);
+    statuses.set("report-1", ready);
+    page.rerender(<SearchInsightsPage />);
+    const retry = await screen.findByRole("button", { name: "Retry loading report" });
+    retry.focus();
+    fireEvent.click(retry);
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(retry);
+    expect(screen.queryByRole("table")).toBeNull();
+    fireEvent.click(retry);
+    expect(startReport).toHaveBeenCalledTimes(1);
+    expect(getResult.mock.calls.map(([args]) => args.reportId)).toEqual([
+      "report-1",
+      "report-1",
+      "report-1",
+    ]);
+    await act(async () => finish({ ...report, totalSearches7d: 42 }));
+    expect(screen.getByText("42")).toBeTruthy();
+    expect(retry.hasAttribute("aria-disabled")).toBe(false);
+  });
+
+  it("offers a new generation if the unread report expires before retry", async () => {
+    getReport.mockRejectedValueOnce(new Error("Result unavailable")).mockResolvedValue(report);
+    const page = render(<SearchInsightsPage />);
+    await screen.findByRole("button", { name: "Retry loading report" });
+    statuses.set("report-1", { ...statuses.get("report-1"), status: "expired" });
+    page.rerender(<SearchInsightsPage />);
+    expect(screen.getByRole("alert").textContent).toContain("expired");
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByRole("table");
+    expect(startReport.mock.lastCall?.[0].refreshOf).toBe("report-1");
   });
 
   it("keeps Refresh focused and inert until the new report is loaded", async () => {

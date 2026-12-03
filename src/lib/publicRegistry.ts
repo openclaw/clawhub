@@ -8,6 +8,7 @@ export const PublicRegistryPaths = {
   home: "/",
   skills: "/skills",
   plugins: "/plugins",
+  templates: "/templates",
   official: "/official",
   search: "/search",
   audits: "/audits",

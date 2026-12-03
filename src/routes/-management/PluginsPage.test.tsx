@@ -41,6 +41,27 @@ describe("PluginsPage lookup", () => {
     expect(onManagePlugin).toHaveBeenCalledTimes(2);
   });
 
+  it("returns keyboard focus to Package when clearing the selected plugin", () => {
+    const { rerender } = render(<PluginsPage {...props} selectedPluginName={props.pluginSearch} />);
+    const clear = screen.getByRole("link", { name: "Clear selection" });
+    const input = screen.getByRole("searchbox", { name: "Package" });
+    clear.focus();
+    fireEvent.click(clear, { detail: 0 });
+    rerender(<PluginsPage {...props} pluginSearch="" />);
+    expect(document.activeElement).toBe(input);
+  });
+
+  it.each([{ detail: 1 }, { detail: 0, ctrlKey: true }, { detail: 0, metaKey: true }])(
+    "does not move focus for a pointer or modified clear activation (%j)",
+    (activation) => {
+      render(<PluginsPage {...props} selectedPluginName={props.pluginSearch} />);
+      const clear = screen.getByRole("link", { name: "Clear selection" });
+      clear.focus();
+      fireEvent.click(clear, activation);
+      expect(document.activeElement).toBe(clear);
+    },
+  );
+
   it("updates the same status region from loading to a lookup miss", () => {
     const { rerender } = render(<PluginsPage {...props} />);
     const status = screen.getByRole("status");
@@ -100,5 +121,48 @@ describe("PluginsPage selected plugin actions", () => {
       screen.getByRole("link", { name: "Runtime Check" }).getAttribute("href"),
     );
     expect(feature.textContent).toBe(verb);
+  });
+});
+
+describe("PluginsPage result card", () => {
+  it("wraps complete long metadata without changing the result actions", () => {
+    const name = `@example/${"telemetrypipeline".repeat(7)}`;
+    const summary = `Pipeline identifier: ${"telemetrypipeline".repeat(10)}`;
+    const onSetPackageBatch = vi.fn();
+    const plugin = {
+      _id: "packages:telemetry" as Id<"packages">,
+      _creationTime: 1,
+      name,
+      normalizedName: name,
+      displayName: "Telemetry Pipeline",
+      summary,
+      ownerUserId: "users:example" as Id<"users">,
+      family: "code-plugin",
+      templateProfilePolicyVersion: undefined,
+      channel: "community",
+      isOfficial: false,
+      tags: {},
+      stats: { downloads: 0, installs: 0, stars: 0, versions: 0 },
+      createdAt: 1,
+      updatedAt: 1,
+    } satisfies NonNullable<PluginByNameResult>["package"];
+
+    render(
+      <PluginsPage
+        {...props}
+        pluginSearch={name}
+        selectedPluginName={name}
+        selectedPlugin={{ package: plugin, owner: null, latestRelease: null, highlighted: null }}
+        onSetPackageBatch={onSetPackageBatch}
+      />,
+    );
+
+    expect(screen.getByText(name, { exact: true }).classList.contains("wrap-anywhere")).toBe(true);
+    expect(screen.getByText(summary, { exact: true }).classList.contains("wrap-anywhere")).toBe(
+      true,
+    );
+    expect(screen.getByRole("link", { name: `View ${name}` })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: `Feature ${name}` }));
+    expect(onSetPackageBatch).toHaveBeenCalledExactlyOnceWith(plugin._id, "highlighted");
   });
 });

@@ -1,10 +1,23 @@
 import { Link } from "@tanstack/react-router";
 import { Button } from "../../components/ui/button";
-import {
-  formatShortTimestamp,
-  resolveOwnerParam,
-  type RecentVersionEntry,
-} from "./managementShared";
+import { resolveOwnerParam, type RecentVersionEntry } from "./managementShared";
+
+// Use one clock so a timestamp can be shared across moderator time zones.
+const pushTimestampFormat = new Intl.DateTimeFormat("en-US", {
+  timeZone: "UTC",
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+  timeZoneName: "short",
+});
+
+function PushTimestamp({ value }: { value: number }) {
+  const date = new Date(value);
+  return <time dateTime={date.toISOString()}>{pushTimestampFormat.format(date)}</time>;
+}
 
 export function RecentPushesPage({
   recentVersions,
@@ -31,11 +44,11 @@ export function RecentPushesPage({
         </div>
         {recentVersions?.map((entry) => (
           <div key={entry.version._id} className="management-item">
-            <div className="management-item-main">
+            <div className="management-item-main wrap-anywhere">
               <strong>{entry.skill?.displayName ?? "Unknown skill"}</strong>
               <div className="section-subtitle m-0">
                 v{entry.version.version} · @{entry.owner?.handle ?? entry.owner?.name ?? "user"} ·{" "}
-                {formatShortTimestamp(entry.version._creationTime)}
+                <PushTimestamp value={entry.version._creationTime} />
               </div>
             </div>
             <div className="management-actions">

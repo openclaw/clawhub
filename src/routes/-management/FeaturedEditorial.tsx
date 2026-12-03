@@ -25,17 +25,17 @@ export function FeaturedEditorial({
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const pendingClearIndex = useRef<number | null>(null);
+  const pendingFocusIndex = useRef<number | null>(null);
   const pluginNameInputs = useRef<Array<HTMLInputElement | null>>([]);
   const addChoiceRef = useRef<HTMLButtonElement>(null);
   const saveErrorRef = useRef<HTMLDivElement>(null);
   const saveControlsRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    const index = pendingClearIndex.current;
+    const index = pendingFocusIndex.current;
     if (index === null) return;
-    pendingClearIndex.current = null;
+    pendingFocusIndex.current = null;
     if (!draft) return;
-    // The next choice slides into the cleared position; focus it after its value is committed.
+    // Focus the chosen slot after its input is mounted and its value is committed.
     const lastIndex = draft.items.length - 1;
     const target =
       lastIndex < 0 ? addChoiceRef.current : pluginNameInputs.current[Math.min(index, lastIndex)];
@@ -236,7 +236,7 @@ export function FeaturedEditorial({
                       type="button"
                       variant="outline"
                       onClick={() => {
-                        pendingClearIndex.current = index;
+                        pendingFocusIndex.current = index;
                         setDraft(
                           (current) =>
                             current && {
@@ -267,7 +267,9 @@ export function FeaturedEditorial({
                 type="button"
                 variant="outline"
                 disabled={saving}
-                onClick={() =>
+                onClick={() => {
+                  // The new input is before Add in tab order, and Add disappears at the limit.
+                  pendingFocusIndex.current = draft.items.length;
                   setDraft(
                     (current) =>
                       current && {
@@ -277,8 +279,8 @@ export function FeaturedEditorial({
                           { id: "plugin:", name: "", displayName: "", reason: "" },
                         ],
                       },
-                  )
-                }
+                  );
+                }}
               >
                 Add editorial choice
               </Button>

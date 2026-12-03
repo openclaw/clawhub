@@ -28,6 +28,7 @@ function renderSkill({
   auditLogs = [],
   withDuplicate = false,
   admin = false,
+  ownerSummary = "Loading owners…",
   nextOwner = ownerId,
   featured = false,
   official = false,
@@ -36,6 +37,7 @@ function renderSkill({
   auditLogs?: NonNullable<SkillBySlugResult>["auditLogs"];
   withDuplicate?: boolean;
   admin?: boolean;
+  ownerSummary?: string;
   nextOwner?: Id<"users">;
   featured?: boolean;
   official?: boolean;
@@ -86,6 +88,10 @@ function renderSkill({
     component: function SkillFixture() {
       const [draft, setDraft] = useState(withDuplicate ? originalSlug : "");
       const [isOther, setOther] = useState(false);
+      const [ownerSearch, setOwnerSearch] = useState("");
+      const ownerOptions = [ownerId, newOwnerId]
+        .filter((id) => id === ownerId || id.includes(ownerSearch))
+        .map((userId) => ({ userId, label: `@${userId}` }));
       const selected = isOther
         ? {
             ...selectedSkill,
@@ -107,9 +113,9 @@ function renderSkill({
           <SkillsPage
             admin={admin}
             currentUserId={null}
-            ownerOptions={[]}
-            ownerSearch=""
-            ownerSummary=""
+            ownerOptions={ownerOptions}
+            ownerSearch={ownerSearch}
+            ownerSummary={ownerSummary}
             ownerUsers={[]}
             selectedDuplicate={draft}
             selectedOwner={nextOwner}
@@ -119,7 +125,7 @@ function renderSkill({
             staff
             onBanUser={noop}
             onChangeOwner={onChangeOwner}
-            onChangeOwnerSearch={noop}
+            onChangeOwnerSearch={setOwnerSearch}
             onChangeSelectedDuplicate={setDraft}
             onChangeSelectedOwner={noop}
             onChangeSkillSearch={noop}
@@ -165,6 +171,16 @@ function pendingMutation() {
 function button(name: string) {
   return screen.getByRole<HTMLButtonElement>("button", { name });
 }
+
+it.each(["Loading owners…", "Showing 2 of 2"])(
+  "keeps the owner search name separate from the %s status",
+  async (ownerSummary) => {
+    renderSkill({ admin: true, ownerSummary });
+
+    expect(await screen.findByRole("searchbox", { name: "owner search" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(ownerSummary);
+  },
+);
 
 it("wraps long audit notes and keeps the expanded JSON intact", async () => {
   const metadata = {
@@ -350,6 +366,26 @@ it("disables owner changes when the draft matches the persisted owner", async ()
   expect(onChangeOwner).not.toHaveBeenCalled();
 });
 
+it("does not transfer to an owner who is no longer visible in the picker", async () => {
+  const { onChangeOwner } = renderSkill({ admin: true, nextOwner: newOwnerId });
+  const search = await screen.findByRole("searchbox", { name: "owner search" });
+  const picker = screen.getByRole("combobox");
+  expect(picker.textContent).toBe(`@${newOwnerId}`);
+  expect(button("Change owner").disabled).toBe(false);
+
+  fireEvent.change(search, { target: { value: "no-match" } });
+  expect(picker.textContent).toBe("Select an owner");
+  fireEvent.click(button("Change owner"));
+  expect(onChangeOwner).not.toHaveBeenCalled();
+  expect(button("Change owner").disabled).toBe(true);
+
+  fireEvent.change(search, { target: { value: "studio" } });
+  expect(picker.textContent).toBe(`@${newOwnerId}`);
+  fireEvent.click(button("Change owner"));
+  await screen.findByText("Skill owner changed.");
+  expect(onChangeOwner.mock.calls).toEqual([[skillId, newOwnerId]]);
+});
+
 it("awaits owner transfer and leaves the selection available on rejection", async () => {
   const { onChangeOwner, toastError } = renderSkill({ admin: true, nextOwner: newOwnerId });
   onChangeOwner.mockRejectedValueOnce(new Error("User not found"));
@@ -358,7 +394,7 @@ it("awaits owner transfer and leaves the selection available on rejection", asyn
   expect((await screen.findByRole("alert")).textContent).toBe("User not found");
   expect(toastError.mock.calls).toEqual([["User not found"]]);
   fireEvent.click(button("Change owner"));
-  expect((await screen.findByRole("status")).textContent).toBe("Skill owner changed.");
+  expect((await screen.findByText("Skill owner changed.")).getAttribute("role")).toBe("status");
   expect(onChangeOwner.mock.calls).toEqual([
     [skillId, newOwnerId],
     [skillId, newOwnerId],
@@ -395,7 +431,7 @@ it.each([
     const mutate = callbacks[action];
     fireEvent.click(await screen.findByRole("button", { name: label }));
     expect(button(pending).disabled).toBe(true);
-    expect((await screen.findByRole("status")).textContent).toBe(success);
+    expect((await screen.findByText(success)).getAttribute("role")).toBe("status");
     expect(mutate.mock.calls).toEqual([[skillId, value]]);
     expect(callbacks.toastSuccess.mock.calls).toEqual([[success]]);
   },

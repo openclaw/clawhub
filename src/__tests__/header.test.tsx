@@ -306,7 +306,10 @@ describe("Header", () => {
     ).toBeTruthy();
     expect(screen.getAllByText("Skills")).toHaveLength(1);
     expect(screen.getAllByText("Plugins")).toHaveLength(1);
-    expect(screen.getAllByText("Official")).toHaveLength(1);
+    expect(within(topNav).getByRole("link", { name: "Templates" }).getAttribute("href")).toBe(
+      "/templates",
+    );
+    expect(screen.queryByText("Official")).toBeNull();
     expect(screen.getAllByText("Docs")).toHaveLength(2);
     expect(screen.queryByText("About")).toBeNull();
     expect(screen.queryByText("Dashboard")).toBeNull();
@@ -320,7 +323,10 @@ describe("Header", () => {
     expect(screen.getAllByText("Home")).toHaveLength(1);
     expect(screen.getAllByText("Skills")).toHaveLength(2);
     expect(screen.getAllByText("Plugins")).toHaveLength(2);
-    expect(screen.getAllByText("Official")).toHaveLength(2);
+    expect(
+      screen.getAllByText("Templates").map((el) => el.closest("a")?.getAttribute("href")),
+    ).toEqual(["/templates", "/templates"]);
+    expect(screen.queryByText("Official")).toBeNull();
     expect(screen.getAllByText("Docs")).toHaveLength(3);
     expect(screen.queryByText("About")).toBeNull();
   });
@@ -1096,7 +1102,7 @@ describe("Header", () => {
       .map((element) => element.textContent?.trim())
       .filter((label): label is string => Boolean(label));
 
-    expect(labels.slice(0, 5)).toEqual(["Home", "Skills", "Plugins", "Official", "Docs"]);
+    expect(labels.slice(0, 5)).toEqual(["Home", "Skills", "Plugins", "Templates", "Docs"]);
     expect(
       document.querySelector(".mobile-nav-appearance-section .navbar-theme-switcher"),
     ).toBeTruthy();
@@ -1123,7 +1129,7 @@ describe("Header", () => {
       .map((element) => element.textContent?.trim())
       .filter((label): label is string => Boolean(label));
 
-    expect(labels).toEqual(["Home", "Skills", "Plugins", "Official", "Docs", "Support"]);
+    expect(labels).toEqual(["Home", "Skills", "Plugins", "Templates", "Docs", "Support"]);
   });
 
   it("links profile and bookmarks from the signed-in avatar menu", () => {

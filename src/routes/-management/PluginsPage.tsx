@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { useRef } from "react";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { hasOfficialBadge } from "../../lib/badges";
@@ -26,6 +27,7 @@ export function PluginsPage({
   onSetPackageBatch: (packageId: PluginPackageId, batch: "highlighted" | undefined) => void;
   isAdmin?: boolean;
 }) {
+  const packageInput = useRef<HTMLInputElement>(null);
   let lookupStatus = "";
   if (selectedPluginName) {
     if (selectedPlugin === undefined) lookupStatus = "Loading plugin…";
@@ -44,6 +46,7 @@ export function PluginsPage({
         <label className="management-control management-search">
           <span className="mono">Package</span>
           <input
+            ref={packageInput}
             type="search"
             placeholder="@scope/plugin-name or package-name"
             value={pluginSearch}
@@ -65,6 +68,18 @@ export function PluginsPage({
           Managing "{selectedPluginName}" ·{" "}
           <Link
             to="/management"
+            onClick={(event) => {
+              // The activated link disappears. Leave pointer and new-tab activations alone.
+              if (
+                event.detail === 0 &&
+                !event.altKey &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.shiftKey
+              ) {
+                packageInput.current?.focus();
+              }
+            }}
             search={{
               view: "plugins",
               skill: undefined,
@@ -115,11 +130,13 @@ export function PluginsPage({
                   <div className="management-sublist">
                     <div className="management-report-item">
                       <span className="management-report-meta">Package name</span>
-                      <span className="mono">{plugin.name}</span>
+                      <span className="mono wrap-anywhere">{plugin.name}</span>
                     </div>
                     <div className="management-report-item">
                       <span className="management-report-meta">Summary</span>
-                      <span>{plugin.summary ?? "No summary provided."}</span>
+                      <span className="wrap-anywhere">
+                        {plugin.summary ?? "No summary provided."}
+                      </span>
                     </div>
                     <div className="management-report-item">
                       <span className="management-report-meta">Featured state</span>
