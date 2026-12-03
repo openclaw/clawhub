@@ -1,5 +1,5 @@
 import { useConvex, useMutation } from "convex/react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import { Button } from "../../components/ui/button";
 import { Card } from "../../components/ui/card";
@@ -29,45 +29,72 @@ export function DownloadsPage() {
   const convex = useConvex();
   const requestRefresh = useMutation(api.downloadAnalytics.refresh);
   const [summary, setSummary] = useState<DownloadSummary | null>(null);
-  const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [summaryReadFailed, setSummaryReadFailed] = useState(false);
+  const [retryingSummary, setRetryingSummary] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [now, setNow] = useState(Date.now);
+  const retryRead = useRef<(() => void) | null>(null);
+  const refreshRevision = useRef(0);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const freshnessHeading = useRef<HTMLHeadingElement>(null);
+
+  const applySummary = useCallback((value: DownloadSummary) => {
+    // The retry button disappears on recovery; only move focus if it still had focus.
+    if (retryButton.current && document.activeElement === retryButton.current) {
+      freshnessHeading.current?.focus();
+    }
+    setSummary(value);
+    setSummaryReadFailed(false);
+    setNow(Date.now());
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    const read = () => {
-      void convex
-        .query(api.downloadAnalytics.getSummary, {})
-        .then((value) => {
-          if (active) {
-            setSummary(value);
-            setSummaryError(null);
-            setNow(Date.now());
-          }
-        })
-        .catch(() => {
-          if (active)
-            setSummaryError(
-              "Could not load the download summary. Retry or check your admin access.",
-            );
-        });
+    let stopRead: (() => void) | undefined;
+    const finishRead = () => {
+      stopRead?.();
+      stopRead = undefined;
+      setRetryingSummary(false);
     };
+    const read = (retry = false) => {
+      if (retry) setRetryingSummary(true);
+      // Retry and polling share one read without resetting the polling cadence.
+      if (stopRead) return;
+      const revision = refreshRevision.current;
+      // Wait for a new result: query() can throw a cached error until the last unsubscribe reaches the server.
+      const watch = convex.watchQuery(api.downloadAnalytics.getSummary, {});
+      stopRead = watch.onUpdate(() => {
+        let value: DownloadSummary | undefined;
+        try {
+          value = watch.localQueryResult();
+        } catch {
+          finishRead();
+          if (revision === refreshRevision.current) setSummaryReadFailed(true);
+          return;
+        }
+        if (value === undefined) return;
+        finishRead();
+        // An older read must not undo the summary returned by a manual refresh.
+        if (revision === refreshRevision.current) applySummary(value);
+      });
+    };
+    retryRead.current = () => read(true);
     read();
     const timer = setInterval(read, 30_000);
     return () => {
-      active = false;
+      stopRead?.();
+      retryRead.current = null;
       clearInterval(timer);
     };
-  }, [convex]);
+  }, [applySummary, convex]);
 
   const refresh = async () => {
     setRefreshing(true);
     setRefreshError(null);
     try {
-      setSummary(await requestRefresh({}));
-      setSummaryError(null);
-      setNow(Date.now());
+      const value = await requestRefresh({});
+      refreshRevision.current++;
+      applySummary(value);
     } catch {
       setRefreshError(
         "Could not refresh the download summary. The last available numbers are unchanged.",
@@ -110,10 +137,25 @@ export function DownloadsPage() {
           {refreshError}
         </p>
       ) : null}
-      {summaryError ? (
-        <p role="alert" className="text-destructive">
-          {summaryError}
-        </p>
+      {summaryReadFailed ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <p role="alert" className="text-destructive">
+            Could not load the download summary.
+            {summary ? " Showing the last loaded summary." : null}
+          </p>
+          <Button
+            ref={retryButton}
+            type="button"
+            variant="outline"
+            aria-disabled={retryingSummary || undefined}
+            className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+            onClick={() => {
+              if (!retryingSummary) retryRead.current?.();
+            }}
+          >
+            {retryingSummary ? "Retrying summary…" : "Retry loading summary"}
+          </Button>
+        </div>
       ) : null}
       {summary?.lastError ? <p role="alert">{summary.lastError}</p> : null}
       {summary?.countingPaused ? (
@@ -123,7 +165,10 @@ export function DownloadsPage() {
           </p>
         </Card>
       ) : null}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2" aria-busy={!summary && !summaryError}>
+      <div
+        className="grid grid-cols-1 gap-4 md:grid-cols-2"
+        aria-busy={!summary && !summaryReadFailed}
+      >
         <Card>
           <h2 className="text-sm text-muted-foreground">Past 24 hours</h2>
           <p className="text-4xl font-semibold tabular-nums">{count(summary?.downloadsLast24h)}</p>
@@ -140,8 +185,10 @@ export function DownloadsPage() {
         </Card>
       </div>
       <Card>
-        <h2 className="text-base font-semibold">Summary freshness</h2>
-        {!summary && !summaryError ? <p role="status">Loading summary…</p> : null}
+        <h2 ref={freshnessHeading} tabIndex={-1} className="text-base font-semibold">
+          Summary freshness
+        </h2>
+        {!summary && !summaryReadFailed ? <p role="status">Loading summary…</p> : null}
         {summary?.status === "pending" ? (
           <p role="status">
             The first summary is not ready.

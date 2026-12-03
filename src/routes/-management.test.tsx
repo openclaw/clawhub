@@ -9,7 +9,7 @@ const useQueryMock = vi.fn();
 const usePaginatedQueryMock = vi.fn();
 const useMutationMock = vi.fn();
 const useActionMock = vi.fn();
-const convexClientMock = { query: vi.fn() };
+const convexClientMock = { query: vi.fn(), watchQuery: vi.fn() };
 const navigateMock = vi.fn();
 const useAuthStatusMock = vi.fn();
 const signInMock = vi.fn();
@@ -1501,7 +1501,9 @@ describe("Management", () => {
     ["system", "System"],
     ["settings", "Settings"],
   ])("preserves the %s URL and breadcrumb label", async (view, label) => {
-    if (view === "downloads") convexClientMock.query.mockResolvedValue(null);
+    if (view === "downloads") {
+      convexClientMock.watchQuery.mockReturnValueOnce({ onUpdate: () => () => {} });
+    }
     if (view === "search-insights") {
       useMutationMock.mockReturnValue(
         vi.fn().mockResolvedValue({ reportId: "report:1", status: "pending" }),
@@ -1513,6 +1515,11 @@ describe("Management", () => {
 
     const { container } = render(<Management />);
 
+    if (view === "downloads") {
+      expect(getFunctionName(convexClientMock.watchQuery.mock.lastCall?.[0])).toBe(
+        "downloadAnalytics:getSummary",
+      );
+    }
     await waitFor(() =>
       expect(container.querySelector(".management-breadcrumb strong")?.textContent).toBe(label),
     );
