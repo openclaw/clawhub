@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "convex/react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import {
   FEATURED_EDITORIAL_SLOTS,
@@ -25,6 +25,12 @@ export function FeaturedEditorial({
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const focusAddedChoiceRef = useRef(false);
+  const focusNewChoice = useCallback((input: HTMLInputElement | null) => {
+    if (!input || !focusAddedChoiceRef.current) return;
+    focusAddedChoiceRef.current = false;
+    input.focus();
+  }, []);
   const saveErrorRef = useRef<HTMLDivElement>(null);
   const saveControlsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -169,6 +175,7 @@ export function FeaturedEditorial({
                   <label>
                     Plugin name
                     <input
+                      ref={index === draft.items.length - 1 ? focusNewChoice : undefined}
                       required
                       maxLength={200}
                       value={item.name}
@@ -248,7 +255,9 @@ export function FeaturedEditorial({
                 type="button"
                 variant="outline"
                 disabled={saving}
-                onClick={() =>
+                onClick={() => {
+                  // The new row is before Add in tab order, and Add unmounts at the limit.
+                  focusAddedChoiceRef.current = true;
                   setDraft(
                     (current) =>
                       current && {
@@ -258,8 +267,8 @@ export function FeaturedEditorial({
                           { id: "plugin:", name: "", displayName: "", reason: "" },
                         ],
                       },
-                  )
-                }
+                  );
+                }}
               >
                 Add editorial choice
               </Button>

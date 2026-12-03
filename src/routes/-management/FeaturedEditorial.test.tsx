@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import { beforeEach, expect, it, vi } from "vitest";
+import { FEATURED_EDITORIAL_SLOTS } from "../../../convex/lib/featuredSelections";
 import { FeaturedEditorial } from "./FeaturedEditorial";
 const { save, current } = vi.hoisted(() => ({ save: vi.fn(), current: { revision: 3 } }));
 const editorial = [
@@ -29,6 +30,25 @@ beforeEach(() => {
   save.mockReset();
   current.revision = 3;
 });
+it.each([2, FEATURED_EDITORIAL_SLOTS])(
+  "focuses the new Plugin name when adding editorial slot %i without saving",
+  (slot) => {
+    render(<FeaturedEditorial artifactKind="plugin" />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit editorial choices" }));
+    const add = screen.getByRole("button", { name: "Add editorial choice" });
+    for (let index = 2; index <= slot; index++) {
+      add.focus();
+      fireEvent.click(add);
+    }
+
+    const choice = screen.getByRole("group", { name: `Editorial slot ${slot}` });
+    expect(document.activeElement).toBe(
+      within(choice).getByRole("textbox", { name: "Plugin name" }),
+    );
+    expect(add.isConnected).toBe(slot < FEATURED_EDITORIAL_SLOTS);
+    expect(save).not.toHaveBeenCalled();
+  },
+);
 it("shows pending reservations without links and saves editorial data without publishing", async () => {
   save.mockResolvedValue({ revision: 4 });
   render(<FeaturedEditorial artifactKind="plugin" reportRevision={3} />);
