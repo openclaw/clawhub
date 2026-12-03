@@ -2188,6 +2188,25 @@ describe("Management", () => {
     expect(screen.getByPlaceholderText("Why are you taking this action? (optional)")).toBeTruthy();
   });
 
+  it("labels the pending publisher abuse nomination's triage note textarea", () => {
+    const item = makePublisherAbuseItem();
+    usePaginatedQueryMock.mockImplementation((query, args) => ({
+      results:
+        getFunctionName(query) === "publisherAbuse:listReviewItemsPage" && args !== "skip"
+          ? [item]
+          : [],
+      status: "Exhausted",
+      loadMore: vi.fn(),
+    }));
+
+    render(<Management />);
+    fireEvent.click(screen.getByRole("button", { name: "Open details for spammy-pub" }));
+
+    const sheet = within(screen.getByRole("dialog", { name: "spammy-pub" }));
+    const textarea = sheet.getByRole<HTMLTextAreaElement>("textbox", { name: "Triage note" });
+    expect(textarea.labels?.item(0)).toBe(sheet.getByText("Triage note", { exact: true }));
+  });
+
   it("closes the abuse drawer when search hides the selected nomination", async () => {
     const item = makePublisherAbuseItem();
     const secondItem = makePublisherAbuseItem({

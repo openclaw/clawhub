@@ -110,6 +110,7 @@ export function AbusePage({
   onToggleAutoban: (opener: HTMLButtonElement) => void;
 }) {
   const queueId = useId();
+  const triageNoteId = useId();
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [focusedTab, setFocusedTab] = useState<PublisherAbuseTab | null>(null);
   const [selectedSignalItem, setSelectedSignalItem] = useState<PublisherAbuseSignalEntry | null>(
@@ -824,8 +825,11 @@ export function AbusePage({
                   </section>
                 ) : selectedItem.nomination.label === "potential_ban_candidate" ? (
                   <section className="pa-zone pa-review">
-                    <div className="pa-section-label">Triage note</div>
+                    <label className="pa-section-label" htmlFor={triageNoteId}>
+                      Triage note
+                    </label>
                     <Textarea
+                      id={triageNoteId}
                       maxLength={USER_BAN_REASON_MAX_LENGTH}
                       placeholder="Why are you taking this action? (optional)"
                       value={notes}
