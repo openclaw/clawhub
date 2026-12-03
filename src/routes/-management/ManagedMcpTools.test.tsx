@@ -134,7 +134,12 @@ describe("ManagedMcpTools", () => {
       fireEvent.change(name, { target: { value: "Revised documentation" } });
       name.focus();
       if (dismiss === "Escape") fireEvent.keyDown(name, { key: "Escape" });
-      else fireEvent.click(within(editor).getByRole("button", { name: "Close" }));
+      else {
+        const close = within(editor).getByRole("button", { name: "Close" });
+        // A real pointer click focuses Close before its click handler dismisses the editor.
+        close.focus();
+        fireEvent.click(close);
+      }
 
       const prompt = screen.getByRole("dialog", { name: "Discard unpublished changes?" });
       const keepEditing = within(prompt).getByRole("button", { name: "Keep editing" });

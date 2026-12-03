@@ -54,6 +54,7 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
   const formHandle = useRef<EditorFormHandle>(null);
   const keepEditingRef = useRef<HTMLButtonElement>(null);
   const resumeEditingRef = useRef<HTMLElement>(null);
+  const lastEditorControlRef = useRef<HTMLElement>(null);
   const [unpublishTarget, setUnpublishTarget] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [openingEditor, setOpeningEditor] = useState(false);
@@ -126,6 +127,7 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
   function closeEditor(restoreLauncher: boolean) {
     editorDismissalTargetRef.current = restoreLauncher ? (editor?.opener ?? null) : null;
     resumeEditingRef.current = null;
+    lastEditorControlRef.current = null;
     setConfirmDiscard(false);
     setEditor(null);
   }
@@ -293,8 +295,8 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
           const state = formHandle.current?.dismissalState();
           if (state === "submitting") return;
           if (state === "changed") {
-            const active = document.activeElement;
-            resumeEditingRef.current = active instanceof HTMLElement ? active : null;
+            // Close takes focus before dismissal; remember the field the person was editing.
+            resumeEditingRef.current = lastEditorControlRef.current;
             setConfirmDiscard(true);
             return;
           }
@@ -351,12 +353,22 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
             </div>
           ) : null}
           {editor ? (
-            <div hidden={confirmDiscard}>
+            <div
+              hidden={confirmDiscard}
+              onFocusCapture={(event) => {
+                if (
+                  event.target instanceof HTMLElement &&
+                  event.currentTarget.contains(event.target)
+                )
+                  lastEditorControlRef.current = event.target;
+              }}
+            >
               <ManagedMcpForm
                 ref={formHandle}
                 initial={editor.definition}
                 onPublished={(receipt) => {
                   editorDismissalTargetRef.current = null;
+                  lastEditorControlRef.current = null;
                   setEditor(null);
                   setPublication(receipt);
                   setStatus(
