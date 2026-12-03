@@ -1,5 +1,5 @@
 import { ConvexError } from "convex/values";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Badge } from "../../components/ui/badge";
@@ -186,6 +186,37 @@ function statusBadgeLabel(promotion: PromotionEntry, now: number) {
   return "active";
 }
 
+// One timer for the list, even when several promotions change at the same instant.
+function usePromotionWindowClock(promotions: PromotionEntry[] | undefined) {
+  const [, refresh] = useReducer((tick: number) => tick + 1, 0);
+  const now = Date.now();
+  let next = Infinity;
+  for (const promotion of promotions ?? []) {
+    if (promotion.status !== "active") continue;
+    if (now < promotion.startsAt) next = Math.min(next, promotion.startsAt);
+    else if (now <= promotion.endsAt) next = Math.min(next, promotion.endsAt + 1);
+  }
+
+  useEffect(() => {
+    if (!Number.isFinite(next)) return undefined;
+    let timer: ReturnType<typeof setTimeout>;
+    const check = () => {
+      clearTimeout(timer);
+      const remaining = next - Date.now();
+      if (remaining <= 0) refresh();
+      // Delays above the signed 32-bit browser limit wrap instead of waiting.
+      else timer = setTimeout(check, Math.min(remaining, 2_147_483_647));
+    };
+    check();
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [next]);
+  return now;
+}
+
 export function PromotionsPage({
   promotions,
   pageStatus = promotions === undefined ? "LoadingFirstPage" : "Exhausted",
@@ -250,7 +281,7 @@ export function PromotionsPage({
     const exhaustedText = pageStatus === "Exhausted" ? " No more promotions." : "";
     paginationStatus = pendingText + countText + exhaustedText;
   }
-  const now = Date.now();
+  const now = usePromotionWindowClock(displayedPromotions);
   const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const scheduleHint = `Browser time zone: ${browserTimeZone}`;
 

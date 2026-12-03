@@ -89,6 +89,75 @@ describe("PromotionsPage", () => {
     ]);
   });
 
+  it("updates the status of an untouched active row as its inclusive window passes", () => {
+    vi.useFakeTimers();
+    try {
+      const startsAt = Date.now() + 1_000;
+      const endsAt = startsAt + 2_000;
+      const onSetStatus = vi.fn();
+      render(
+        <PromotionsPage
+          promotions={[
+            makePromotion({ status: "active", startsAt, endsAt }),
+            makePromotion({ _id: "promotions:2", startsAt, endsAt }),
+          ]}
+          onCreate={vi.fn()}
+          onUpdate={vi.fn()}
+          onSetStatus={onSetStatus}
+        />,
+      );
+      expect(screen.getByText("active (starts soon)")).toBeTruthy();
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+      expect(screen.getByText("active")).toBeTruthy();
+      act(() => {
+        vi.advanceTimersByTime(2_000);
+      });
+      expect(screen.getByText("active")).toBeTruthy();
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(screen.getByText("active (window over)")).toBeTruthy();
+      expect(screen.getByText("draft")).toBeTruthy();
+      expect(onSetStatus).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reschedules a distant boundary when the subscription replaces a row", () => {
+    vi.useFakeTimers();
+    try {
+      const now = Date.now();
+      const startsAt = now + 2_147_483_647 + 500;
+      const row = (start: number) =>
+        makePromotion({ status: "active", startsAt: start, endsAt: start + 100 });
+      const handlers = { onCreate: vi.fn(), onUpdate: vi.fn(), onSetStatus: vi.fn() };
+      const { rerender, unmount } = render(
+        <PromotionsPage promotions={[row(startsAt)]} {...handlers} />,
+      );
+      act(() => {
+        vi.advanceTimersByTime(2_147_483_647);
+      });
+      expect(screen.getByText("active (starts soon)")).toBeTruthy();
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(screen.getByText("active")).toBeTruthy();
+      rerender(<PromotionsPage promotions={[row(Date.now() + 25)]} {...handlers} />);
+      expect(screen.getByText("active (starts soon)")).toBeTruthy();
+      act(() => {
+        vi.advanceTimersByTime(25);
+      });
+      expect(screen.getByText("active")).toBeTruthy();
+      unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("moves focus to the populated editor every time Edit is chosen", () => {
     const onSetStatus = vi.fn();
     render(
