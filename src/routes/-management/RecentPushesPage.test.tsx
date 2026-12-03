@@ -73,6 +73,28 @@ it("shows each push's full UTC date and minute with an exact machine-readable ti
   expect(beforeMidnight.getAttribute("datetime")).toBe("2025-12-31T23:58:03.210Z");
 });
 
+it("only attributes a push to the matching account, without inventing handles", async () => {
+  const owner = { _id: ownerUserId, _creationTime: 1 };
+  const otherUserId = "different-account" as Id<"users">;
+  renderRecentPushes([
+    { ...push("1", skill), owner: { ...owner, displayName: "Release Team", name: "gh-login" } },
+    { ...push("2", skill), owner: { ...owner, email: "private@example.invalid" } },
+    {
+      ...push("3", { ...skill, ownerUserId: otherUserId }),
+      owner: { ...owner, _id: otherUserId, handle: "new-owner" },
+    },
+    push("4", null),
+    { ...push("5", skill), owner: { ...owner, handle: "user" } },
+    { ...push("6", skill), owner: { ...owner, name: "unverified-handle" } },
+  ]);
+
+  expect(await screen.findByText("v1 · Release Team ·")).toBeTruthy();
+  for (const version of ["2", "3", "4", "6"]) {
+    expect(screen.getByText(`v${version} · Publisher unavailable ·`)).toBeTruthy();
+  }
+  expect(screen.getByText("v5 · @user ·")).toBeTruthy();
+});
+
 it("announces when loading resolves to an empty result in the same status region", () => {
   const { rerender } = render(<RecentPushesPage recentVersions={undefined} />);
   const status = screen.getByRole("status");

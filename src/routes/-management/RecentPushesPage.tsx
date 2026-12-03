@@ -19,6 +19,13 @@ function PushTimestamp({ value }: { value: number }) {
   return <time dateTime={date.toISOString()}>{pushTimestampFormat.format(date)}</time>;
 }
 
+function pushPublisherLabel({ owner, version }: RecentVersionEntry) {
+  // The feed resolves the skill's current owner, not the account that pushed this version.
+  if (!owner || owner._id !== version.createdBy) return "Publisher unavailable";
+  const handle = owner.handle?.trim();
+  return handle ? `@${handle}` : owner.displayName?.trim() || "Publisher unavailable";
+}
+
 export function RecentPushesPage({
   recentVersions,
 }: {
@@ -47,7 +54,7 @@ export function RecentPushesPage({
             <div className="management-item-main wrap-anywhere">
               <strong>{entry.skill?.displayName ?? "Unknown skill"}</strong>
               <div className="section-subtitle m-0">
-                v{entry.version.version} · @{entry.owner?.handle ?? entry.owner?.name ?? "user"} ·{" "}
+                v{entry.version.version} · {pushPublisherLabel(entry)} ·{" "}
                 <PushTimestamp value={entry.version._creationTime} />
               </div>
             </div>
