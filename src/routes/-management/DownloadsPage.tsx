@@ -111,13 +111,24 @@ export function DownloadsPage() {
     }
   };
   const ready = summary?.status === "ready";
-  const stale =
-    summary?.generatedAt != null &&
-    now > (summary.staleAfterAt ?? summary.generatedAt + 30 * 60_000);
+  const staleAt =
+    summary?.generatedAt != null
+      ? (summary.staleAfterAt ?? summary.generatedAt + 30 * 60_000)
+      : null;
+  const expiresAt = summary?.refreshInProgress ? summary.refreshExpiresAt : null;
+  useEffect(() => {
+    // A failed or stalled poll must not freeze the last report's local deadlines.
+    const next = Math.min(
+      staleAt != null && staleAt > now ? staleAt : Infinity,
+      expiresAt != null && expiresAt > now ? expiresAt : Infinity,
+    );
+    if (!Number.isFinite(next)) return undefined;
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, next - Date.now()));
+    return () => clearTimeout(timer);
+  }, [expiresAt, now, staleAt]);
+  const stale = staleAt != null && now >= staleAt;
   // The server allows a retry once the build expires, even if it has not cleared it yet.
-  const refreshInProgress =
-    summary?.refreshInProgress &&
-    (summary.refreshExpiresAt == null || now < summary.refreshExpiresAt);
+  const refreshInProgress = summary?.refreshInProgress && (expiresAt == null || now < expiresAt);
   const refreshDisabled = refreshing || refreshInProgress;
   const count = (value: number | null | undefined) =>
     ready && value != null ? numbers.format(value) : "—";
