@@ -41,6 +41,27 @@ describe("PluginsPage lookup", () => {
     expect(onManagePlugin).toHaveBeenCalledTimes(2);
   });
 
+  it("returns keyboard focus to Package when clearing the selected plugin", () => {
+    const { rerender } = render(<PluginsPage {...props} selectedPluginName={props.pluginSearch} />);
+    const clear = screen.getByRole("link", { name: "Clear selection" });
+    const input = screen.getByRole("searchbox", { name: "Package" });
+    clear.focus();
+    fireEvent.click(clear, { detail: 0 });
+    rerender(<PluginsPage {...props} pluginSearch="" />);
+    expect(document.activeElement).toBe(input);
+  });
+
+  it.each([{ detail: 1 }, { detail: 0, ctrlKey: true }, { detail: 0, metaKey: true }])(
+    "does not move focus for a pointer or modified clear activation (%j)",
+    (activation) => {
+      render(<PluginsPage {...props} selectedPluginName={props.pluginSearch} />);
+      const clear = screen.getByRole("link", { name: "Clear selection" });
+      clear.focus();
+      fireEvent.click(clear, activation);
+      expect(document.activeElement).toBe(clear);
+    },
+  );
+
   it("updates the same status region from loading to a lookup miss", () => {
     const { rerender } = render(<PluginsPage {...props} />);
     const status = screen.getByRole("status");
