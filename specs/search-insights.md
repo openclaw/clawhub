@@ -41,6 +41,10 @@ Editorial identities and reasons live in staff-managed data, never a source allo
 Unavailable or ineligible editorial entries stay pending with explicit reasons. Their
 slots are never filled from telemetry and cannot publish broken cards.
 
+Clearing an editorial choice changes only the draft. Focus moves to the Plugin name
+of the choice that slides into that slot, or the preceding choice when clearing the
+last slot. Clearing the only choice focuses Add editorial choice.
+
 For the eight automatic plugin slots, rank the complete positive metered ClawHub
 download population from `packageDailyStats.downloads` over the last thirty
 completed UTC days. For skills, keep the native recorded install ranking. Both
@@ -56,6 +60,9 @@ independent membership/version/timestamp baseline. Current metadata and public
 installability/security gates remain authoritative. Recent publication with positive
 ranking evidence may be labeled emerging, without inventing a growth estimate. Missing
 search evidence is unknown rather than zero demand.
+In Management, each candidate’s evidence disclosure includes the candidate heading and slot
+in its accessible name, so duplicate display names are distinguishable without changing the
+visible disclosure label.
 
 Daily facts retain their producer semantics and import provenance. Plugin downloads
 measure broader metered ClawHub activity, not unique users or successful installs,

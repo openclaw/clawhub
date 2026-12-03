@@ -188,7 +188,12 @@ export function PromotionsPage({
   onCreate: (input: PromotionInput) => Promise<void>;
   onLoadMore?: () => void;
   onUpdate: (targetSlug: string, input: PromotionInput) => Promise<void>;
-  onSetStatus: (slug: string, status: PromotionStatus) => void;
+  onSetStatus: (
+    slug: string,
+    ...change:
+      | [status: "active", opener: HTMLButtonElement]
+      | [status: Exclude<PromotionStatus, "active">]
+  ) => void;
 }) {
   const [form, setForm] = useState<PromotionFormState>(EMPTY_FORM);
   const [editing, setEditing] = useState<{ slug: string } | null>(null);
@@ -307,6 +312,7 @@ export function PromotionsPage({
                   className="management-action-btn"
                   type="button"
                   disabled={submitting}
+                  aria-label={`Edit ${promotion.title} (${promotion.slug})`}
                   onClick={() => {
                     setForm(promotionToForm(promotion));
                     // Each click should return to the editor, even for the same draft.
@@ -320,7 +326,8 @@ export function PromotionsPage({
                   <Button
                     className="management-action-btn"
                     type="button"
-                    onClick={() => onSetStatus(promotion.slug, "active")}
+                    aria-label={`Activate ${promotion.title} (${promotion.slug})`}
+                    onClick={(event) => onSetStatus(promotion.slug, "active", event.currentTarget)}
                   >
                     Activate
                   </Button>
@@ -329,6 +336,7 @@ export function PromotionsPage({
                   <Button
                     className="management-action-btn"
                     type="button"
+                    aria-label={`End ${promotion.title} (${promotion.slug})`}
                     onClick={() => onSetStatus(promotion.slug, "ended")}
                   >
                     End

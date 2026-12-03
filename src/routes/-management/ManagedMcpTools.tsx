@@ -2,7 +2,7 @@ import type { ManagedMcpDefinition } from "clawhub-schema";
 import { PLUGIN_CATEGORY_DEFINITIONS } from "clawhub-schema/catalogMetadata";
 import { useAction } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "../../../convex/_generated/api";
 import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
@@ -41,10 +41,12 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
   const [editor, setEditor] = useState<{ definition?: ManagedMcpDefinition } | null>(null);
   const [unpublishTarget, setUnpublishTarget] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [openingEditor, setOpeningEditor] = useState(false);
   const [status, setStatus] = useState("");
   const [publication, setPublication] = useState<PublicationReceipt | null>(null);
   const [managedId, setManagedId] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const editRequestRef = useRef<symbol | null>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const unpublishTriggerRef = useRef<HTMLButtonElement>(null);
   const unpublishOpenerRef = useRef<HTMLButtonElement>(null);
@@ -54,6 +56,15 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
   const id = packageName?.startsWith("@openclaw/") ? packageName.slice("@openclaw/".length) : null;
   // Invalidate immediately on navigation, including while the new selection is being verified.
   const confirmUnpublish = unpublishTarget !== null && unpublishTarget === id && managedId === id;
+  const feedback = openingEditor ? "Opening MCP editor…" : status;
+
+  useLayoutEffect(() => {
+    setOpeningEditor(false);
+    return () => {
+      // A reply for the previous selection must not open an editor or clear a newer request.
+      editRequestRef.current = null;
+    };
+  }, [id]);
 
   useEffect(() => {
     let current = true;
@@ -88,19 +99,26 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
   }, [confirmUnpublish, error]);
 
   async function edit() {
-    if (!id || managedId !== id) return;
-    setBusy(true);
+    // Keep the launcher focusable with aria-disabled; guard the action itself as well.
+    if (!id || managedId !== id || busy || editRequestRef.current) return;
+    const request = Symbol();
+    editRequestRef.current = request;
+    setOpeningEditor(true);
     setError("");
     setStatus("");
     setPublication(null);
     try {
       const definition = await getDefinition({ id });
+      if (editRequestRef.current !== request) return;
       if (!definition) throw new Error("Managed integration not found.");
       setEditor({ definition });
     } catch (caught) {
-      setError(message(caught));
+      if (editRequestRef.current === request) setError(message(caught));
     } finally {
-      setBusy(false);
+      if (editRequestRef.current === request) {
+        editRequestRef.current = null;
+        setOpeningEditor(false);
+      }
     }
   }
 
@@ -126,6 +144,8 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
         <Button
           ref={addButtonRef}
           onClick={() => {
+            editRequestRef.current = null;
+            setOpeningEditor(false);
             setError("");
             setStatus("");
             setPublication(null);
@@ -135,7 +155,13 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
           Add MCP integration
         </Button>
         {id && managedId === id ? (
-          <Button variant="outline" disabled={busy} onClick={() => void edit()}>
+          <Button
+            variant="outline"
+            disabled={busy}
+            aria-disabled={openingEditor || undefined}
+            className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+            onClick={() => void edit()}
+          >
             Edit MCP integration
           </Button>
         ) : null}
@@ -146,7 +172,7 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
               setUnpublishTarget(null);
               return;
             }
-            if (!id || managedId !== id || busy) return;
+            if (!id || managedId !== id || busy || openingEditor) return;
             unpublishOpenerRef.current = unpublishTriggerRef.current;
             setError("");
             setUnpublishTarget(id);
@@ -154,7 +180,7 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
         >
           {id && managedId === id ? (
             <DialogTrigger asChild>
-              <Button ref={unpublishTriggerRef} variant="outline" disabled={busy}>
+              <Button ref={unpublishTriggerRef} variant="outline" disabled={busy || openingEditor}>
                 Unpublish MCP integration
               </Button>
             </DialogTrigger>
@@ -205,11 +231,9 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
           </DialogContent>
         </Dialog>
       </div>
-      {status ? (
-        <p role="status" className="section-subtitle m-0">
-          {status}
-        </p>
-      ) : null}
+      <p role="status" className={feedback ? "section-subtitle m-0" : "sr-only"}>
+        {feedback}
+      </p>
       {publication ? (
         <div className="grid gap-2">
           <p className="section-subtitle m-0">

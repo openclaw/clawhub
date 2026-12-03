@@ -21,15 +21,6 @@ import { SignInPrompt } from "../components/SignInPrompt";
 import { ManagementSkeleton } from "../components/skeletons/ProtectedPageSkeletons";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "../components/ui/dialog";
-import { Textarea } from "../components/ui/textarea";
 import { isAdmin, isModerator } from "../lib/roles";
 import { useAuthStatus } from "../lib/useAuthStatus";
 import {
@@ -43,6 +34,10 @@ import {
 } from "./-management/AbusePage";
 import { DownloadsPage } from "./-management/DownloadsPage";
 import { DuplicatesPage } from "./-management/DuplicatesPage";
+import {
+  ManagementConfirmDialog,
+  type ManagementConfirmRequest,
+} from "./-management/ManagementConfirmDialog";
 import {
   formatManagementUserLabel,
   formatMutationError,
@@ -91,20 +86,6 @@ function isPublisherAbuseTab(value: unknown): value is PublisherAbuseTab {
   return typeof value === "string" && PUBLISHER_ABUSE_TABS.has(value);
 }
 
-type ManagementConfirmRequest = {
-  title: string;
-  body?: string;
-  confirmLabel: string;
-  destructive?: boolean;
-  reason?: {
-    label: string;
-    placeholder?: string;
-    required?: boolean;
-    maxLength?: number;
-  };
-  onConfirm: (reason: string | undefined) => void;
-};
-
 // Convex `useQuery` returns undefined while a new query (e.g. a changed search arg)
 // is in flight. Keep the previous result visible during that window so search-driven
 // lists do not blank out to a loading state on every keystroke.
@@ -112,68 +93,6 @@ function useStableQuery<T>(value: T | undefined): T | undefined {
   const ref = useRef<T | undefined>(value);
   if (value !== undefined) ref.current = value;
   return ref.current;
-}
-
-function ManagementConfirmDialog({
-  request,
-  onClose,
-}: {
-  request: ManagementConfirmRequest | null;
-  onClose: () => void;
-}) {
-  const [reason, setReason] = useState("");
-
-  useEffect(() => {
-    setReason("");
-  }, [request]);
-
-  const reasonRequired = request?.reason?.required ?? false;
-  const canConfirm = !reasonRequired || reason.trim().length > 0;
-
-  return (
-    <Dialog
-      open={request !== null}
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <DialogContent className="management-confirm">
-        <DialogHeader>
-          <DialogTitle>{request?.title}</DialogTitle>
-          {request?.body ? <DialogDescription>{request.body}</DialogDescription> : null}
-        </DialogHeader>
-        {request?.reason ? (
-          <label className="management-confirm-field">
-            <span>{request.reason.label}</span>
-            <Textarea
-              autoFocus
-              rows={3}
-              maxLength={request.reason.maxLength}
-              placeholder={request.reason.placeholder}
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-            />
-          </label>
-        ) : null}
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            variant={request?.destructive ? "destructive" : "primary"}
-            disabled={!canConfirm}
-            onClick={() => {
-              request?.onConfirm(reason.trim() || undefined);
-              onClose();
-            }}
-          >
-            {request?.confirmLabel}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
 }
 
 export const Route = createFileRoute("/management")({
@@ -300,7 +219,9 @@ export function Management() {
   const [ownerSearchDebounced, setOwnerSearchDebounced] = useState("");
   const [pluginSearch, setPluginSearch] = useState(selectedPluginName ?? "");
   const [skillSearch, setSkillSearch] = useState(selectedSlug ?? "");
-  const [confirmRequest, setConfirmRequest] = useState<ManagementConfirmRequest | null>(null);
+  const [confirmRequest, setConfirmRequest] = useState<
+    (ManagementConfirmRequest & { opener: HTMLButtonElement }) | null
+  >(null);
   const [publisherAbuseTab, setPublisherAbuseTab] = useState<PublisherAbuseTab>(
     abuseViewActive ? (search.tab ?? "potential_ban_candidate") : "potential_ban_candidate",
   );
@@ -331,12 +252,11 @@ export function Management() {
   );
 
   const userQuery = userSearchDebounced.trim();
-  const userResult = useStableQuery(
-    useQuery(
-      api.users.list,
-      admin && activeView === "users" ? { limit: 200, search: userQuery || undefined } : "skip",
-    ) as ManagementUserListResult | undefined,
-  );
+  const userQueryResult = useQuery(
+    api.users.list,
+    admin && activeView === "users" ? { limit: 200, search: userQuery || undefined } : "skip",
+  ) as ManagementUserListResult | undefined;
+  const userResult = useStableQuery(userQueryResult);
   const ownerQuery = ownerSearchDebounced.trim();
   const ownerResult = useStableQuery(
     useQuery(
@@ -490,9 +410,19 @@ export function Management() {
 
   const filteredUsers = userResult?.items ?? [];
   const userTotal = userResult?.total ?? 0;
-  const userSummary = userResult
-    ? `Showing ${filteredUsers.length} of ${userTotal}`
-    : "Loading users…";
+  // Keep previous rows available while typing, but only announce the current query's results.
+  const userResultsPending = userSearch.trim() !== userQuery || userQueryResult === undefined;
+  const userSummary = userResultsPending
+    ? userResult
+      ? "Updating users…"
+      : "Loading users…"
+    : userQuery
+      ? userTotal === 0
+        ? "No matches found"
+        : filteredUsers.length < userTotal
+          ? `Showing ${filteredUsers.length} of ${userTotal} matches`
+          : `${userTotal} ${userTotal === 1 ? "match" : "matches"} found`
+      : `Showing ${filteredUsers.length} recent ${filteredUsers.length === 1 ? "user" : "users"}`;
   const ownerUsers = ownerResult?.items ?? [];
   const selectedOwnerOption: ManagementOwnerOption | null = selectedSkill?.owner?.linkedUserId
     ? {
@@ -512,13 +442,11 @@ export function Management() {
   const ownerSummary = ownerResult
     ? `Showing ${ownerOptions.length} of ${Math.max(ownerResult.total, ownerOptions.length)}`
     : "Loading owners…";
-  const userEmptyLabel = userResult
-    ? filteredUsers.length === 0
-      ? userQuery
-        ? "No matching users."
-        : "No users yet."
-      : ""
-    : "Loading users…";
+  const userEmptyLabel = userResultsPending
+    ? null
+    : userQuery
+      ? "Try an exact handle to find an older account."
+      : "No users yet.";
 
   const managePlugin = () => {
     const name = pluginSearch.trim();
@@ -536,8 +464,13 @@ export function Management() {
       search: { view: "skills", skill: slug, plugin: undefined },
     });
   };
-  const requestBanUser = (userId: Id<"users">, label: string) => {
-    setConfirmRequest({
+  const openConfirm = (opener: HTMLButtonElement, request: ManagementConfirmRequest) => {
+    // Button activation does not always focus the button; keep the actual launcher.
+    setConfirmRequest({ ...request, opener });
+  };
+
+  const requestBanUser = (userId: Id<"users">, label: string, opener: HTMLButtonElement) => {
+    openConfirm(opener, {
       title: `Ban ${label}?`,
       body: "Hides their skills and personal package/plugin resources, and revokes package publish tokens.",
       confirmLabel: "Ban user",
@@ -555,8 +488,8 @@ export function Management() {
     });
   };
 
-  const requestUnbanUser = (userId: Id<"users">, label: string) => {
-    setConfirmRequest({
+  const requestUnbanUser = (userId: Id<"users">, label: string, opener: HTMLButtonElement) => {
+    openConfirm(opener, {
       title: `Unban ${label}?`,
       body: "Restores eligible skills and ban-hidden personal package/plugin resources.",
       confirmLabel: "Unban user",
@@ -573,9 +506,9 @@ export function Management() {
     });
   };
 
-  const requestToggleSkillHidden = (skill: Doc<"skills">) => {
+  const requestToggleSkillHidden = (skill: Doc<"skills">, opener: HTMLButtonElement) => {
     const hide = !skill.softDeletedAt;
-    setConfirmRequest({
+    openConfirm(opener, {
       title: hide ? `Hide ${skill.displayName}?` : `Restore ${skill.displayName}?`,
       confirmLabel: hide ? "Hide skill" : "Restore skill",
       destructive: hide,
@@ -596,8 +529,8 @@ export function Management() {
     });
   };
 
-  const requestHardDeleteSkill = (skill: Doc<"skills">) => {
-    setConfirmRequest({
+  const requestHardDeleteSkill = (skill: Doc<"skills">, opener: HTMLButtonElement) => {
+    openConfirm(opener, {
       title: `Hard delete ${skill.displayName}?`,
       body: "This permanently removes the skill and its history. It cannot be undone.",
       confirmLabel: "Hard delete",
@@ -610,13 +543,13 @@ export function Management() {
     });
   };
 
-  const banPublisherAbuseOwner = (item: PublisherAbuseReviewItem) => {
+  const banPublisherAbuseOwner = (item: PublisherAbuseReviewItem, opener: HTMLButtonElement) => {
     const ownerUser = item.ownerUser;
     if (!ownerUser || !canBanPublisherAbuseOwner(item, me?._id ?? null)) return;
     const label = `@${ownerUser.handle ?? ownerUser.name ?? item.nomination.handleSnapshot}`;
     // The review notes box above the Ban button is the ban reason — no separate prompt.
     const reason = publisherAbuseNotes.trim() || undefined;
-    setConfirmRequest({
+    openConfirm(opener, {
       title: `Ban ${label}?`,
       body: "Hides their skills and personal package/plugin resources, and revokes package publish tokens.",
       confirmLabel: "Ban user",
@@ -638,9 +571,12 @@ export function Management() {
     });
   };
 
-  const requestCancelPublisherAbuseSignalScan = (runId: Id<"publisherAbuseScoreRuns">) => {
+  const requestCancelPublisherAbuseSignalScan = (
+    runId: Id<"publisherAbuseScoreRuns">,
+    opener: HTMLButtonElement,
+  ) => {
     if (signalScanCancelPending) return;
-    setConfirmRequest({
+    openConfirm(opener, {
       title: "Cancel the running signal scan?",
       body: "Stops the in-progress scan and keeps every signal already recorded. You can start a new scan whenever you're ready.",
       confirmLabel: "Cancel scan now",
@@ -659,10 +595,13 @@ export function Management() {
     });
   };
 
-  const requestMarkPublisherAbuseNominationReviewed = (item: PublisherAbuseReviewItem) => {
+  const requestMarkPublisherAbuseNominationReviewed = (
+    item: PublisherAbuseReviewItem,
+    opener: HTMLButtonElement,
+  ) => {
     const label = item.nomination.handleSnapshot;
     const note = publisherAbuseNotes.trim() || undefined;
-    setConfirmRequest({
+    openConfirm(opener, {
       title: `Mark ${label} reviewed?`,
       body: "Removes this nomination from the active abuse queue without banning the user. The score and review note stay in the resolved history.",
       confirmLabel: "Mark reviewed",
@@ -693,14 +632,19 @@ export function Management() {
     toast.success("Promotion updated.");
   };
 
-  const handleSetPromotionStatus = (slug: string, status: PromotionStatus) => {
+  const handleSetPromotionStatus = (
+    slug: string,
+    ...[status, opener]:
+      | [status: "active", opener: HTMLButtonElement]
+      | [status: Exclude<PromotionStatus, "active">]
+  ) => {
     const apply = () => {
       void setPromotionStatus({ slug, status })
         .then(() => toast.success(`Promotion "${slug}" is now ${status}.`))
         .catch((error) => toast.error(formatMutationError(error)));
     };
     if (status === "active") {
-      setConfirmRequest({
+      openConfirm(opener, {
         title: `Activate "${slug}"?`,
         body: "Active promotions inside their window are served publicly to every OpenClaw CLI.",
         confirmLabel: "Activate promotion",
@@ -711,10 +655,10 @@ export function Management() {
     apply();
   };
 
-  const requestTogglePublisherAbuseAutoban = () => {
+  const requestTogglePublisherAbuseAutoban = (opener: HTMLButtonElement) => {
     if (!publisherAbuseAutobanSetting) return;
     const nextEnabled = !publisherAbuseAutobanSetting.enabled;
-    setConfirmRequest({
+    openConfirm(opener, {
       title: nextEnabled ? "Turn on auto-ban?" : "Turn off auto-ban?",
       body: nextEnabled
         ? "Scheduled publisher abuse sweeps will resume warning and banning potential-ban candidates."
@@ -811,9 +755,9 @@ export function Management() {
                 loadMorePublisherAbuseItems(25);
               }
             }}
-            onRefresh={() => {
+            onRefresh={(opener) => {
               if (publisherAbuseTab === "signals") {
-                setConfirmRequest({
+                openConfirm(opener, {
                   title: "Rescan publisher abuse signals?",
                   body: "Re-checks every active skill for all download/install signal types and refreshes the Signals tab. This can take a while.",
                   confirmLabel: "Run signal scan",
@@ -831,7 +775,7 @@ export function Management() {
                 });
                 return;
               }
-              setConfirmRequest({
+              openConfirm(opener, {
                 title: "Run a new abuse scan?",
                 body: "Re-scores every publisher in the catalog against the latest model. This normally runs automatically every few days; a manual run can take a while.",
                 confirmLabel: "Run scan",
@@ -931,6 +875,7 @@ export function Management() {
           <UsersPage
             currentUserId={me?._id ?? null}
             filteredUsers={filteredUsers}
+            resultsPending={userResultsPending}
             search={userSearch}
             summary={userSummary}
             userEmptyLabel={userEmptyLabel}

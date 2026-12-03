@@ -96,6 +96,98 @@ describe("ManagedMcpTools", () => {
     expect(getDefinition).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps Edit focused, announces opening, and ignores repeated activation while loading", async () => {
+    const read = deferred<ManagedMcpDefinition>();
+    getDefinition.mockResolvedValueOnce(definition).mockReturnValueOnce(read.promise);
+    render(<ManagedMcpTools packageName="@openclaw/deepwiki" />);
+    const trigger = await screen.findByRole("button", { name: "Edit MCP integration" });
+    const status = screen.getByRole("status");
+    expect(status.textContent).toBe("");
+
+    trigger.focus();
+    fireEvent.click(trigger);
+    fireEvent.click(trigger);
+
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger.hasAttribute("disabled")).toBe(false);
+    expect(trigger.getAttribute("aria-disabled")).toBe("true");
+    expect(status.textContent).toBe("Opening MCP editor…");
+    expect(getDefinition).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await act(async () => read.resolve(definition));
+
+    const dialog = screen.getByRole("dialog", { name: "Publish an updated MCP integration" });
+    expect(within(dialog).getByLabelText("Integration id")).toHaveProperty("value", definition.id);
+    expect(status.textContent).toBe("");
+  });
+
+  it("clears opening feedback and permits retry after the definition read fails", async () => {
+    const read = deferred<ManagedMcpDefinition>();
+    getDefinition
+      .mockResolvedValueOnce(definition)
+      .mockReturnValueOnce(read.promise)
+      .mockResolvedValueOnce(definition);
+    render(<ManagedMcpTools packageName="@openclaw/deepwiki" />);
+    const trigger = await screen.findByRole("button", { name: "Edit MCP integration" });
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    await act(async () => read.reject(new Error("Could not load integration")));
+
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger.hasAttribute("aria-disabled")).toBe(false);
+    expect(screen.getByRole("status").textContent).toBe("");
+    expect(screen.getByRole("alert").textContent).toBe("Could not load integration");
+
+    fireEvent.click(trigger);
+    expect(
+      await screen.findByRole("dialog", { name: "Publish an updated MCP integration" }),
+    ).toBeTruthy();
+    expect(getDefinition).toHaveBeenCalledTimes(3);
+  });
+
+  it("discards a prior selection's pending edit without interrupting a new edit", async () => {
+    const first = deferred<ManagedMcpDefinition>();
+    const second = deferred<ManagedMcpDefinition>();
+    const other = { ...definition, id: "other-managed" };
+    getDefinition
+      .mockResolvedValueOnce(definition)
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce(other)
+      .mockReturnValueOnce(second.promise);
+    const page = render(<ManagedMcpTools packageName="@openclaw/deepwiki" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit MCP integration" }));
+
+    page.rerender(<ManagedMcpTools packageName="@openclaw/other-managed" />);
+    expect(screen.getByRole("status").textContent).toBe("");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit MCP integration" }));
+    await act(async () => first.reject(new Error("Stale edit failure")));
+
+    expect(screen.getByRole("status").textContent).toBe("Opening MCP editor…");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => second.resolve(other));
+    expect(screen.getByLabelText("Integration id")).toHaveProperty("value", other.id);
+  });
+
+  it("does not replace a new Add draft when a pending edit completes", async () => {
+    const read = deferred<ManagedMcpDefinition>();
+    getDefinition.mockResolvedValueOnce(definition).mockReturnValueOnce(read.promise);
+    render(<ManagedMcpTools packageName="@openclaw/deepwiki" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit MCP integration" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add MCP integration" }));
+    const dialog = screen.getByRole("dialog", { name: "Add MCP integration" });
+    fireEvent.change(within(dialog).getByLabelText("Integration id"), {
+      target: { value: "draft" },
+    });
+
+    await act(async () => read.resolve(definition));
+
+    expect(screen.getByRole("dialog", { name: "Add MCP integration" })).toBe(dialog);
+    expect(within(dialog).getByLabelText("Integration id")).toHaveProperty("value", "draft");
+  });
+
   it.each(["Cancel", "Escape", "Close"])(
     "starts unpublish on Cancel and returns to the launcher after %s",
     async (dismiss) => {
@@ -219,8 +311,10 @@ describe("ManagedMcpTools", () => {
   });
 
   it("focuses each publish rejection next to the retry button without discarding the draft", async () => {
+    const attempts = [deferred(), deferred()];
+    const errorMessage = "Version must be a stable semantic version";
     getDefinition.mockResolvedValue(definition);
-    publish.mockRejectedValue(new Error("Version must be a stable semantic version"));
+    for (const { promise } of attempts) publish.mockReturnValueOnce(promise);
     render(<ManagedMcpTools packageName="@openclaw/deepwiki" />);
     fireEvent.click(await screen.findByRole("button", { name: "Edit MCP integration" }));
     const dialog = await screen.findByRole("dialog", {
@@ -232,15 +326,30 @@ describe("ManagedMcpTools", () => {
       name: "Publish version",
     }) as HTMLButtonElement;
 
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    let previousAlert: HTMLElement | null = null;
+    for (const [index, { reject }] of attempts.entries()) {
       button.focus();
+      expect(document.activeElement).toBe(button);
       submitForm();
-      const alert = await within(dialog).findByRole("alert");
-      expect(alert.textContent).toContain("Version must be a stable semantic version");
+      expect(publish).toHaveBeenCalledTimes(index + 1);
+      expect(publish).toHaveBeenNthCalledWith(index + 1, {
+        definition: { ...definition, version: "1.1" },
+      });
+      expect(button.disabled).toBe(true);
+      // While the request is pending, the identical error from the previous attempt must be gone.
+      expect(within(dialog).queryByRole("alert")).toBeNull();
+      if (previousAlert) expect(previousAlert.isConnected).toBe(false);
+
+      await act(async () => reject(new Error(errorMessage)));
+
+      const alert = within(dialog).getByRole("alert");
+      expect(alert).not.toBe(previousAlert);
+      expect(alert.textContent).toContain(errorMessage);
       expect(alert.nextElementSibling).toBe(button);
       await waitFor(() => expect(document.activeElement).toBe(alert));
       expect(button.disabled).toBe(false);
       expect(version.value).toBe("1.1");
+      previousAlert = alert;
     }
     expect(publish).toHaveBeenCalledTimes(2);
   });
