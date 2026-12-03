@@ -102,3 +102,46 @@ describe("PluginsPage selected plugin actions", () => {
     expect(feature.textContent).toBe(verb);
   });
 });
+
+describe("PluginsPage result card", () => {
+  it("wraps complete long metadata without changing the result actions", () => {
+    const name = `@example/${"telemetrypipeline".repeat(7)}`;
+    const summary = `Pipeline identifier: ${"telemetrypipeline".repeat(10)}`;
+    const onSetPackageBatch = vi.fn();
+    const plugin = {
+      _id: "packages:telemetry" as Id<"packages">,
+      _creationTime: 1,
+      name,
+      normalizedName: name,
+      displayName: "Telemetry Pipeline",
+      summary,
+      ownerUserId: "users:example" as Id<"users">,
+      family: "code-plugin",
+      templateProfilePolicyVersion: undefined,
+      channel: "community",
+      isOfficial: false,
+      tags: {},
+      stats: { downloads: 0, installs: 0, stars: 0, versions: 0 },
+      createdAt: 1,
+      updatedAt: 1,
+    } satisfies NonNullable<PluginByNameResult>["package"];
+
+    render(
+      <PluginsPage
+        {...props}
+        pluginSearch={name}
+        selectedPluginName={name}
+        selectedPlugin={{ package: plugin, owner: null, latestRelease: null, highlighted: null }}
+        onSetPackageBatch={onSetPackageBatch}
+      />,
+    );
+
+    expect(screen.getByText(name, { exact: true }).classList.contains("wrap-anywhere")).toBe(true);
+    expect(screen.getByText(summary, { exact: true }).classList.contains("wrap-anywhere")).toBe(
+      true,
+    );
+    expect(screen.getByRole("link", { name: `View ${name}` })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: `Feature ${name}` }));
+    expect(onSetPackageBatch).toHaveBeenCalledExactlyOnceWith(plugin._id, "highlighted");
+  });
+});
