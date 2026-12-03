@@ -140,6 +140,7 @@ export const listPluginOverviewCategoryInternal = internalQuery({
   args: {
     category: v.string(),
     numItems: v.number(),
+    cursor: v.optional(v.union(v.string(), v.null())),
   },
   handler: async (ctx, args) => {
     if (!isPluginCategorySlug(args.category) || args.category === "other")
@@ -147,7 +148,7 @@ export const listPluginOverviewCategoryInternal = internalQuery({
     return await listCuratedPluginCategoryPage(ctx, {
       category: args.category,
       englishOnly: true,
-      paginationOpts: { cursor: null, numItems: args.numItems },
+      paginationOpts: { cursor: args.cursor ?? null, numItems: args.numItems },
     });
   },
 });

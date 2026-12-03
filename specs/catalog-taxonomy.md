@@ -112,10 +112,22 @@
 - Trending keeps its existing adoption ordering, selects eligible plugins before its snapshot limit,
   and filters older snapshots on read. Featured skips excluded badges before its returned-entry limit.
 - Plugin homepage shelves and `curated=true` category pages use the canonical ordered package
-  pins in `convex/lib/pluginDiscovery.ts`, then downloads descending and canonical package name
-  ascending. Pins resolve before the shelf limit. Missing, private, and blocked pins are skipped;
-  homepage shelves also skip language-ineligible pins. Official status does not change tail order. The API carries `pinnedPackages`
+  pins in `convex/lib/pluginDiscovery.ts`, then unpinned official packages, then community packages.
+  Each unpinned tier sorts by downloads descending and canonical package name ascending across
+  both plugin families. Official classification matches the public catalog, including current
+  official organization badges; channel and package namespace do not confer official status.
+  Selection happens before the shelf/page limit, and pinned officials appear only once.
+  Missing, private, blocked, and filter-ineligible pins are skipped; homepage shelves also skip
+  language-ineligible pins. The API carries `pinnedPackages`
   with category metadata so OpenClaw can apply the same policy to trusted bundled packages.
+- Curated pagination uses bounded category-index scans, with tier and download/name positions
+  carried in filter- and language-bound cursors. Exhausting the official scan advances to the
+  community tier; exhausting a request's scan budget returns a continuation, possibly with no
+  visible rows. Pre-tier cursors finish their original mixed download/name tail without restarting
+  or repeating rows. Featured, Trending, search, and ordinary catalog ordering are unchanged.
+- Overview follows up to four bounded category queries per shelf to backfill sparse results.
+  After that budget, return the ordered prefix and its optional preview cursor; a sparse
+  shelf must not prevent the rest of the catalog from loading.
 - Successful anonymous curated category responses share the public discovery snapshot policy used
   by the plugin overview: browser freshness 60 seconds, shared freshness 300 seconds, and
   stale-while-revalidate 3600 seconds. These are public discovery metadata, not installation or
