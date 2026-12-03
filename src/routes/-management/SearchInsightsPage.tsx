@@ -132,6 +132,15 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
       ? reportFailure(phase, status?.failureCode ?? currentJob?.failureCode ?? null, source)
       : null);
   const loading = !failure && !report;
+  const loadingMessage = !loading
+    ? null
+    : phase === "ready"
+      ? "Checking current eligibility…"
+      : phase === "running"
+        ? view === "featured"
+          ? "Analyzing ranking metrics and search context…"
+          : "Analyzing search demand…"
+        : "Waiting to generate the report…";
   const rows = report?.rows;
   return (
     <div className="search-insights">
@@ -143,11 +152,15 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
           </p>
         </div>
         <Button
+          type="button"
           variant="outline"
-          disabled={loading}
+          className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+          aria-disabled={loading || undefined}
           onClick={() => {
+            // Keep the button focusable, but don't admit another refresh while loading.
+            if (loading) return;
             if (status === null) lastRequest.current = null;
-            setRefresh((value) => value + 1);
+            setRefresh(refresh + 1);
           }}
         >
           Refresh
@@ -232,23 +245,17 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
         />
       ) : null}
       {failure ? <p role="alert">{failure}</p> : null}
-      {loading ? (
-        <div role="status" aria-live="polite">
-          <p>
-            {phase === "ready"
-              ? "Checking current eligibility…"
-              : phase === "running"
-                ? view === "featured"
-                  ? "Analyzing ranking metrics and search context…"
-                  : "Analyzing search demand…"
-                : "Waiting to generate the report…"}
-          </p>
+      <div className={loading ? undefined : "sr-only"}>
+        <p role="status" aria-label="Report progress" aria-live="polite">
+          {loadingMessage}
+        </p>
+        {loading ? (
           <p className="text-muted-foreground">
             Analysis runs in the background. You can change filters or leave this page while it
             finishes.
           </p>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
       {!failure && report ? (
         <>
           <p className="text-muted-foreground">
