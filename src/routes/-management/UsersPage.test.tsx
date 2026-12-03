@@ -20,6 +20,7 @@ function userPageProps() {
   return {
     currentUserId: null,
     filteredUsers: [alice, bob],
+    resultsPending: false,
     search: "",
     summary: "2 users",
     userEmptyLabel: "No users found",
@@ -36,6 +37,23 @@ async function chooseRole(trigger: HTMLElement, name: string) {
   fireEvent.keyDown(await screen.findByRole("option", { name }), { key: "Enter" });
   await waitFor(() => expect(document.activeElement).toBe(trigger));
 }
+
+it("mounts the status empty even when the first result count is already available", () => {
+  vi.useFakeTimers();
+  try {
+    render(<UsersPage {...userPageProps()} />);
+    const status = screen.getByRole("status");
+    expect(status.textContent).toBe("");
+    expect(screen.getByText("2 users")).toBeTruthy();
+    act(() => {
+      vi.runOnlyPendingTimers();
+    });
+    expect(screen.getByRole("status")).toBe(status);
+    expect(status.textContent).toBe("2 users");
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 describe("UsersPage ban actions", () => {
   it("includes the affected account in each button name without changing the visible labels", () => {
@@ -136,7 +154,9 @@ describe("UsersPage role controls", () => {
     await chooseRole(trigger, "Moderator");
     expect(props.onSetRole).toHaveBeenCalledExactlyOnceWith(alice._id, "moderator");
     expect(trigger.getAttribute("aria-disabled")).toBe("true");
-    expect(trigger.getAttribute("aria-describedby")).toBe(screen.getByRole("status").id);
+    const saving = screen.getByText("Saving role…");
+    expect(saving.getAttribute("role")).toBe("status");
+    expect(trigger.getAttribute("aria-describedby")).toBe(saving.id);
     expect(trigger.textContent).toBe("User");
     expect(other.hasAttribute("aria-disabled")).toBe(false);
 
@@ -186,7 +206,7 @@ describe("UsersPage role controls", () => {
     expect(trigger.getAttribute("aria-disabled")).toBe("true");
     await act(async () => finishChange());
     expect(trigger.hasAttribute("aria-disabled")).toBe(false);
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText("Saving role…")).toBeNull();
     expect(document.activeElement).toBe(other);
   });
 });

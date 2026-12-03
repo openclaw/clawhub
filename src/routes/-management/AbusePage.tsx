@@ -97,17 +97,17 @@ export function AbusePage({
   signalPageStatus: string;
   signalScanCancelPending: boolean;
   tab: PublisherAbuseTab;
-  onBanOwner: (item: PublisherAbuseReviewItem) => void;
-  onCancelSignalScan: (runId: Id<"publisherAbuseScoreRuns">) => void;
+  onBanOwner: (item: PublisherAbuseReviewItem, opener: HTMLButtonElement) => void;
+  onCancelSignalScan: (runId: Id<"publisherAbuseScoreRuns">, opener: HTMLButtonElement) => void;
   onChangeNotes: (value: string) => void;
   onChangeSearch: (value: string) => void;
   onChangeTab: (value: PublisherAbuseTab) => void;
   onClose: () => void;
-  onMarkReviewed: (item: PublisherAbuseReviewItem) => void;
+  onMarkReviewed: (item: PublisherAbuseReviewItem, opener: HTMLButtonElement) => void;
   onLoadMore: () => void;
-  onRefresh: () => void;
+  onRefresh: (opener: HTMLButtonElement) => void;
   onSelect: (value: Id<"publisherAbuseReviewNominations">) => void;
-  onToggleAutoban: () => void;
+  onToggleAutoban: (opener: HTMLButtonElement) => void;
 }) {
   const queueId = useId();
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -381,7 +381,7 @@ export function AbusePage({
                 variant={autobanEnabled ? "destructive" : "primary"}
                 size="sm"
                 disabled={!admin || !autobanLoaded}
-                onClick={onToggleAutoban}
+                onClick={(event) => onToggleAutoban(event.currentTarget)}
               >
                 <Power size={14} />
                 {admin ? autobanToggleLabel : "Admins only"}
@@ -396,7 +396,7 @@ export function AbusePage({
                 size="sm"
                 disabled={scanRunning}
                 aria-label={tab === "signals" && scanRunning ? "Scanning signals" : undefined}
-                onClick={onRefresh}
+                onClick={(event) => onRefresh(event.currentTarget)}
               >
                 <RefreshCcw className={scanRunning ? "pa-scan-spin" : undefined} size={14} />
                 {scanRunning ? "Scanning…" : tab === "signals" ? "Rescan signals" : "Run new scan"}
@@ -407,7 +407,7 @@ export function AbusePage({
                   variant="destructive"
                   size="sm"
                   loading={signalScanCancelPending}
-                  onClick={() => onCancelSignalScan(runningSignalRunId)}
+                  onClick={(event) => onCancelSignalScan(runningSignalRunId, event.currentTarget)}
                 >
                   {signalScanCancelPending ? "Canceling…" : "Cancel scan"}
                 </Button>
@@ -836,7 +836,7 @@ export function AbusePage({
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => onMarkReviewed(selectedItem)}
+                        onClick={(event) => onMarkReviewed(selectedItem, event.currentTarget)}
                       >
                         <XCircle size={14} />
                         Mark reviewed
@@ -847,7 +847,7 @@ export function AbusePage({
                         size="sm"
                         className="pa-ban"
                         disabled={!canBanSelectedUser}
-                        onClick={() => onBanOwner(selectedItem)}
+                        onClick={(event) => onBanOwner(selectedItem, event.currentTarget)}
                       >
                         <Ban size={14} />
                         Ban user

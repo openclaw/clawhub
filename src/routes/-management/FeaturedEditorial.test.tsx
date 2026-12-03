@@ -67,6 +67,34 @@ it("preserves the editor and visibly refuses a concurrent revision overwrite", a
   ).toMatch(/saved choices are revision 4/);
   expect(save).not.toHaveBeenCalled();
 });
+it.each([
+  { cleared: 2, names: ["pending", "third"], focusedSlot: 2 },
+  { cleared: 3, names: ["pending", "second"], focusedSlot: 2 },
+  { cleared: 1, names: [], focusedSlot: null },
+])(
+  "keeps keyboard focus in the draft after clearing slot $cleared",
+  ({ cleared, names, focusedSlot }) => {
+    render(<FeaturedEditorial artifactKind="plugin" />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit editorial choices" }));
+    const add = screen.getByRole("button", { name: "Add editorial choice" });
+    if (focusedSlot !== null) {
+      for (const pluginName of ["second", "third"]) {
+        fireEvent.click(add);
+        fireEvent.change(screen.getAllByLabelText("Plugin name").at(-1)!, {
+          target: { value: pluginName },
+        });
+      }
+    }
+    const clear = screen.getByRole("button", { name: `Clear slot ${cleared}` });
+    clear.focus();
+    fireEvent.click(clear);
+
+    const remaining = screen.queryAllByLabelText<HTMLInputElement>("Plugin name");
+    expect(remaining.map((input) => input.value)).toEqual(names);
+    expect(document.activeElement).toBe(focusedSlot === null ? add : remaining[focusedSlot - 1]);
+    expect(save).not.toHaveBeenCalled();
+  },
+);
 it("focuses a readable rejection beside Save and preserves the draft for correction", async () => {
   save
     .mockRejectedValueOnce(new ConvexError("Use a unique plugin name in each slot."))

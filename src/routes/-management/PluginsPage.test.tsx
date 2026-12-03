@@ -1,10 +1,19 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import type { ReactNode } from "react";
+import type { AnchorHTMLAttributes } from "react";
 import { describe, expect, it, vi } from "vitest";
+import type { Id } from "../../../convex/_generated/dataModel";
+import type { PluginByNameResult } from "./managementShared";
 import { PluginsPage } from "./PluginsPage";
 
 vi.mock("@tanstack/react-router", () => ({
-  Link: ({ children }: { children: ReactNode }) => <a href="/management">{children}</a>,
+  Link: ({
+    to,
+    search: _search,
+    ...props
+  }: AnchorHTMLAttributes<HTMLAnchorElement> & {
+    to: string;
+    search?: unknown;
+  }) => <a href={to} {...props} />,
 }));
 
 const onChangePluginSearch = vi.fn();
@@ -50,5 +59,46 @@ describe("PluginsPage lookup", () => {
     rerender(<PluginsPage {...props} />);
     expect(screen.getByRole("status")).toBe(status);
     expect(status.textContent).toBe("");
+  });
+});
+
+describe("PluginsPage selected plugin actions", () => {
+  it.each([
+    { name: "@example/runtime-check", isFeatured: false, verb: "Feature" },
+    { name: "@another/runtime-check", isFeatured: true, verb: "Unfeature" },
+  ])("identifies $name in View and $verb without changing visible text", (testCase) => {
+    const { name, isFeatured, verb } = testCase;
+    const ownerUserId = "user-id" as Id<"users">;
+    const selectedPlugin = {
+      package: {
+        _id: "package-id" as Id<"packages">,
+        _creationTime: 0,
+        name,
+        normalizedName: name,
+        displayName: "Runtime Check",
+        ownerUserId,
+        family: "code-plugin",
+        templateProfilePolicyVersion: undefined,
+        channel: "community",
+        isOfficial: false,
+        tags: {},
+        stats: { downloads: 0, installs: 0, stars: 0, versions: 0 },
+        createdAt: 0,
+        updatedAt: 0,
+      },
+      owner: null,
+      latestRelease: null,
+      highlighted: isFeatured ? { byUserId: ownerUserId, at: 0 } : null,
+    } satisfies NonNullable<PluginByNameResult>;
+
+    render(<PluginsPage {...props} selectedPluginName={name} selectedPlugin={selectedPlugin} />);
+
+    const view = screen.getByRole("link", { name: `View ${name}` });
+    const feature = screen.getByRole("button", { name: `${verb} ${name}` });
+    expect(view.textContent).toBe("View");
+    expect(view.getAttribute("href")).toBe(
+      screen.getByRole("link", { name: "Runtime Check" }).getAttribute("href"),
+    );
+    expect(feature.textContent).toBe(verb);
   });
 });
