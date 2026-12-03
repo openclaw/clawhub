@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -281,11 +281,7 @@ describe("PromotionsPage", () => {
 
   it("keeps a rejected create draft and focuses the error beside Create draft on each attempt", async () => {
     const reason = "Promotion already exists: spring-launch";
-    const onCreate = vi
-      .fn()
-      .mockRejectedValueOnce(new ConvexError(reason))
-      .mockRejectedValueOnce(new ConvexError(reason))
-      .mockResolvedValueOnce(undefined);
+    const onCreate = vi.fn().mockResolvedValue(undefined);
     render(
       <PromotionsPage
         promotions={[]}
@@ -306,13 +302,26 @@ describe("PromotionsPage", () => {
       target: { value: "example-provider/example/model-alpha" },
     });
 
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    for (const attempt of [1, 2]) {
+      let rejectSave!: (error: Error) => void;
+      const pending = new Promise<void>((_, reject) => {
+        rejectSave = reject;
+      });
+      onCreate.mockReturnValueOnce(pending);
       create.focus();
       fireEvent.click(create);
+      expect(onCreate).toHaveBeenCalledTimes(attempt);
 
-      const alert = await screen.findByRole("alert");
+      // Finding the alert does not guarantee that its focus effect has run.
+      await act(async () => {
+        rejectSave(new ConvexError(reason));
+      });
+
+      const alert = screen.getByRole("alert");
       expect(alert.textContent).toBe(`Could not save this promotion. ${reason}`);
       expect(document.activeElement).toBe(alert);
+      expect(scrollIntoView).toHaveBeenCalledTimes(attempt);
+      expect(scrollIntoView.mock.contexts.at(-1)).toBe(alert);
       expect(alert.nextElementSibling?.contains(create)).toBe(true);
       expect(slug).toHaveProperty("value", "spring-launch");
       expect(title).toHaveProperty("value", "Spring launch");
@@ -322,6 +331,7 @@ describe("PromotionsPage", () => {
     fireEvent.click(create);
     await waitFor(() => expect(slug).toHaveProperty("value", ""));
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(onCreate).toHaveBeenCalledTimes(3);
     expect(onCreate).toHaveBeenLastCalledWith(
       expect.objectContaining({ slug: "spring-launch-revised" }),
     );
