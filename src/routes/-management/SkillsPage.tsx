@@ -347,14 +347,14 @@ export function SkillsPage({
                                   </span>
                                 </div>
                                 {auditSummary ? (
-                                  <div className="section-subtitle management-audit-summary">
+                                  <div className="section-subtitle management-audit-summary wrap-anywhere">
                                     {auditSummary}
                                   </div>
                                 ) : null}
                                 {entry.metadata ? (
                                   <details className="management-audit-details">
                                     <summary>metadata</summary>
-                                    <pre className="management-audit-json">
+                                    <pre className="management-audit-json whitespace-pre-wrap wrap-anywhere">
                                       {JSON.stringify(entry.metadata, null, 2)}
                                     </pre>
                                   </details>
