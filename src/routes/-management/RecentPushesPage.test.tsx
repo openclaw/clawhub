@@ -86,7 +86,7 @@ it("announces when loading resolves to an empty result in the same status region
   expect(screen.queryByRole("link")).toBeNull();
 });
 
-it("announces loaded results without including the individual push links in the status", async () => {
+function renderRecentPushes(initial?: RecentVersionEntry[]) {
   const RecentVersions = createContext<RecentVersionEntry[] | undefined>(undefined);
   const root = createRootRoute();
   const management = createRoute({
@@ -108,12 +108,17 @@ it("announces loaded results without including the individual push links in the 
       </RecentVersions.Provider>
     );
   }
-  const { rerender } = render(tree());
+  const { rerender } = render(tree(initial));
+  return (versions: RecentVersionEntry[]) => rerender(tree(versions));
+}
+
+it("announces loaded results without including the individual push links in the status", async () => {
+  const update = renderRecentPushes();
   const status = await screen.findByRole("status");
   expect(status.textContent).toBe("Loading recent pushes…");
 
   await act(async () => {
-    rerender(tree([push("2.0.0", skill), push("1.0.0", skill), push("0.1.0", null)]));
+    update([push("2.0.0", skill), push("1.0.0", skill), push("0.1.0", null)]);
   });
 
   expect(screen.getByRole("status")).toBe(status);
@@ -130,4 +135,20 @@ it("announces loaded results without including the individual push links in the 
   }
   expect(screen.getByText("Unknown skill")).toBeTruthy();
   expect(screen.getAllByRole("link")).toHaveLength(4);
+});
+
+it("keeps the full release and publisher in wrapping text alongside the push actions", async () => {
+  const version = "2.4.0+sha." + "b12a397ec12d1b6e".repeat(4);
+  const handle = "worldwidereleaseengineeringmaintainers";
+  renderRecentPushes([
+    { ...push(version, skill), owner: { _id: ownerUserId, _creationTime: 1, handle } },
+  ]);
+
+  const metadata = await screen.findByText(`v${version} · @${handle}`, { exact: false });
+  expect(metadata.closest(".wrap-anywhere")).not.toBeNull();
+  const context = `Release Notes Helper (release-notes-helper), v${version} push`;
+  expect(screen.getByRole("link", { name: `Manage skill: ${context}` })).toBeTruthy();
+  expect(
+    screen.getByRole("link", { name: `View public page: ${context}` }).getAttribute("href"),
+  ).toBe(`/${handle}/skills/release-notes-helper`);
 });
