@@ -38,6 +38,11 @@ const initialFeatureFlagsFixture = {
   values: null,
 };
 
+const fetchTemplates = vi.fn(() => Promise.resolve({ items: [], nextCursor: null }));
+vi.mock("../lib/packageApi", async (original) => ({
+  ...(await original<typeof import("../lib/packageApi")>()),
+  fetchTemplateCatalog: () => fetchTemplates(),
+}));
 const homeListingSectionMock = vi.fn();
 const navigateMock = vi.fn();
 let routeSearch: Record<string, unknown> = {};
@@ -54,6 +59,7 @@ vi.mock("@tanstack/react-router", () => ({
       useLoaderData: () => ({
         initialFeatureFlags: initialFeatureFlagsFixture,
         initialListing: initialListingFixture,
+        templates: [],
       }),
       useSearch: () => routeSearch,
     };
@@ -125,10 +131,16 @@ describe("home route", () => {
     const { Route } = await import("../routes/index");
     const loader = (
       Route as unknown as {
-        __config: { loader: (ctx: { location: { search: Record<string, unknown> } }) => unknown };
+        __config: {
+          loader: (ctx: {
+            abortController: AbortController;
+            location: { search: Record<string, unknown> };
+          }) => unknown;
+        };
       }
     ).__config.loader;
-    return (search: Record<string, unknown> = {}) => loader({ location: { search } });
+    return (search: Record<string, unknown> = {}) =>
+      loader({ location: { search }, abortController: new AbortController() });
   }
 
   async function getValidateSearch() {
@@ -154,11 +166,28 @@ describe("home route", () => {
     await renderHome();
 
     expect(screen.queryByText("BUILT BY THE COMMUNITY")).toBeNull();
-    expect(screen.getByRole("heading", { level: 1, name: "Tools for your agents" })).toBeTruthy();
-    expect(screen.getByText("Discover skills and plugins from top creators").textContent).toBe(
-      "Discover skills and plugins from top creators",
+    expect(screen.getByRole("heading", { level: 1, name: "Meet your next agent" })).toBeTruthy();
+    expect(screen.getByText("Ready-made Claws that get the job done").textContent).toBe(
+      "Ready-made Claws that get the job done",
     );
     expect(screen.queryByRole("link", { name: "200k+ publishers" })).toBeNull();
+  });
+
+  it("lets visitors browse templates even when the showcase catalog is unavailable", async () => {
+    fetchTemplates.mockRejectedValueOnce(new Error("catalog unavailable"));
+    const loader = await getRouteLoader();
+    await expect(loader()).resolves.toMatchObject({
+      templates: [],
+      initialListing: initialListingFixture,
+    });
+    await renderHome();
+    expect(screen.getByRole("link", { name: "Browse templates" }).getAttribute("href")).toBe(
+      "/templates",
+    );
+    expect(
+      screen.getByRole("link", { name: "Plan a trip with Travel Copilot" }).getAttribute("href"),
+    ).toBe("/jjjhenriksen/templates/travel-copilot");
+    expect(screen.queryByRole("heading", { name: "Templates" })).toBeNull();
   });
 
   it("shows an unmistakable test message when the proof flag is enabled", async () => {
@@ -167,7 +196,7 @@ describe("home route", () => {
     await renderHome();
 
     expect(screen.getByText("Feature flag test is enabled.")).toBeTruthy();
-    expect(screen.queryByText("Discover skills and plugins from top creators")).toBeNull();
+    expect(screen.queryByText("Ready-made Claws that get the job done")).toBeNull();
   });
 
   it("renders the catalog and new homepage sections without the old hero search", async () => {
@@ -241,6 +270,7 @@ describe("home route", () => {
     await expect(loader()).resolves.toEqual({
       initialFeatureFlags: initialFeatureFlagsFixture,
       initialListing: initialListingFixture,
+      templates: [],
     });
     expect(fetchInitialHomeListingMock).toHaveBeenCalledTimes(1);
     expect(fetchInitialHomeListingMock).toHaveBeenCalledWith({ kind: "plugins", tab: "featured" });
@@ -264,6 +294,7 @@ describe("home route", () => {
     await expect(loader()).resolves.toEqual({
       initialFeatureFlags: initialFeatureFlagsFixture,
       initialListing: null,
+      templates: [],
     });
     expect(errorSpy).toHaveBeenCalledWith(
       "Failed to load initial home listing:",

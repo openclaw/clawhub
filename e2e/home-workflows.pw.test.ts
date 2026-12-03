@@ -36,7 +36,7 @@ test("home search and browse entry points work", async ({ page }) => {
   const errors = trackRuntimeErrors(page);
 
   await page.goto("/", { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("heading", { name: /Equip.*Install/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Meet your next agent" })).toBeVisible();
   await expect(page.getByText("Discover skills and plugins from top creators")).toBeVisible();
   await waitForHydration(page);
   await expect(page.getByRole("button", { name: "Search catalog" })).toBeEnabled();

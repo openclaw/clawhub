@@ -309,7 +309,7 @@ describe("restored UI design contract", () => {
     expect(rootSource).toContain("<GoogleAnalytics />");
   });
 
-  it("requires the static hero and canonical home catalog without later sections", () => {
+  it("keeps the template showcase ahead of the canonical tools catalog", () => {
     const homeSource = home();
     const listingSource = read("src/components/HomeListingSection.tsx");
     const appsSource = read("src/components/HomeAppsSection.tsx");
@@ -317,13 +317,13 @@ describe("restored UI design contract", () => {
     const css = styles();
 
     expect(homeSource).toContain('className="home-v2-main oc-app-surface"');
-    expect(homeSource).toContain("home-v2-headline oc-hero-title");
-    expect(homeSource).toContain('<span className="home-v2-action-word home-v2-static-headline">');
-    expect(cssRule(css, ".home-v2-headline")).not.toMatch(/(?:cursor: default|user-select: none)/);
-    expect(cssRule(css, ".home-v2-static-headline")).toContain("color: var(--oc-accent-primary)");
-    expect(css.lastIndexOf(".home-v2-static-headline")).toBeGreaterThan(
-      css.lastIndexOf(".home-v2-action-word"),
+    const showcase = read("src/components/HomeTemplateShowcase.tsx");
+    expect(homeSource.indexOf("<HomeTemplateShowcase")).toBeLessThan(
+      homeSource.indexOf("<HomeListingSection"),
     );
+    expect(showcase).toContain('aria-labelledby="agent-hero-title"');
+    expect(showcase).toContain('to="/templates"');
+    expect(showcase).toContain("buildTemplateDetailHref");
     expect(listingSource).toContain('className="home-v2-listing-list"');
     expect(listingSource).toContain("home-v2-listing-kind clawhub-segmented oc-segmented");
     expect(listingSource).toContain(
@@ -357,7 +357,7 @@ describe("restored UI design contract", () => {
     expect(homeSource).not.toContain("Ship.");
     expect(homeSource).not.toContain("Build.");
     expect(homeSource).not.toContain("Create.");
-    expect(homeSource).toContain("Discover skills and plugins from top creators");
+    expect(listingSource).toContain("Discover skills and plugins from top creators");
     expect(homeSource).not.toContain("home-v2-sub-stat");
     expect(homeSource).toContain("HomeListingSection");
     expect(homeSource).not.toContain("What are you looking for?");

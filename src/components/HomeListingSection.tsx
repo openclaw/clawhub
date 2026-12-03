@@ -582,6 +582,10 @@ export function HomeListingSection({
       className="home-v2-listing oc-section"
       aria-label="Browse catalog"
     >
+      <header className="agent-tools-title">
+        <h2>Tools for your agents</h2>
+        <p>Discover skills and plugins from top creators</p>
+      </header>
       <div className="home-v2-listing-controls">
         <div className="home-v2-listing-toolbar">
           <div className="home-v2-listing-primary">

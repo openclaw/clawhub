@@ -4,6 +4,7 @@ import { HomeAppsSection } from "../components/HomeAppsSection";
 import { HomeBringSkillsSection } from "../components/HomeBringSkillsSection";
 import { HomeListingSection } from "../components/HomeListingSection";
 import { HomePopularPublishersSection } from "../components/HomePopularPublishersSection";
+import { HomeTemplateShowcase } from "../components/HomeTemplateShowcase";
 import { HomeV2FoldBottomFade } from "../components/HomeV2FoldBottomFade";
 import { FeatureFlagProvider, useFeatureFlag } from "../lib/featureFlags";
 import { loadInitialFeatureFlags, type InitialFeatureFlags } from "../lib/featureFlags.functions";
@@ -15,8 +16,10 @@ import {
   type HomeListingInitialData,
   type HomeListingView,
 } from "../lib/homeListingData";
+import { fetchTemplateCatalog, type PackageListItem } from "../lib/packageApi";
 
 type HomeRouteLoaderData = {
+  templates: PackageListItem<"template">[];
   initialFeatureFlags: InitialFeatureFlags;
   initialListing: HomeListingInitialData | null;
 };
@@ -26,17 +29,29 @@ export const Route = createFileRoute("/")({
   // The listing view is intentionally not a loader dependency: tab switches only
   // replace the URL, and HomeListingSection fetches and caches those views itself.
   // The loader reads the URL so direct links still render the requested view first.
-  loader: ({ location }) =>
-    loadHomeRoute(homeListingViewFromSearch(parseHomeListingSearch(location.search))),
+  loader: ({ location, abortController }) =>
+    loadHomeRoute(
+      homeListingViewFromSearch(parseHomeListingSearch(location.search)),
+      abortController.signal,
+    ),
   component: SkillsHome,
 });
 
-async function loadHomeRoute(view: HomeListingView): Promise<HomeRouteLoaderData> {
-  const [initialFeatureFlags, initialListing] = await Promise.all([
+async function loadHomeRoute(
+  view: HomeListingView,
+  signal: AbortSignal,
+): Promise<HomeRouteLoaderData> {
+  const [initialFeatureFlags, initialListing, templates] = await Promise.all([
     loadInitialFeatureFlags(),
     loadInitialHomeListing(view),
+    fetchTemplateCatalog({ limit: 8, signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]) })
+      .then((page) => page.items)
+      .catch((error) => {
+        if (signal.aborted) throw error;
+        return [];
+      }),
   ]);
-  return { initialFeatureFlags, initialListing };
+  return { initialFeatureFlags, initialListing, templates };
 }
 
 async function loadInitialHomeListing(
@@ -51,16 +66,19 @@ async function loadInitialHomeListing(
 }
 
 function SkillsHome() {
-  const { initialFeatureFlags, initialListing } = Route.useLoaderData();
+  const { initialFeatureFlags, initialListing, templates } = Route.useLoaderData();
 
   return (
     <FeatureFlagProvider initialValues={initialFeatureFlags.values}>
-      <SkillsHomeContent initialListing={initialListing} />
+      <SkillsHomeContent initialListing={initialListing} templates={templates} />
     </FeatureFlagProvider>
   );
 }
 
-function SkillsHomeContent({ initialListing }: { initialListing: HomeListingInitialData | null }) {
+function SkillsHomeContent({
+  initialListing,
+  templates,
+}: Pick<HomeRouteLoaderData, "initialListing" | "templates">) {
   const showTestMessage = useFeatureFlag("homepageTestMessage");
   const search = Route.useSearch();
   const navigate = useNavigate({ from: "/" });
@@ -77,22 +95,15 @@ function SkillsHomeContent({ initialListing }: { initialListing: HomeListingInit
 
   return (
     <main className="home-v2-main oc-app-surface">
-      <HomeV2FoldBottomFade />
-
-      {/* ═══ HERO ═══ */}
-      <section className="home-v2-hero oc-hero">
-        <div className="home-v2-hero-bg" aria-hidden="true" />
-
-        <h1 className="home-v2-headline oc-hero-title">
-          <span className="home-v2-action-word home-v2-static-headline">Tools for your agents</span>
-        </h1>
-
-        <p className="home-v2-sub oc-hero-lede">
-          {showTestMessage
+      <HomeV2FoldBottomFade listingId="home-template-heading" />
+      <HomeTemplateShowcase
+        items={templates}
+        lede={
+          showTestMessage
             ? "Feature flag test is enabled."
-            : "Discover skills and plugins from top creators"}
-        </p>
-      </section>
+            : "Ready-made Claws that get the job done"
+        }
+      />
 
       <HomeListingSection
         initialListing={initialListing}
