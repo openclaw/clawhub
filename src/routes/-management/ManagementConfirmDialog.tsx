@@ -70,7 +70,7 @@ export function ManagementConfirmDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle>{request?.title}</DialogTitle>
+          <DialogTitle className="wrap-anywhere">{request?.title}</DialogTitle>
           {request?.body ? <DialogDescription>{request.body}</DialogDescription> : null}
         </DialogHeader>
         {request?.reason ? (
