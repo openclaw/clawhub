@@ -4581,7 +4581,10 @@ export async function pluginsGetRouterV1Handler(
 ) {
   const segments = getPathSegments(request, "/api/v1/plugins/");
   if (segments.length === 0) return text("Not found", 404);
-  if (segments[0] === "search" && segments.length === 1) {
+  if (
+    segments[0] === "search" &&
+    (segments.length === 1 || new URL(request.url).searchParams.has("q"))
+  ) {
     return await searchPackages(ctx, request, {
       includeSkills: false,
       pluginFamilies: ["code-plugin", "bundle-plugin"],

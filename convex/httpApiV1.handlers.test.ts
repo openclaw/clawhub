@@ -12641,6 +12641,9 @@ describe("httpApiV1 handlers", () => {
         connections: [{ app, connectors: [connector] }],
         connectionsIncomplete: false,
       });
+      expect((await search("?q=gmail&isOfficial=false&limit=1")).body.connections).toEqual([
+        { app, connectors: [connector] },
+      ]);
       const { body } = await search("?q=gmail&isOfficial=true&limit=1", { results: [official] });
       expect(body).toEqual({
         results: [official],
