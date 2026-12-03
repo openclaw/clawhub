@@ -54,7 +54,7 @@ test("header More menu preserves keyboard navigation and wide-screen links", asy
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await waitForHydration(page);
   const navigation = page.getByRole("navigation", { name: "Primary navigation" });
-  for (const name of ["Skills", "Plugins", "Official", "Docs", "Support"]) {
+  for (const name of ["Skills", "Plugins", "Templates", "Docs", "Support"]) {
     await expect(navigation.getByRole("link", { name, exact: true })).toBeVisible();
   }
   await expect(navigation.getByRole("link", { name: "Docs", exact: true })).toHaveAttribute(
