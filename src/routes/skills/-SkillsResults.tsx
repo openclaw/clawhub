@@ -1,11 +1,12 @@
 import { Link } from "@tanstack/react-router";
 import { Download, ExternalLink, Plus } from "lucide-react";
-import type { RefObject } from "react";
+import { OfficialBadge } from "../../components/OfficialBadge";
 import { BrowseResultsSkeleton } from "../../components/skeletons/BrowseResultsSkeleton";
 import { SkillListItem } from "../../components/SkillListItem";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../components/ui/tooltip";
+import { hasOfficialBadge } from "../../lib/badges";
 import { formatCompactStat } from "../../lib/numberFormat";
 import { timeAgo } from "../../lib/timeAgo";
 import { truncateText } from "../../lib/truncateText";
@@ -24,8 +25,6 @@ type SkillsResultsProps = {
   hasQuery: boolean;
   canLoadMore: boolean;
   isLoadingMore: boolean;
-  canAutoLoad: boolean;
-  loadMoreRef: RefObject<HTMLDivElement | null>;
   loadMore: () => void;
   listFailed: boolean;
   retryLoad: () => void;
@@ -46,6 +45,10 @@ function TrendingSkillListItem({ item }: { item: TrendingSkillListEntry }) {
               {truncateText(trending.displayName, 48)}
             </span>
             {owner ? <span className="skill-list-item-owner">@{owner}</span> : null}
+            {trending.source === "clawhub" &&
+            hasOfficialBadge(trending.official, trending.publisher?.official) ? (
+              <OfficialBadge />
+            ) : null}
           </span>
         </div>
         {trending.summary ? (
@@ -129,8 +132,6 @@ export function SkillsResults({
   hasQuery,
   canLoadMore,
   isLoadingMore,
-  canAutoLoad,
-  loadMoreRef,
   loadMore,
   listFailed,
   retryLoad,
@@ -138,7 +139,7 @@ export function SkillsResults({
   return (
     <>
       {isLoadingSkills ? (
-        <BrowseResultsSkeleton label="Skill" showIcon={false} />
+        <BrowseResultsSkeleton showIcon={false} />
       ) : listFailed && sorted.length === 0 ? (
         <div className="empty-state" role="alert">
           <p className="empty-state-title">Skills couldn't be loaded</p>
@@ -166,11 +167,6 @@ export function SkillsResults({
         </div>
       ) : (
         <div className="browse-list-stack">
-          <div className="browse-list-head browse-list-head-no-icon" aria-hidden="true">
-            <span className="browse-list-head-label">Skill</span>
-            <span className="browse-list-head-label browse-list-head-category">Category</span>
-            <span className="browse-list-head-label browse-list-head-stat">Downloads</span>
-          </div>
           <div className="results-list">
             {sorted.map((entry) => {
               if (isTrendingSkillListEntry(entry)) {
@@ -198,18 +194,14 @@ export function SkillsResults({
       )}
 
       {isLoadingMore ? (
-        <div ref={canAutoLoad ? loadMoreRef : null} className="mt-4">
+        <div className="mt-4">
           <BrowseResultsSkeleton count={2} showIcon={false} />
         </div>
       ) : canLoadMore ? (
-        <div ref={canAutoLoad ? loadMoreRef : null} className="card mt-4 flex justify-center">
-          {canAutoLoad ? (
-            "Scroll to load more"
-          ) : (
-            <Button type="button" onClick={loadMore} disabled={isLoadingMore}>
-              Load more
-            </Button>
-          )}
+        <div className="card mt-4 flex justify-center">
+          <Button type="button" onClick={loadMore} disabled={isLoadingMore}>
+            Load more
+          </Button>
         </div>
       ) : null}
     </>

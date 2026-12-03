@@ -1,13 +1,13 @@
+import type { PromotionsFeedEntry } from "clawhub-schema";
 import {
   PROMOTIONS_FEED_DESCRIPTION,
   PROMOTIONS_FEED_ID,
   PROMOTIONS_FEED_SCHEMA_VERSION,
   serializePromotionsFeed,
-  type PromotionsFeedEntry,
 } from "clawhub-schema";
 import type { Doc } from "./_generated/dataModel";
 import { internalMutation } from "./functions";
-import { sha256Hex } from "./lib/clawpack";
+import { sha256Hex } from "./lib/hash";
 import { isPromotionActive } from "./promotions";
 
 // Feed snapshots are immutable bytes (see specs/hosted-catalog-feed.md), so a

@@ -313,6 +313,67 @@ it("renders demand and recommendation facts from completed reports", async () =>
   );
 });
 
+it("renders metered plugin downloads from the new saved-report contract", async () => {
+  const pluginReport = structuredClone(intelligence);
+  pluginReport.searchReport.artifactKind = "plugin";
+  pluginReport.adoption.rankingVersion = "featured-downloads-30d-v1";
+  const pluginCandidate = {
+    ...pluginReport.recommendations.candidates[0],
+    id: "plugin:calendar",
+    artifactKind: "plugin",
+    url: "/plugins/calendar",
+    adoption: {
+      rank: 1,
+      snapshotId: "observed",
+      periodStart: fixture.window.start7d,
+      periodStart7d: fixture.window.start7d,
+      periodEnd: fixture.window.endDay,
+      generatedAt: fixture.generatedAt,
+      importedRows: 0,
+      importDatasetVersions: [],
+      source: "package-daily-downloads",
+      rankingVersion: "featured-downloads-30d-v1",
+      downloads30d: 40,
+      downloads7d: 3,
+    },
+  };
+  const report = {
+    ...pluginReport,
+    recommendations: {
+      ...pluginReport.recommendations,
+      candidates: [pluginCandidate],
+      lineup: {
+        ...pluginReport.recommendations.lineup,
+        reservedSlots: 8,
+        pendingCount: 8,
+        telemetryTarget: 8,
+        telemetryShortfall: 7,
+        proposed: [
+          {
+            ...pluginCandidate,
+            change: "add",
+            emerging: false,
+            slot: 8,
+            selectionBasis: "telemetry",
+            reason: "Metered ClawHub downloads",
+          },
+        ],
+      },
+    },
+  };
+  await withServer(
+    () => ({
+      body: envelope("ready", "recommendations", { report, reportVersion: "search-report-v3" }),
+    }),
+    async ({ cli }) => {
+      const result = await cli(["--view", "recommendations", "--artifact-kind", "plugin"]);
+      expect(result.stdout).toContain(
+        "40 metered ClawHub downloads in 30 completed UTC days, 3 in the final 7 days",
+      );
+    },
+  );
+});
+
 it("resumes by ID and refreshes the original view without reconstructing catalog filters", async () => {
   await withServer(
     () => ({ body: envelope("ready", "recommendations") }),

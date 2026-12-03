@@ -1,8 +1,12 @@
-import { createFileRoute, notFound, redirect, useRouter } from "@tanstack/react-router";
+import { createFileRoute, isNotFound, notFound, redirect, useRouter } from "@tanstack/react-router";
+import { GenericNotFoundPage } from "../../../components/GenericNotFoundPage";
 import { Container } from "../../../components/layout/Container";
+import { PendingPackageListing } from "../../../components/PendingPackageListing";
+import { SignInPrompt } from "../../../components/SignInPrompt";
+import { TemplateDetailSkeleton } from "../../../components/skeletons/TemplateDetailSkeleton";
 import { TemplateDetailPage } from "../../../components/TemplateDetailPage";
+import { buildSocialMetaHead } from "../../../lib/og";
 import {
-  fetchPackageDetail,
   fetchPackageFile,
   fetchPackageVersion,
   type PackageVersionDetail,
@@ -11,13 +15,19 @@ import {
 import { getClawHubSiteUrl } from "../../../lib/site";
 import { getTemplateManifestPath } from "../../../lib/templateDetail";
 import {
+  requireCurrentTemplateInventory,
+  type TemplateDisplayInventory,
+} from "../../../lib/templateDisplayInventory";
+import { loadTemplatePackage } from "../../../lib/templatePackage";
+import {
   buildTemplateDetailHref,
-  normalizePublisherHandle,
   packageNameFromPublisherTemplateRoute,
 } from "../../../lib/templateRoutes";
+import { getTemplateShareCopy } from "../../../lib/templateShare";
 
 type TemplateDetailData = {
   detail: PackageDetailResponse;
+  inventory?: TemplateDisplayInventory;
   contents: string | null;
   llmAnalysis: NonNullable<PackageVersionDetail["version"]>["llmAnalysis"] | null;
 };
@@ -32,22 +42,27 @@ export async function loadPublisherTemplate(params: {
   owner: string;
   slug: string;
 }): Promise<TemplateDetailData> {
-  const requestedName = packageNameFromParams(params);
-  const requestedOwner = normalizePublisherHandle(params.owner);
-  let detail = await fetchPackageDetail(requestedName);
-  if (!detail.package) {
-    const unscoped = await fetchPackageDetail(params.slug);
-    if (unscoped.package && normalizePublisherHandle(unscoped.owner?.handle) === requestedOwner) {
-      detail = unscoped;
-    }
+  const response = await loadTemplatePackage(params, "template-inventory");
+  const { templateInventory, templateRelease, ...detail } = response;
+  if ("templateInventory" in response) {
+    const inventory = requireCurrentTemplateInventory(templateInventory, detail, params);
+    return { detail, inventory, contents: null, llmAnalysis: null };
   }
+  // Treat an authoritative null preview as unavailable, not a trigger to read other files.
   if (
-    !detail.package ||
-    detail.package.family !== "template" ||
-    normalizePublisherHandle(detail.owner?.handle) !== requestedOwner
+    templateRelease &&
+    templateRelease.version === detail.package.latestVersion &&
+    detail.package.channel !== "private" &&
+    detail.package.scanStatus !== "malicious"
   ) {
-    throw notFound();
+    return {
+      detail,
+      contents: templateRelease.contents,
+      llmAnalysis: templateRelease.llmAnalysis ?? null,
+    };
   }
+  // Private/held releases retain their original viewer-authorized file and audit reads,
+  // as do older registries which return only ordinary package metadata.
   let contents: string | null = null;
   let llmAnalysis: TemplateDetailData["llmAnalysis"] = null;
   if (detail.package.latestVersion) {
@@ -69,11 +84,16 @@ export async function loadPublisherTemplate(params: {
 }
 
 export const Route = createFileRoute("/$owner/templates/$slug")({
+  validateSearch: (search): { view?: "submission" } =>
+    search.view === "submission" ? { view: "submission" } : {},
   beforeLoad: ({ params }) => {
     packageNameFromParams(params);
   },
   loader: async ({ params }) => {
-    const data = await loadPublisherTemplate(params);
+    const data = await loadPublisherTemplate(params).catch((error: unknown) => {
+      if (isNotFound(error)) throw notFound({ data: "listing" });
+      throw error;
+    });
     const pkg = data.detail.package!;
     const canonicalHref = buildTemplateDetailHref(pkg.name, data.detail.owner?.handle);
     const requestedHref = buildTemplateDetailHref(packageNameFromParams(params), params.owner);
@@ -82,50 +102,39 @@ export const Route = createFileRoute("/$owner/templates/$slug")({
     }
     return data;
   },
-  head: ({ params, loaderData }) => {
+  head: ({ loaderData }) => {
     const pkg = loaderData?.detail.package;
-    const owner = loaderData?.detail.owner?.handle ?? params.owner;
-    const canonicalPath = buildTemplateDetailHref(
-      pkg?.name ?? packageNameFromParams(params),
-      owner,
-    );
-    const canonicalUrl = canonicalPath
-      ? `${getClawHubSiteUrl()}${canonicalPath}`
-      : getClawHubSiteUrl();
-    const title = `${pkg?.displayName ?? params.slug} — ClawHub Templates`;
-    const description =
-      pkg?.summary ?? pkg?.templateManifestSummary?.agent.description ?? "OpenClaw Template";
+    const owner = loaderData?.detail.owner?.handle;
+    if (!pkg || !owner || pkg.channel === "private") return {};
+    const path = buildTemplateDetailHref(pkg.name, owner);
+    if (!path) return {};
+    const site = getClawHubSiteUrl();
+    const copy = getTemplateShareCopy(pkg);
+    const title = copy.title + " — ClawHub Templates";
+    const params = new URLSearchParams({ v: "2", name: pkg.name, owner });
+    if (pkg.latestVersion) params.set("version", pkg.latestVersion);
+    const head = buildSocialMetaHead({
+      title,
+      description: copy.description,
+      url: site + path,
+      image: site + "/og/template.png?" + params,
+    });
     return {
-      links: [{ rel: "canonical", href: canonicalUrl }],
+      ...head,
       meta: [
-        { title },
-        { name: "description", content: description },
-        { property: "og:title", content: title },
-        { property: "og:description", content: description },
+        ...head.meta,
         { property: "og:type", content: "website" },
-        { property: "og:url", content: canonicalUrl },
-        { name: "twitter:card", content: "summary" },
-        { name: "twitter:title", content: title },
-        { name: "twitter:description", content: description },
+        { name: "twitter:image:alt", content: title },
       ],
     };
   },
-  pendingComponent: TemplateDetailPending,
+  pendingMs: 100,
+  pendingMinMs: 0,
+  pendingComponent: TemplateDetailSkeleton,
+  notFoundComponent: PublisherTemplateNotFound,
   errorComponent: TemplateDetailError,
   component: PublisherTemplatePage,
 });
-
-function TemplateDetailPending() {
-  return (
-    <main className="section detail-page-section" aria-busy="true">
-      <Container size="narrow">
-        <div role="status" className="py-12 text-center text-ink-soft">
-          Loading Template details…
-        </div>
-      </Container>
-    </main>
-  );
-}
 
 function TemplateDetailError() {
   const router = useRouter();
@@ -150,16 +159,49 @@ function TemplateDetailError() {
   );
 }
 
+function PublisherTemplateNotFound({ data }: { data?: unknown }) {
+  const params = Route.useParams();
+  const { view } = Route.useSearch();
+  if (data !== "listing") return <GenericNotFoundPage />;
+  const returnPath =
+    view === "submission" ? buildTemplateDetailHref(packageNameFromParams(params)) : null;
+  return (
+    <PendingPackageListing
+      target={{ ...params, routeKind: "template" }}
+      signedOut={
+        returnPath ? (
+          <SignInPrompt
+            title="Sign in to view a Template submission"
+            description="Use the GitHub account you published with. After signing in, you’ll return to this listing."
+            redirectTo={returnPath}
+          />
+        ) : null
+      }
+      notFound={<GenericNotFoundPage />}
+      loading={<TemplateDetailSkeleton />}
+    />
+  );
+}
+
 function PublisherTemplatePage() {
   const params = Route.useParams();
-  const { detail, contents, llmAnalysis } = Route.useLoaderData() as TemplateDetailData;
+  const { detail, contents, llmAnalysis, inventory } = Route.useLoaderData() as TemplateDetailData;
   return (
     <TemplateDetailPage
-      key={detail.package!.name + ":" + detail.package!.latestVersion}
+      key={[detail.package!.name, detail.package!.latestVersion, inventory?.artifact.sha256].join(
+        ":",
+      )}
       detail={detail}
+      inventory={inventory}
       contents={contents}
       llmAnalysis={llmAnalysis}
       fallbackOwner={params.owner}
+      pendingNotice={
+        <PendingPackageListing
+          target={{ ...params, routeKind: "template" }}
+          publishedName={detail.package!.name}
+        />
+      }
     />
   );
 }

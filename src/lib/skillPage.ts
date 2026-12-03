@@ -1,22 +1,27 @@
+import type { FunctionReturnType } from "convex/server";
 import { api } from "../../convex/_generated/api";
-import type { Doc, Id } from "../../convex/_generated/dataModel";
+import type { Doc } from "../../convex/_generated/dataModel";
 import type { SkillPublicationProgress } from "../../convex/lib/skillPublicationProgress";
 import { convexHttp } from "../convex/client";
 import type { PublicPublisher, PublicSkill } from "./publicUser";
 
-type GeneratedSkillCardFile = {
-  path: string;
-  size: number;
-  sha256: string;
-  contentType?: string;
-};
+type PublicSkillResult = NonNullable<FunctionReturnType<typeof api.skills.getBySlug>>;
+type StaffSkillResult = NonNullable<FunctionReturnType<typeof api.skills.getBySlugForStaff>>;
 
 export type SkillBySlugResult = {
   requestedSlug?: string | null;
   resolvedSlug?: string | null;
-  skill: Doc<"skills"> | PublicSkill;
+  // Older SSR snapshots may omit keys now explicit in generated query results.
+  skill:
+    | (NonNullable<PublicSkillResult["skill"]> & Pick<PublicSkill, "categories" | "topics">)
+    | StaffSkillResult["skill"]
+    | Doc<"skills">
+    | PublicSkill
+    | null;
   latestVersion:
-    | (Doc<"skillVersions"> & { generatedSkillCard?: GeneratedSkillCardFile | null })
+    | PublicSkillResult["latestVersion"]
+    | (Doc<"skillVersions"> &
+        Partial<Pick<NonNullable<PublicSkillResult["latestVersion"]>, "generatedSkillCard">>)
     | null;
   owner: PublicPublisher | null;
   pendingReview?: boolean;
@@ -34,16 +39,8 @@ export type SkillBySlugResult = {
     updatedAt?: number | null;
     reason?: string;
   } | null;
-  forkOf: {
-    kind: "fork" | "duplicate";
-    version: string | null;
-    skill: { slug: string; displayName: string };
-    owner: { handle: string | null; userId: Id<"users"> | null };
-  } | null;
-  canonical: {
-    skill: { slug: string; displayName: string };
-    owner: { handle: string | null; userId: Id<"users"> | null };
-  } | null;
+  forkOf: PublicSkillResult["forkOf"] | StaffSkillResult["forkOf"];
+  canonical: PublicSkillResult["canonical"] | StaffSkillResult["canonical"];
 } | null;
 
 export type SkillPageInitialData = {
@@ -91,18 +88,18 @@ function readActionText(value: unknown) {
 
 async function querySkillBySlug(slug: string, ownerHandle?: string): Promise<SkillLookupResult> {
   if (!ownerHandle) {
-    const result = (await convexHttp.query(api.skills.getBySlug, { slug })) as SkillBySlugResult;
+    const result = await convexHttp.query(api.skills.getBySlug, { slug });
     return { result };
   }
 
   try {
-    const result = (await convexHttp.query(api.skills.getBySlug, {
+    const result = await convexHttp.query(api.skills.getBySlug, {
       slug,
       ownerHandle,
-    })) as SkillBySlugResult;
+    });
     return { result, lookupOwnerHandle: ownerHandle };
   } catch {
-    const result = (await convexHttp.query(api.skills.getBySlug, { slug })) as SkillBySlugResult;
+    const result = await convexHttp.query(api.skills.getBySlug, { slug });
     if (!result?.skill || !ownerMatchesLookup(result.owner, ownerHandle)) {
       return { result: null, lookupOwnerHandle: null };
     }

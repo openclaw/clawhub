@@ -1,5 +1,7 @@
 import { paginationOptsValidator } from "convex/server";
 import { ConvexError, v } from "convex/values";
+import { buildPluginDetailHref } from "../src/lib/pluginRoutes";
+import { buildTemplateDetailHref } from "../src/lib/templateRoutes";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
@@ -11,11 +13,11 @@ import {
   requireUser,
 } from "./lib/access";
 import { GITHUB_ORG_MEMBERSHIP_VERIFICATION_MAX_AGE_MS } from "./lib/githubOrgMemberships";
-import { isPublicSkillDoc } from "./lib/globalStats";
 import { isOfficialPublisher, toPublicPublisherWithOfficial } from "./lib/officialPublishers";
 import { hasNoPublishedPackageVersions } from "./lib/packageReleaseVisibility";
 import { assertPackageRuntimeIdAvailable } from "./lib/packageRuntimeIdentity";
-import { extractPackageDigestFields, upsertPackageSearchDigest } from "./lib/packageSearchDigest";
+import { upsertPackageSearchDigest } from "./lib/packageSearchDigest";
+import { extractPackageDigestFields } from "./lib/packageSearchDigestProjection";
 import { isPackageBlockedFromPublic } from "./lib/packageSecurity";
 import { toPublicPublisher } from "./lib/public";
 import {
@@ -46,10 +48,12 @@ import {
   PUBLISHER_HANDLE_REQUIREMENTS_MESSAGE,
   normalizePublisherHandle,
 } from "./lib/publishers";
+import { publisherHasBaseStats } from "./lib/publisherStats";
 import {
   getLatestActiveReservedHandle,
   isHandleReservedForAnotherUser,
 } from "./lib/reservedHandles";
+import { isPublicSkillDoc } from "./lib/skillSafety";
 import { syncSkillSearchDigestForSkill } from "./lib/skillSearchDigest";
 import { readCanonicalStat, readPublicDownloads } from "./lib/skillStats";
 import { adjustUserSkillStatsForSkillChange } from "./lib/userSkillStats";
@@ -68,6 +72,9 @@ const PUBLISHER_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
 const PUBLISHER_IMAGE_CONTENT_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const PUBLISHER_INVITE_TTL_MS = 7 * 24 * 60 * 60_000;
 const MAX_PENDING_PUBLISHER_INVITES = 100;
+// Profile tab counts read one publisher's template digests. The cap keeps that
+// read bounded if a catalog grows far beyond today's largest publisher.
+const PUBLISHER_PROFILE_TEMPLATE_SCAN_LIMIT = 1000;
 const PUBLISHER_OG_AFFILIATION_LIMIT = 5;
 const PUBLISHER_OG_MEMBERSHIP_PAGE_SIZE = 64;
 const PUBLISHER_OG_MEMBERSHIP_SCAN_LIMIT = 512;
@@ -107,7 +114,7 @@ type PublisherPublishedPreviewItem = PublisherPublishedItem;
 
 type PublisherCatalogItem = {
   _id: Id<"skills"> | Id<"packages">;
-  kind: "skill" | "plugin";
+  kind: "skill" | "plugin" | "template";
   slug?: string;
   displayName: string;
   summary: string | null;
@@ -124,6 +131,8 @@ type PublisherCatalogItem = {
   downloads: number;
   stars: number;
   isOfficial: boolean;
+  ownerOfficial?: boolean;
+  channel?: Doc<"packages">["channel"];
   updatedAt: number;
   sourceBacked?: boolean;
   sourceId?: Id<"githubSkillSources"> | null;
@@ -294,16 +303,6 @@ function emptyPublisherListStats(): PublisherListStats {
   return { skills: 0, packages: 0, installs: 0, downloads: 0, stars: 0 };
 }
 
-function hasPublisherStats(publisher: Doc<"publishers">) {
-  return (
-    typeof publisher.publishedSkills === "number" &&
-    typeof publisher.publishedPackages === "number" &&
-    typeof publisher.totalInstalls === "number" &&
-    typeof publisher.totalDownloads === "number" &&
-    typeof publisher.totalStars === "number"
-  );
-}
-
 type PublicPublisherVisibility = {
   publisher: Doc<"publishers">;
   linkedUser: Doc<"users"> | null;
@@ -433,6 +432,33 @@ function getIndexedPublisherStatsFromRows(rows: PublisherPublishedRows): Publish
   return stats;
 }
 
+/**
+ * Counts one publisher's templates for the profile tabs. Search digests are
+ * small rows, so the profile does not read every package the publisher owns.
+ * `published` matches what `publishedPackages` already counted; `listed` matches
+ * what the Templates tab can show.
+ */
+async function getPublisherTemplateCounts(
+  ctx: Pick<QueryCtx, "db">,
+  publisher: Pick<Doc<"publishers">, "_id" | "handle">,
+) {
+  const digests = await ctx.db
+    .query("packageSearchDigest")
+    .withIndex("by_active_family_owner_handle", (q) =>
+      q.eq("softDeletedAt", undefined).eq("family", "claw").eq("ownerHandle", publisher.handle),
+    )
+    .take(PUBLISHER_PROFILE_TEMPLATE_SCAN_LIMIT);
+  let published = 0;
+  let listed = 0;
+  for (const digest of digests) {
+    if (digest.ownerPublisherId !== publisher._id) continue;
+    if (!digest.latestVersion && (digest.stats?.versions ?? 0) <= 0) continue;
+    published += 1;
+    if (digest.channel !== "private") listed += 1;
+  }
+  return { published, listed };
+}
+
 function getPublisherPublishedItems(
   rows: PublisherPublishedRows,
   limit = PUBLISHER_LIST_PREVIEW_LIMIT,
@@ -473,19 +499,6 @@ function getPublisherPublishedItems(
       installs: item.installs,
       downloads: item.downloads,
     }));
-}
-
-function buildPluginDetailHref(name: string) {
-  const trimmed = name.trim();
-  if (!trimmed.startsWith("@")) return `/plugins/${encodeURIComponent(trimmed)}`;
-  const slashIndex = trimmed.indexOf("/");
-  if (slashIndex <= 1 || slashIndex === trimmed.length - 1) {
-    return `/plugins/${encodeURIComponent(trimmed)}`;
-  }
-  const scope = trimmed.slice(1, slashIndex);
-  const packageName = trimmed.slice(slashIndex + 1);
-  if (packageName.includes("/")) return `/plugins/${encodeURIComponent(trimmed)}`;
-  return `/plugins/@${encodeURIComponent(scope)}/${encodeURIComponent(packageName)}`;
 }
 
 function comparePublisherCatalogItems(sort: PublisherCatalogSort) {
@@ -535,6 +548,26 @@ function encodePublisherPageCursor(mode: PublisherPageCursorMode, cursor: string
   return isDone ? "" : `${mode}:${cursor}`;
 }
 
+/**
+ * The client splits an oversized page by sending `splitCursor` back as a start
+ * cursor and as an `endCursor`. Both must round-trip through the same prefix as
+ * `continueCursor`, or the second half restarts from the first row.
+ */
+function encodeIndexedPublisherPage<T extends { continueCursor: string; isDone: boolean }>(
+  result: T & { splitCursor?: string | null },
+) {
+  return {
+    ...result,
+    continueCursor: encodePublisherPageCursor("indexed", result.continueCursor, result.isDone),
+    splitCursor: result.splitCursor ? `indexed:${result.splitCursor}` : result.splitCursor,
+  };
+}
+
+function decodeIndexedPublisherEndCursor(endCursor: string | null | undefined) {
+  if (!endCursor) return undefined;
+  return endCursor.startsWith("indexed:") ? endCursor.slice("indexed:".length) : endCursor;
+}
+
 function paginatePublisherItems(
   items: PublisherCatalogItem[],
   paginationOpts: { cursor: string | null; numItems: number },
@@ -563,6 +596,17 @@ function comparePublisherIndexOrder<T extends { _creationTime: number; updatedAt
         b._creationTime - a._creationTime;
 }
 
+function catalogOfficialFields(
+  explicitlyOfficial: boolean,
+  ownerKind: Doc<"publishers">["kind"] | undefined,
+  ownerOfficial: boolean,
+) {
+  return {
+    isOfficial: explicitlyOfficial || (ownerOfficial && ownerKind === "org"),
+    ...(ownerOfficial ? { ownerOfficial: true } : {}),
+  };
+}
+
 function toPublisherSkillCatalogItem(
   publisher: Doc<"publishers">,
   skill: Doc<"skills">,
@@ -584,7 +628,7 @@ function toPublisherSkillCatalogItem(
     installs: readCanonicalStat(skill, "installsAllTime"),
     downloads: readPublicDownloads(skill),
     stars: readCanonicalStat(skill, "stars"),
-    isOfficial: publisherOfficial || Boolean(skill.badges?.official),
+    ...catalogOfficialFields(Boolean(skill.badges?.official), publisher.kind, publisherOfficial),
     updatedAt: skill.updatedAt,
     sourceBacked: skill.installKind === "github",
     sourceId: skill.githubSourceId ?? null,
@@ -594,12 +638,14 @@ function toPublisherSkillCatalogItem(
 }
 
 function toPublisherPackageCatalogItem(
+  publisher: Pick<Doc<"publishers">, "handle" | "kind">,
   pkg: Doc<"packages">,
   publisherOfficial: boolean,
 ): PublisherCatalogItem {
+  const isTemplate = pkg.family === "claw";
   return {
     _id: pkg._id,
-    kind: "plugin",
+    kind: isTemplate ? "template" : "plugin",
     displayName: pkg.displayName,
     summary: pkg.summary ?? null,
     topics: pkg.topics,
@@ -607,11 +653,14 @@ function toPublisherPackageCatalogItem(
       pkg.channel === "private" || isPackageBlockedFromPublic(pkg.scanStatus)
         ? null
         : (pkg.icon ?? null),
-    href: buildPluginDetailHref(pkg.name),
+    href:
+      (isTemplate ? buildTemplateDetailHref(pkg.name, publisher.handle) : null) ??
+      buildPluginDetailHref(pkg.name, { ownerHandle: publisher.handle }),
     installs: pkg.stats.installs,
     downloads: pkg.stats.downloads,
     stars: pkg.stats.stars,
-    isOfficial: publisherOfficial || pkg.isOfficial,
+    ...catalogOfficialFields(pkg.isOfficial, publisher.kind, publisherOfficial),
+    channel: pkg.channel,
     updatedAt: pkg.updatedAt,
   };
 }
@@ -624,7 +673,7 @@ function getPublisherCatalogItems(
 ): PublisherCatalogItem[] {
   return [
     ...rows.skills.map((skill) => toPublisherSkillCatalogItem(publisher, skill, publisherOfficial)),
-    ...rows.packages.map((pkg) => toPublisherPackageCatalogItem(pkg, publisherOfficial)),
+    ...rows.packages.map((pkg) => toPublisherPackageCatalogItem(publisher, pkg, publisherOfficial)),
   ].sort(comparePublisherCatalogItems(sort));
 }
 
@@ -660,6 +709,8 @@ function toGitHubSkillCatalogItem(
     downloads: item.downloads,
     stars: item.stars,
     isOfficial: item.isOfficial,
+    ownerOfficial: item.ownerOfficial,
+    channel: item.channel,
     updatedAt: item.updatedAt,
     sourceBacked: item.sourceBacked ?? false,
     sourceId,
@@ -698,7 +749,7 @@ async function toPublisherListItem(
       ? withoutPrivatePackages(publishedRows)
       : await getPublisherPublishedPreviewRows(ctx, publisher._id);
   const stats =
-    !options.forceComputedStats && hasPublisherStats(publisher)
+    !options.forceComputedStats && publisherHasBaseStats(publisher)
       ? getPublisherDenormalizedStats(publisher)
       : getIndexedPublisherStatsFromRows(await getRows());
   const publishedItems = options.includePublishedItems
@@ -752,7 +803,7 @@ async function toVisiblePublisherListSummary(
 ): Promise<PublisherListSummary | null> {
   const visibility = await getPublicPublisherVisibility(ctx, publisher);
   if (!visibility) return null;
-  if (!hasPublisherStats(visibility.publisher)) {
+  if (!publisherHasBaseStats(visibility.publisher)) {
     const item = await toPublisherListItem(ctx, visibility.publisher, {
       forceComputedStats: true,
       visibility,
@@ -775,7 +826,7 @@ async function toHomePublisherSummary(
   ctx: Pick<QueryCtx, "db">,
   publisher: Doc<"publishers"> | null,
 ) {
-  if (!publisher || !isPublisherActive(publisher) || !hasPublisherStats(publisher)) return null;
+  if (!publisher || !isPublisherActive(publisher) || !publisherHasBaseStats(publisher)) return null;
   if (publisher.kind === "user" && !publisher.linkedUserId) return null;
 
   const visibility = await getPublicPublisherVisibility(ctx, publisher);
@@ -2449,7 +2500,17 @@ export const getProfileByHandle = query({
       includeAffiliations: true,
     });
     if (!item) return null;
-    return withoutPublishedItems(item);
+    const templates = await getPublisherTemplateCounts(ctx, publisher);
+    const summary = withoutPublishedItems(item);
+    return {
+      ...summary,
+      stats: {
+        ...summary.stats,
+        // `packages` keeps counting every package family for existing readers.
+        plugins: Math.max(0, summary.stats.packages - templates.published),
+        templates: templates.listed,
+      },
+    };
   },
 });
 
@@ -2553,7 +2614,7 @@ export const getOgMetaByHandle = query({
     const publicPublisher = await toPublicPublisherWithOfficial(ctx, visibility.publisher);
     if (!publicPublisher) return null;
     const visibleUserId = visibility.publisher.kind === "user" ? visibility.linkedUser?._id : null;
-    const stats = hasPublisherStats(visibility.publisher)
+    const stats = publisherHasBaseStats(visibility.publisher)
       ? getPublisherDenormalizedStats(visibility.publisher)
       : getIndexedPublisherStatsFromRows(
           withoutPrivatePackages(await getPublisherPublishedRows(ctx, visibility.publisher._id)),
@@ -2621,7 +2682,11 @@ export const listStarredPage = query({
             installs: readCanonicalStat(skill, "installsAllTime"),
             downloads: readPublicDownloads(skill),
             stars: readCanonicalStat(skill, "stars"),
-            isOfficial: official || Boolean(skill.badges?.official),
+            ...catalogOfficialFields(
+              Boolean(skill.badges?.official),
+              ownerPublisher?.kind,
+              official,
+            ),
             updatedAt: skill.updatedAt,
           };
         }),
@@ -2643,7 +2708,7 @@ export const listStarredPage = query({
 export const listPublishedPage = query({
   args: {
     handle: v.string(),
-    kind: v.optional(v.union(v.literal("skill"), v.literal("plugin"))),
+    kind: v.optional(v.union(v.literal("skill"), v.literal("plugin"), v.literal("template"))),
     sort: v.optional(v.union(v.literal("installs"), v.literal("recent"), v.literal("downloads"))),
     paginationOpts: paginationOptsValidator,
   },
@@ -2742,16 +2807,21 @@ export const listPublishedPage = query({
           q.eq("ownerPublisherId", visiblePublisher._id).eq("softDeletedAt", undefined),
         )
         .order("desc")
-        .paginate({ ...paginationOpts, cursor: cursorState.cursor });
+        .paginate({
+          ...paginationOpts,
+          cursor: cursorState.cursor,
+          endCursor: decodeIndexedPublisherEndCursor(paginationOpts.endCursor),
+        });
       return {
-        ...result,
-        continueCursor: encodePublisherPageCursor("indexed", result.continueCursor, result.isDone),
+        ...encodeIndexedPublisherPage(result),
         page: result.page
           .filter(isPublicPublishedSkill)
           .map((skill) => toPublisherSkillCatalogItem(visiblePublisher, skill, publisherOfficial)),
       };
     }
 
+    // Templates are stored as packages, but the profile lists them on their own tab.
+    const wantsTemplates = args.kind === "template";
     const cursorState = parsePublisherPageCursor(paginationOpts.cursor);
     if (cursorState.mode === "legacy" || cursorState.mode === "preindex") {
       const packages = (
@@ -2761,15 +2831,19 @@ export const listPublishedPage = query({
             q.eq("ownerPublisherId", visiblePublisher._id).eq("softDeletedAt", undefined),
           )
           .collect()
-      ).filter(isPublicPublisherCatalogPackage);
+      )
+        .filter(isPublicPublisherCatalogPackage)
+        .filter((pkg) => (pkg.family === "claw") === wantsTemplates);
       const items =
         cursorState.mode === "preindex"
           ? packages
-              .map((pkg) => toPublisherPackageCatalogItem(pkg, publisherOfficial))
+              .map((pkg) => toPublisherPackageCatalogItem(visiblePublisher, pkg, publisherOfficial))
               .sort(comparePublisherCatalogItems(sort))
           : packages
               .sort(comparePublisherIndexOrder(sort, (pkg) => pkg.stats.downloads))
-              .map((pkg) => toPublisherPackageCatalogItem(pkg, publisherOfficial));
+              .map((pkg) =>
+                toPublisherPackageCatalogItem(visiblePublisher, pkg, publisherOfficial),
+              );
       return paginatePublisherItems(
         items,
         {
@@ -2786,13 +2860,22 @@ export const listPublishedPage = query({
         q.eq("ownerPublisherId", visiblePublisher._id).eq("softDeletedAt", undefined),
       )
       .order("desc")
-      .paginate({ ...paginationOpts, cursor: cursorState.cursor });
+      // The family test runs inside the paginated scan, so a publisher with both
+      // kinds still gets full pages. The index range already limits the scan to
+      // this publisher's packages.
+      .filter((q) =>
+        wantsTemplates ? q.eq(q.field("family"), "claw") : q.neq(q.field("family"), "claw"),
+      )
+      .paginate({
+        ...paginationOpts,
+        cursor: cursorState.cursor,
+        endCursor: decodeIndexedPublisherEndCursor(paginationOpts.endCursor),
+      });
     return {
-      ...result,
-      continueCursor: encodePublisherPageCursor("indexed", result.continueCursor, result.isDone),
+      ...encodeIndexedPublisherPage(result),
       page: result.page
         .filter(isPublicPublisherCatalogPackage)
-        .map((pkg) => toPublisherPackageCatalogItem(pkg, publisherOfficial)),
+        .map((pkg) => toPublisherPackageCatalogItem(visiblePublisher, pkg, publisherOfficial)),
     };
   },
 });
@@ -2881,6 +2964,33 @@ export const listPublic = query({
       },
       limit,
     };
+  },
+});
+
+export const listOfficialOrganizations = query({
+  args: {},
+  handler: async (ctx) => {
+    // The staff-curated membership table is bounded on write. Read the whole set
+    // rather than truncating it or scanning all publishers for membership.
+    const members = await ctx.db.query("officialPublishers").collect();
+    const publisherIds = [...new Set(members.map((member) => member.publisherId))];
+    const publishers = await Promise.all(publisherIds.map((id) => ctx.db.get(id)));
+    const summaries = await getVisiblePublisherListSummaries(
+      ctx,
+      publishers.filter((publisher): publisher is Doc<"publishers"> => publisher?.kind === "org"),
+      { includeEmptyPublishers: true },
+    );
+    return summaries
+      .sort((a, b) => comparePublisherListItems(a.item, b.item))
+      .map(({ item: { _id, kind, handle, displayName, bio, image, stats } }) => ({
+        _id,
+        kind,
+        handle,
+        displayName,
+        bio,
+        image,
+        stats: { skills: stats.skills, packages: stats.packages, downloads: stats.downloads },
+      }));
   },
 });
 
@@ -2987,7 +3097,7 @@ export const listMembers = query({
     );
     return {
       publisher: await toPublicPublisherWithOfficial(ctx, visible.publisher),
-      members: items.filter(Boolean),
+      members: items.filter((item): item is NonNullable<typeof item> => Boolean(item)),
     };
   },
 });

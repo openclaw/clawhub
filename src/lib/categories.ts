@@ -1,5 +1,6 @@
 import type { PluginCategorySlug, SkillCategorySlug } from "clawhub-schema";
 import {
+  catalogBrowseIcon,
   isPluginCategorySlug,
   isSkillCategorySlug,
   LEGACY_PLUGIN_CATEGORY_DEFINITIONS,
@@ -26,7 +27,7 @@ export const SKILL_CATEGORIES: SkillCategory[] = SKILL_CATEGORY_DEFINITIONS.map(
   ({ slug, label, icon, keywords }) => ({
     slug,
     label,
-    icon,
+    icon: catalogBrowseIcon(slug, icon),
     keywords: [...keywords],
   }),
 );
@@ -35,7 +36,7 @@ export const PLUGIN_CATEGORIES: BrowseCategory[] = PLUGIN_CATEGORY_DEFINITIONS.m
   ({ slug, label, icon }) => ({
     slug,
     label,
-    icon,
+    icon: catalogBrowseIcon(slug, icon),
   }),
 );
 
@@ -90,15 +91,7 @@ export function resolveSkillBrowseCategorySlug(
   ];
 }
 
-type SkillCategoryCandidate = {
-  categories?: readonly string[] | null;
-  inferredCategories?: readonly string[] | null;
-  latestVersionId?: string | null;
-  inferredFromVersionId?: string | null;
-  slug: string;
-  displayName: string;
-  summary?: string | null;
-};
+type SkillCategoryCandidate = Parameters<typeof resolveStoredSkillCategories>[0];
 
 type SkillIconCategoryCandidate = Pick<
   SkillCategoryCandidate,

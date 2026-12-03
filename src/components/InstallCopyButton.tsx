@@ -1,38 +1,11 @@
 import { Check, Copy } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { captureAnalyticsOperation } from "../lib/analyticsEvents";
+import { copyInstallText } from "../lib/copyInstallText";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 
 type CopyState = "idle" | "copied" | "failed";
-
-export async function copyText(text: string) {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text);
-    return true;
-  }
-
-  if (typeof document === "undefined" || typeof document.execCommand !== "function") {
-    return false;
-  }
-
-  const textarea = document.createElement("textarea");
-  textarea.value = text;
-  textarea.setAttribute("readonly", "");
-  textarea.style.position = "fixed";
-  textarea.style.opacity = "0";
-  textarea.style.pointerEvents = "none";
-  document.body.appendChild(textarea);
-  textarea.select();
-  textarea.setSelectionRange(0, text.length);
-
-  try {
-    return document.execCommand("copy");
-  } finally {
-    document.body.removeChild(textarea);
-  }
-}
 
 export function InstallCopyButton({
   text,
@@ -93,28 +66,10 @@ export function InstallCopyButton({
       title={tooltip ? undefined : title}
       data-copy-state={copyState}
       onClick={() => {
-        const operation = captureAnalyticsOperation();
-        void copyText(text)
-          .then((didCopy) => {
-            operation?.emit("copy_action", {
-              content_type: "install",
-              action_result: didCopy ? "success" : "error",
-              ui_location: "install",
-              method: analyticsMethod,
-            });
-            setCopyState(didCopy ? "copied" : "failed");
-            scheduleReset();
-          })
-          .catch(() => {
-            operation?.emit("copy_action", {
-              content_type: "install",
-              action_result: "error",
-              ui_location: "install",
-              method: analyticsMethod,
-            });
-            setCopyState("failed");
-            scheduleReset();
-          });
+        void copyInstallText(text, analyticsMethod).then((copied) => {
+          setCopyState(copied ? "copied" : "failed");
+          scheduleReset();
+        });
       }}
     >
       {copyState === "copied" ? (

@@ -51,24 +51,22 @@ export function buildPluginSecurityAuditHref(name: string, options: PluginRouteO
   return `${href}?${search.toString()}`;
 }
 
-export function buildPluginCanonicalHrefForRequestedPath(
-  pathname: string,
-  requestedName: string,
-  resolvedName: string,
-  options: PluginRouteOptions = {},
+// Preserve the complete search string (including a pinned historical version) across redirects.
+export function buildLegacyPluginRedirectHref(
+  detailHref: string,
+  location: { pathname: string; searchStr?: string; hash?: string },
+  detailSegmentCount = 2,
 ) {
-  const requestedDetailPath = buildPluginDetailHref(requestedName);
-  if (
-    pathname === `${requestedDetailPath}/security-audit` ||
-    pathname.startsWith(`${requestedDetailPath}/security/`)
-  ) {
-    return buildPluginSecurityAuditHref(resolvedName, options);
-  }
-  return buildPluginDetailHref(resolvedName, options);
+  const [nested] = location.pathname.split("/").filter(Boolean).slice(detailSegmentCount);
+  const path =
+    nested === "security-audit" || nested === "security"
+      ? detailHref + "/security-audit"
+      : detailHref;
+  return path + (location.searchStr ?? "") + (location.hash ? "#" + location.hash : "");
 }
 
-export function buildPluginValidationHref(name: string) {
-  return `${buildPluginDetailHref(name)}#validation`;
+export function buildPluginValidationHref(name: string, options: PluginRouteOptions = {}) {
+  return `${buildPluginDetailHref(name, options)}#validation`;
 }
 
 export function packageNameFromScopedRoute(scope: string, name: string) {

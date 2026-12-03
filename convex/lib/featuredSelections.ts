@@ -15,6 +15,8 @@ export const publishedSelection = v.object({
   reason: v.string(),
   installs30d: v.optional(v.number()),
   installs7d: v.optional(v.number()),
+  downloads30d: v.optional(v.number()),
+  downloads7d: v.optional(v.number()),
 });
 export const featuredPublication = v.object({
   reportId: v.string(),

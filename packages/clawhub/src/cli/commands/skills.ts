@@ -1,6 +1,7 @@
-import { mkdir, mkdtemp, rename, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import semver from "semver";
+import { buildGitHubFolderContentHash } from "../../fileInventory.js";
 import { apiRequest, downloadZip, fetchBinary, registryUrl } from "../../http.js";
 import {
   ApiRoutes,
@@ -19,7 +20,6 @@ import {
   type SkillReportStatus,
 } from "../../schema/index.js";
 import {
-  buildGitHubFolderContentHash,
   extractGitHubZipPathToDir,
   extractZipToDir,
   hashSkillFiles,
@@ -31,7 +31,9 @@ import {
   writeSkillOrigin,
 } from "../../skills.js";
 import { getOptionalAuthToken, requireAuthToken } from "../authToken.js";
+import { pathExists } from "../fs.js";
 import { withLoaderErrorHandling } from "../loader.js";
+import { writeJsonIfRequested } from "../output.js";
 import { getRegistry } from "../registry.js";
 import {
   parseSkillsShCliReference,
@@ -419,7 +421,7 @@ export async function cmdInstall(
       ? requested
       : parseStoredSkillRefOrFail(lockKey);
   const target = skillTarget(opts.dir, localRef);
-  const targetExists = await fileExists(target);
+  const targetExists = await pathExists(target);
   const existingOrigin = requested.sourceRef && targetExists ? await readSkillOrigin(target) : null;
   if (requested.sourceRef) {
     assertSkillsShTargetOwnership({
@@ -673,16 +675,6 @@ export async function cmdUpdate(
     return;
   }
 
-  let lockDirty = false;
-  const markLockDirty = () => {
-    lockDirty = true;
-  };
-  const flushLockfile = async () => {
-    if (!lockDirty) return;
-    await writeLockfile(opts.workdir, lock);
-    lockDirty = false;
-  };
-
   for (const entry of slugs) {
     const entryLock = lock.skills[entry];
     const entryRef = parseStoredSkillRefOrFail(entryLock?.sourceRef ?? entry);
@@ -704,7 +696,7 @@ export async function cmdUpdate(
     };
     try {
       const target = skillTarget(opts.dir, entryRef);
-      const exists = await fileExists(target);
+      const exists = await pathExists(target);
       const existingOrigin = exists ? await readSkillOrigin(target) : null;
       if (entryRef.sourceRef && entryRef.skillsSh) {
         assertSkillsShTargetOwnership({
@@ -797,8 +789,7 @@ export async function cmdUpdate(
               ),
               ...state,
             });
-            markLockDirty();
-            await flushLockfile();
+            await writeLockfile(opts.workdir, lock);
           }
           spinner.succeed(
             `${entry}: up to date (${formatInstallResolutionVersion(latestInstall)})`,
@@ -834,8 +825,7 @@ export async function cmdUpdate(
           ...withPinnedMetadata(targetVersion, installedAt, lock.skills[entry]),
           ...state,
         });
-        markLockDirty();
-        await flushLockfile();
+        await writeLockfile(opts.workdir, lock);
         await reportInstalledSkillsTelemetryIfEnabled({
           token,
           registry,
@@ -926,8 +916,7 @@ export async function cmdUpdate(
           resolvedOwnerHandle,
           lock.skills[entry],
         );
-        markLockDirty();
-        await flushLockfile();
+        await writeLockfile(opts.workdir, lock);
       };
 
       let latestInstall: ApiV1SkillInstallResolveResponse | null = null;
@@ -973,8 +962,7 @@ export async function cmdUpdate(
                 lock.skills[entry]?.installedAt ?? Date.now(),
                 lock.skills[entry],
               );
-              markLockDirty();
-              await flushLockfile();
+              await writeLockfile(opts.workdir, lock);
             }
             spinner.succeed(`${entry}: up to date (${formatGitHubVersion(targetVersion)})`);
             continue;
@@ -1039,8 +1027,7 @@ export async function cmdUpdate(
           resolvedOwnerHandle,
           lock.skills[entry],
         );
-        markLockDirty();
-        await flushLockfile();
+        await writeLockfile(opts.workdir, lock);
       }
 
       if (!latest) {
@@ -1100,7 +1087,6 @@ export async function cmdUpdate(
     }
   }
 
-  await flushLockfile();
   if (skippedPinned.length > 0) {
     const suffix = skippedPinned.length === 1 ? "" : "s";
     console.log(
@@ -1296,10 +1282,7 @@ export async function cmdListSkillReports(opts: GlobalOpts, options: SkillReport
     ApiV1SkillReportListResponseSchema,
   );
 
-  if (options.json) {
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-    return;
-  }
+  if (writeJsonIfRequested(options.json, result)) return;
   if (result.items.length === 0) {
     console.log("No skill reports found.");
   } else {
@@ -1361,10 +1344,7 @@ export async function cmdTriageSkillReport(
     ApiV1SkillReportTriageResponseSchema,
   );
 
-  if (options.json) {
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-    return;
-  }
+  if (writeJsonIfRequested(options.json, result)) return;
   const actionSuffix =
     result.actionTaken && result.actionTaken !== "none" ? `; action ${result.actionTaken}` : "";
   console.log(`OK. Skill report ${trimmed} set to ${result.status}${actionSuffix}.`);
@@ -1773,13 +1753,4 @@ function encodeGitHubRepo(repo: string) {
 
 function formatGitHubVersion(commit: string) {
   return commit.length > 12 ? commit.slice(0, 12) : commit;
-}
-
-async function fileExists(path: string) {
-  try {
-    await stat(path);
-    return true;
-  } catch {
-    return false;
-  }
 }

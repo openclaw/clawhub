@@ -42,10 +42,10 @@ exact item or complete selection and preserves current eligibility checks.
    evidence separate. Pending editorial reservations and stale editorial state
    must remain visible; a stale report needs refresh before promotion review.
 
-   Current canonical telemetry selection ranks native recorded installs over
-   thirty completed UTC days, then the final seven days. Use the running report's
-   ranking and fields if its version differs. Search matches are separate context;
-   they are neither installs nor evidence of unique users. Missing evidence is
+   The eight automatic plugin slots rank metered ClawHub downloads. Skills rank
+   native recorded installs. Both use thirty completed UTC days, then the final
+   seven days, then stable identity. Downloads exclude npm traffic. Search matches
+   are separate context; none of these counts measures unique users. Missing evidence is
    unknown. A replacement is not a security finding. Popularity never overrides
    security, public visibility, installability, category gates, or the slot limit.
 

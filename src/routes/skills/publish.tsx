@@ -25,11 +25,9 @@ import semver from "semver";
 import { toast } from "sonner";
 import { api } from "../../../convex/_generated/api";
 import { MAX_PUBLISH_FILE_BYTES, MAX_PUBLISH_TOTAL_BYTES } from "../../../convex/lib/publishLimits";
-import {
-  CatalogMetadataFields,
-  formatCatalogTopicsInput,
-  parseCatalogTopicsInput,
-} from "../../components/CatalogMetadataFields";
+import { GitHubIcon as GitHubLogo } from "../../components/BrandIcons";
+import { CatalogMetadataFields } from "../../components/CatalogMetadataFields";
+import { getCatalogTopicLabels, hasCatalogTopicInput } from "../../components/CatalogTopicInput";
 import { EmptyState } from "../../components/EmptyState";
 import { Container } from "../../components/layout/Container";
 import {
@@ -52,6 +50,7 @@ import { UploadDropzoneDecor } from "../../components/UploadDropzoneDecor";
 import { VersionInput } from "../../components/VersionInput";
 import { captureAnalyticsOperation, emitAnalytics } from "../../lib/analyticsEvents";
 import { setPostPublishFlash } from "../../lib/postPublishFlash";
+import { parseSkillPublishSearch } from "../../lib/publishRouteOptions";
 import {
   extractSkillFrontmatterDescription,
   truncateSkillPublishSummary,
@@ -66,6 +65,7 @@ import {
   uploadFile,
 } from "../../lib/uploadUtils";
 import { useAuthStatus } from "../../lib/useAuthStatus";
+import { useChangelogPreview } from "../../lib/useChangelogPreview";
 
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SKILL_PUBLISHING_GUIDE_URL = "https://docs.openclaw.ai/clawhub/skill-format";
@@ -78,21 +78,10 @@ function isRequiredSkillFile(path: string) {
   return REQUIRED_SKILL_FILE_NAMES.includes(path.trim().toLowerCase());
 }
 
-function GitHubLogo({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
-      <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.1.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18.92-.26 1.9-.38 2.88-.39.98 0 1.96.13 2.88.39 2.19-1.49 3.15-1.18 3.15-1.18.63 1.58.24 2.75.12 3.04.74.8 1.18 1.83 1.18 3.08 0 4.42-2.69 5.39-5.25 5.67.42.36.78 1.07.78 2.15 0 1.55-.01 2.8-.01 3.18 0 .31.21.67.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z" />
-    </svg>
-  );
-}
-
 type SkillPublishField = "slug" | "displayName" | "version" | "tags" | "license";
 
 export const Route = createFileRoute("/skills/publish")({
-  validateSearch: (search) => ({
-    updateSlug: typeof search.updateSlug === "string" ? search.updateSlug : undefined,
-    ownerHandle: typeof search.ownerHandle === "string" ? search.ownerHandle : undefined,
-  }),
+  validateSearch: parseSkillPublishSearch,
   component: Upload,
 });
 
@@ -142,11 +131,12 @@ export function Upload() {
   const [version, setVersion] = useState("1.0.0");
   const [tags, setTags] = useState("latest");
   const [categories, setCategories] = useState<string[]>([]);
-  const [topics, setTopics] = useState("");
+  const [topics, setTopics] = useState<string[]>([]);
   const [summary, setSummary] = useState("");
   const [uploadedSkillSummary, setUploadedSkillSummary] = useState<string | undefined>();
   const [acceptedLicenseTerms, setAcceptedLicenseTerms] = useState(false);
-  const [changelog, setChangelog] = useState("");
+  const { changelog, editChangelog, invalidateChangelog, startChangelogPreview } =
+    useChangelogPreview();
   const categoriesTouchedRef = useRef(false);
   const topicsTouchedRef = useRef(false);
   const summaryTouchedRef = useRef(false);
@@ -155,15 +145,13 @@ export function Upload() {
     "idle",
   );
   const [changelogSource, setChangelogSource] = useState<"auto" | "user" | null>(null);
-  const changelogTouchedRef = useRef(false);
-  const changelogRequestRef = useRef(0);
-  const changelogKeyRef = useRef<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const publisherMemberships = useQuery(api.publishers.listMine, me ? {} : "skip") as
-    | PublisherOwnerMembership[]
-    | undefined;
+  const publisherMemberships = useQuery(
+    api.publishers.listMine,
+    me ? { includePublishedItems: false } : "skip",
+  ) as PublisherOwnerMembership[] | undefined;
   const [ownerHandle, setOwnerHandle] = useState(searchOwnerHandle ?? "");
   const ownerTouchedRef = useRef(false);
   // Owner migration opt-in: when updating an existing skill under a different
@@ -336,8 +324,13 @@ export function Upload() {
       );
     }
     if (!topicsTouchedRef.current) {
-      const nextTopics = formatCatalogTopicsInput(existing.skill.topics ?? []);
-      setTopics((current) => (current === nextTopics ? current : nextTopics));
+      const nextTopics = existing.skill.topics ?? [];
+      setTopics((current) =>
+        current.length === nextTopics.length &&
+        current.every((topic, index) => topic === nextTopics[index])
+          ? current
+          : nextTopics,
+      );
     }
     const nextVersion = semver.inc(existing.latestVersion.version, "patch");
     if (nextVersion && !dirtyFields.version) setVersion(nextVersion);
@@ -393,23 +386,14 @@ export function Upload() {
     setConfirmMigrateOwner(false);
   }, [ownerHandle, publisherMemberships, existing?.owner?.handle, updateSlug]);
 
-  // A generated changelog only describes the bundle it was generated from. Once
-  // the selection changes it is stale, and because the effect below skips work
-  // while the field is non-empty it would otherwise stay on screen for the rest
-  // of the session. Text the user typed is never discarded.
   useEffect(() => {
-    changelogRequestRef.current += 1;
-    changelogKeyRef.current = null;
-    if (changelogTouchedRef.current) return;
-    setChangelog("");
+    if (!invalidateChangelog()) return;
     setChangelogSource(null);
     setChangelogStatus("idle");
-  }, [normalizedPaths, trimmedSlug, trimmedVersion]);
+  }, [invalidateChangelog, normalizedPaths, trimmedSlug, trimmedVersion]);
 
   useEffect(() => {
     if (!showChangelogField) return;
-    if (changelogTouchedRef.current) return;
-    if (trimmedChangelog) return;
     if (!trimmedSlug || !SLUG_PATTERN.test(trimmedSlug)) return;
     if (!semver.valid(trimmedVersion)) return;
     if (!hasRequiredFile) return;
@@ -424,31 +408,27 @@ export function Upload() {
     // The paths are sent to the preview action, so the key has to track their
     // identity. Keying on the count alone let a swapped file reuse the key.
     const key = `${trimmedSlug}:${trimmedVersion}:${requiredFile.size}:${requiredFile.lastModified}:${normalizedPaths.join("\0")}`;
-    if (changelogKeyRef.current === key) return;
-    changelogKeyRef.current = key;
-
-    const requestId = ++changelogRequestRef.current;
-    setChangelogStatus("loading");
-
-    void readText(requiredFile)
-      .then((text) => {
-        if (changelogRequestRef.current !== requestId) return null;
-        return generateChangelogPreview({
+    const preview = startChangelogPreview(
+      key,
+      () => readText(requiredFile),
+      (text) =>
+        generateChangelogPreview({
           slug: trimmedSlug,
           version: trimmedVersion,
           readmeText: text.slice(0, 20_000),
           filePaths: normalizedPaths,
-        });
-      })
-      .then((result) => {
-        if (!result) return;
-        if (changelogRequestRef.current !== requestId) return;
-        setChangelog(result.changelog);
+        }),
+    );
+    if (!preview) return;
+    setChangelogStatus("loading");
+    void preview.promise
+      .then((applied) => {
+        if (!applied || !preview.isCurrent()) return;
         setChangelogSource("auto");
         setChangelogStatus("ready");
       })
       .catch(() => {
-        if (changelogRequestRef.current !== requestId) return;
+        if (!preview.isCurrent()) return;
         setChangelogStatus("error");
       });
   }, [
@@ -457,7 +437,7 @@ export function Upload() {
     hasRequiredFile,
     normalizedPaths,
     showChangelogField,
-    trimmedChangelog,
+    startChangelogPreview,
     trimmedSlug,
     trimmedVersion,
   ]);
@@ -692,36 +672,7 @@ export function Upload() {
       toast.error(message);
       return;
     }
-    if (effectiveSlugCollision) {
-      setError(effectiveSlugCollision.message);
-      toast.error(effectiveSlugCollision.message);
-      return;
-    }
-    if (!acceptedLicenseTerms) {
-      const msg = "Accept the MIT-0 license terms to publish this skill.";
-      setError(msg);
-      toast.error(msg);
-      return;
-    }
     setError(null);
-    if (oversizedFiles.length > 0) {
-      const msg = `Each file must be 10MB or smaller: ${oversizedFileNames.join(", ")}`;
-      setError(msg);
-      toast.error(msg);
-      return;
-    }
-    if (totalBytes > MAX_PUBLISH_TOTAL_BYTES) {
-      const msg = "Total size exceeds 50MB per version.";
-      setError(msg);
-      toast.error(msg);
-      return;
-    }
-    if (!hasRequiredFile) {
-      const msg = REQUIRED_FILE_ISSUE;
-      setError(msg);
-      toast.error(msg);
-      return;
-    }
     setIsSubmitting(true);
     try {
       const uploaded = [] as Array<{
@@ -767,8 +718,8 @@ export function Upload() {
         acceptLicenseTerms: acceptedLicenseTerms,
         tags: parsedTags,
         ...(categories.length || categoriesTouchedRef.current ? { categories } : {}),
-        ...(topics.trim() || topicsTouchedRef.current
-          ? { topics: parseCatalogTopicsInput(topics) }
+        ...(hasCatalogTopicInput(topics) || topicsTouchedRef.current
+          ? { topics: getCatalogTopicLabels(topics) }
           : {}),
         ...(trimmedSummary || summaryTouchedRef.current ? { summary: trimmedSummary } : {}),
         files: uploaded,
@@ -1319,9 +1270,9 @@ export function Upload() {
                   rows={4}
                   value={changelog}
                   onChange={(event) => {
-                    changelogTouchedRef.current = true;
+                    editChangelog(event.target.value);
                     setChangelogSource("user");
-                    setChangelog(event.target.value);
+                    setChangelogStatus("idle");
                   }}
                   placeholder="Describe what changed in this skill..."
                 />

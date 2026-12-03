@@ -1,11 +1,17 @@
 /// <reference types="vite/client" />
 /* @vitest-environment edge-runtime */
+import { register as registerRateLimiter } from "@convex-dev/rate-limiter/test";
 import { convexTest } from "convex-test";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { createPackageSeedDefaults } from "../src/__tests__/helpers/packageSeed";
 import { api, internal } from "./_generated/api";
-import { extractPackageDigestFields, upsertPackageSearchDigest } from "./lib/packageSearchDigest";
+import { upsertPackageSearchDigest } from "./lib/packageSearchDigest";
+import { extractPackageDigestFields } from "./lib/packageSearchDigestProjection";
 import schema from "./schema";
 
+// Test the anonymous catalog endpoints, not the separately tested ingress trust boundary.
+vi.mock("./lib/verifiedClientIp", () => ({ getVerifiedClientIp: async () => "203.0.113.1" }));
+const agentMail = "@agentmail/agentmail";
 const modules = import.meta.glob("./**/*.ts");
 
 async function fixture(setupCount = 0, workflowCategories = ["documents-files"]) {
@@ -17,9 +23,9 @@ async function fixture(setupCount = 0, workflowCategories = ["documents-files"])
     const variants = [
       ...Array.from(
         { length: setupCount },
-        (_, index) => [`setup-${index}`, "channels", true] as const,
+        (_, index) => [`setup-${index}`, "models", true] as const,
       ),
-      ["transport", "channels", true],
+      [agentMail, "channels", false],
       ["inference", "models", false],
       ["engine", "agent-runtimes", true],
       ["official-workflow", "documents-files", true],
@@ -29,21 +35,18 @@ async function fixture(setupCount = 0, workflowCategories = ["documents-files"])
     ] as const;
     for (const [name, category, isOfficial] of variants) {
       const packageId = await ctx.db.insert("packages", {
+        ...createPackageSeedDefaults(),
         name,
         normalizedName: name,
         displayName: name,
         summary:
           "Search the web and summarize research findings with citations to original sources.",
         ownerUserId,
-        family: "code-plugin",
         channel: isOfficial ? "official" : "community",
         isOfficial,
         categories: name === "official-workflow" ? workflowCategories : [category],
         scanStatus: "clean",
-        tags: {},
         stats: { downloads: 1, installs: 1, stars: 0, versions: 1 },
-        createdAt: 1,
-        updatedAt: 1,
       });
       const releaseId = await ctx.db.insert("packageReleases", {
         packageId,
@@ -83,7 +86,85 @@ async function fixture(setupCount = 0, workflowCategories = ["documents-files"])
   return { t, ...seeded };
 }
 
-it("excludes setup purposes from Trending and Featured while retaining All, search, and demand evidence", async () => {
+it("links an unscoped community plugin to its publisher in audits and Featured", async () => {
+  const { t, ids, ownerUserId } = await fixture();
+  registerRateLimiter(t, "rateLimiterV2");
+  const name = "community-workflow";
+  const packageId = ids.find((row) => row.name === name)!.packageId;
+  await t.run(async (ctx) => {
+    const publisherId = await ctx.db.insert("publishers", {
+      kind: "org",
+      handle: "workflow-org",
+      displayName: "Workflow Org",
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    await ctx.db.patch(packageId, { ownerPublisherId: publisherId });
+    const pkg = await ctx.db.get(packageId);
+    await ctx.db.patch(pkg!.latestReleaseId!, { sha256hash: "c".repeat(64) });
+    await ctx.db.insert("packageBadges", {
+      packageId,
+      kind: "highlighted",
+      byUserId: ownerUserId,
+      at: 1,
+    });
+  });
+  const path = "/workflow-org/plugins/community-workflow";
+  const security = await t.fetch(`/api/v1/packages/${name}/versions/1.0.0/security`);
+  const detail = await t.fetch(`/api/v1/packages/${name}/detail?version=1.0.0`);
+  expect(security.status).toBe(200);
+  expect(detail.status).toBe(200);
+  for (const audit of [await security.json(), (await detail.json()).security]) {
+    expect.soft(audit).toMatchObject({
+      securityAuditUrl: `https://some.convex.site${path}/security-audit?version=1.0.0`,
+      release: { version: "1.0.0", artifactSha256: "c".repeat(64) },
+    });
+  }
+  const featured = await t.query(internal.featuredArtifacts.readInternal, {
+    identities: [`plugin:${name}`, `plugin:${agentMail}`],
+  });
+  expect.soft(featured.map((row) => row.url)).toEqual([path, "/agentmail/plugins/agentmail"]);
+  // Unavailable Featured members remain visible to editors, not under an official shortcut.
+  await t.run((ctx) => ctx.db.patch(packageId, { channel: "private" }));
+  const unavailable = await t.query(internal.featuredArtifacts.readCurrentFeaturedInternal, {
+    artifactKind: "plugin",
+  });
+  expect(unavailable).toMatchObject([{ url: path, eligibleForFeatured: false }]);
+});
+
+it.each([
+  [agentMail, "agentmail"],
+  ["inference", "inference"],
+])(
+  "serves staff-featured %s on the public Featured list and overview, but not Trending",
+  async (name, query) => {
+    const { t, ids } = await fixture();
+    registerRateLimiter(t, "rateLimiterV2");
+    const moderator = await t.run((ctx) => ctx.db.insert("users", { role: "moderator" }));
+    const packageId = ids.find((item) => item.name === name)!.packageId;
+    const ordinarySearch = () => t.query(api.packages.searchPublic, { query });
+    const before = await ordinarySearch();
+    expect(before.map((entry) => entry.package.name)).toEqual([name]);
+    await t.withIdentity({ subject: moderator }).mutation(api.packages.setBatch, {
+      packageId,
+      batch: "highlighted",
+    });
+    const list = await t.fetch("/api/v1/plugins?featured=true");
+    expect(list.status).toBe(200);
+    expect((await list.json()).items).toMatchObject([{ name }]);
+    const overview = await t.fetch("/api/v1/plugins/overview");
+    expect(overview.status).toBe(200);
+    const plugin = (await overview.json()).items.find(
+      (item: { name: string }) => item.name === name,
+    );
+    expect(plugin).toMatchObject({ featured: true, featuredRank: 0 });
+    expect(plugin.trending).not.toBe(true);
+    // A manual badge must not give a setup plugin extra recall or rank in ordinary search.
+    expect(await ordinarySearch()).toEqual(before);
+  },
+);
+
+it("keeps setup purposes out of automatic discovery and serves only allowed explicit badges", async () => {
   const { t, ids, ownerUserId } = await fixture();
   const trending = await t.query(api.packages.listPublicPage, {
     sort: "trending",
@@ -110,10 +191,10 @@ it("excludes setup purposes from Trending and Featured while retaining All, sear
   });
   expect(all.page.map((row) => row.name).sort()).toEqual(ids.map((row) => row.name).sort());
   expect(
-    (await t.query(api.packages.searchPublic, { query: "transport" })).map(
+    (await t.query(api.packages.searchPublic, { query: "agentmail" })).map(
       (row) => row.package.name,
     ),
-  ).toEqual(["transport"]);
+  ).toEqual([agentMail]);
   await t.run(async (ctx) => {
     for (const { packageId } of ids)
       await ctx.db.insert("packageBadges", {
@@ -128,7 +209,9 @@ it("excludes setup purposes from Trending and Featured while retaining All, sear
     paginationOpts: { cursor: null, numItems: 20 },
   });
   expect(featured.page.map((row) => row.name).sort()).toEqual([
+    agentMail,
     "community-workflow",
+    "inference",
     "media-workflow",
     "official-workflow",
     "search-tool",
@@ -198,12 +281,8 @@ it("selects adoption leaders after discovery eligibility, so higher setup adopti
     highlightedOnly: true,
     paginationOpts: { cursor: null, numItems: 20 },
   });
-  expect(featured.page.map((row) => row.name).sort()).toEqual([
-    "community-workflow",
-    "media-workflow",
-    "official-workflow",
-    "search-tool",
-  ]);
+  expect(featured.page).toHaveLength(20);
+  expect(featured.page.every((row) => row.name.startsWith("setup-"))).toBe(true);
 });
 
 it.each([{ categories: ["channels", "scheduling"] }, { categories: ["scheduling", "channels"] }])(

@@ -51,6 +51,55 @@ describe("packed admin CLI", () => {
     const tarballPath = join(packDir, filename!);
     execFileSync("tar", ["-xzf", tarballPath, "-C", installDir]);
 
+    const artifactRoot = join(installDir, "package", "dist");
+    const retainedModules = [
+      "clawhub-admin/src/cli",
+      "clawhub-admin/src/scanAssignments",
+      "clawhub/src/cli/commands/packages",
+      "clawhub/src/schema/index",
+      ...[
+        "ark",
+        "openclawContract",
+        "packageShared",
+        "packageUploadLimits",
+        "pluginInput",
+        "schemaShared",
+        "templateAgent",
+        "templateBundled",
+        "templateManifestSummary",
+        "templatePackage",
+        "templatePaths",
+        "templates",
+        "textFiles",
+      ].map((name) => `clawhub/src/schema/${name}`),
+    ];
+    const unrelatedModules = [
+      "cli",
+      "cli/commands/inspect",
+      "cli/commands/ownership",
+      "cli/commands/publish",
+      "cli/commands/publishers",
+      "cli/commands/scan",
+      "cli/commands/star",
+      "cli/commands/sync",
+      "cli/commands/syncHelpers",
+      "cli/commands/syncTypes",
+      "cli/commands/transfer",
+      "cli/commands/unstar",
+      "cli/scanSkills",
+      "cli/skillResolution",
+    ];
+    for (const extension of [".js", ".d.ts", ".js.map"]) {
+      for (const module of retainedModules) {
+        await expect(readFile(join(artifactRoot, `${module}${extension}`))).resolves.toBeTruthy();
+      }
+      for (const module of unrelatedModules) {
+        await expect(
+          readFile(join(artifactRoot, "clawhub", "src", `${module}${extension}`)),
+        ).rejects.toMatchObject({ code: "ENOENT" });
+      }
+    }
+
     const result = spawnSync(
       process.execPath,
       [join(installDir, "package", "bin", "clawhub-admin.js"), "--help"],
@@ -174,7 +223,14 @@ describe("packed admin CLI", () => {
       eligibilityNote: "Public undeleted Templates.",
       consistencyNote: "Not an atomic snapshot.",
     };
+    let unhideResponse: unknown = { ok: true };
+    let promotionsResponse: unknown = { promotions: [], nextCursor: null };
     const server = createServer(async (request, response) => {
+      if (request.url === "/api/v1/promotions?status=all&limit=100") {
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end(JSON.stringify(promotionsResponse));
+        return;
+      }
       if (request.url === "/api/v1/admin/download-analytics") {
         requests.push({
           method: request.method,
@@ -212,6 +268,10 @@ describe("packed admin CLI", () => {
         body: parsed,
       });
       response.writeHead(200, { "Content-Type": "application/json" });
+      if (request.url === "/api/v1/skills/demo/undelete") {
+        response.end(JSON.stringify(unhideResponse));
+        return;
+      }
       response.end(JSON.stringify({ trustedPublisher: { ...trustedPublisher, ...parsed } }));
     });
     try {
@@ -283,6 +343,24 @@ describe("packed admin CLI", () => {
           body: { repository: "openclaw/example", workflowFilename: "publish.yml" },
         },
       ]);
+      const promotionsArgs = [
+        join(installDir, "package", "bin", "clawhub-admin.js"),
+        "--registry",
+        registry,
+        "promotions",
+        "list",
+        "--all",
+        "--json",
+      ];
+      const listedPromotions = await run(promotionsArgs);
+      expect(listedPromotions.stdout).toBe('{\n  "promotions": []\n}\n');
+      expect(listedPromotions.stderr).toBe("");
+      promotionsResponse = null;
+      await expect(run(promotionsArgs)).rejects.toMatchObject({
+        code: 1,
+        stdout: "",
+        stderr: "Error: API response: an object\n",
+      });
       const downloadArgs = [
         join(installDir, "package", "bin", "clawhub-admin.js"),
         "--registry",
@@ -299,6 +377,34 @@ describe("packed admin CLI", () => {
           url: "/api/v1/admin/download-analytics",
           authorization: "Bearer artifact-test-token",
           body: undefined,
+        })),
+      );
+      const unhideArgs = [
+        join(installDir, "package", "bin", "clawhub-admin.js"),
+        "--registry",
+        registry,
+        "skills",
+        "unhide",
+        "demo",
+        "--reason",
+        "review complete",
+        "--yes",
+      ];
+      const unhidden = await run(unhideArgs);
+      expect(unhidden.stdout).toBe("OK. Unhidden demo\n");
+      expect(unhidden.stderr).toBe("");
+      unhideResponse = null;
+      await expect(run(unhideArgs)).rejects.toMatchObject({
+        code: 1,
+        stdout: "",
+        stderr: expect.stringMatching(/API response: an object/),
+      });
+      expect(requests.slice(-2)).toEqual(
+        Array.from({ length: 2 }, () => ({
+          method: "POST",
+          url: "/api/v1/skills/demo/undelete",
+          authorization: "Bearer artifact-test-token",
+          body: { reason: "review complete" },
         })),
       );
     } finally {

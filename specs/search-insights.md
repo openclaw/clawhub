@@ -41,22 +41,28 @@ Editorial identities and reasons live in staff-managed data, never a source allo
 Unavailable or ineligible editorial entries stay pending with explicit reasons. Their
 slots are never filled from telemetry and cannot publish broken cards.
 
-Telemetry ranks the complete native positive-install population by installs over the
-last thirty completed UTC days, then installs in the final seven days, then stable
-source-qualified identity. Search, downloads, official status and current Featured
-membership contribute no bonus. The raw daily aggregate scan finishes before ranking;
+For the eight automatic plugin slots, rank the complete positive metered ClawHub
+download population from `packageDailyStats.downloads` over the last thirty
+completed UTC days. For skills, keep the native recorded install ranking. Both
+break ties with the same metric in the final seven days, then stable
+source-qualified identity. Search, official status and current Featured membership
+contribute no bonus. Plugin installs and lifetime downloads are not inputs. The raw daily aggregate scan finishes before ranking;
 only the subsequent current-metadata inspection is bounded, continuing through
 ineligible leading entries until at least one hundred eligible review candidates are
 found or the population ends. Reports disclose both scan and inspection coverage.
 
 Every iteration proposes the complete set with keeps, additions, removals and the
 independent membership/version/timestamp baseline. Current metadata and public
-installability/security gates remain authoritative. Recent publication with observed
-installs may be labeled emerging, without inventing a growth estimate. Missing
+installability/security gates remain authoritative. Recent publication with positive
+ranking evidence may be labeled emerging, without inventing a growth estimate. Missing
 search evidence is unknown rather than zero demand.
 
-Daily install facts retain their producer semantics and import provenance; they are
-not proof of unique people or successful running installations. The scan exposes its
+Daily facts retain their producer semantics and import provenance. Plugin downloads
+measure broader metered ClawHub activity, not unique users or successful installs,
+and exclude npm traffic. Successful ClawHub install reporting requires authentication
+and is best-effort; recorded counts are events, not unique users or proof of a
+running installation. Saved plugin recommendations using install evidence must be
+regenerated; historical published lineups and weekly snapshots are not rewritten. The scan exposes its
 actual collection start/end and imported dataset tags. It spans multiple query
 snapshots, not one atomic database snapshot; no new metric revision store is implied.
 
@@ -128,8 +134,23 @@ Sources can be combined or selected. Output order is selected-window searches th
 query code-point order. Internal digest callers can select absolute seven-day change
 or official-gap count ordering. Counts/source totals cover all filtered rows before
 the 1–100 output limit; `truncated` explicitly marks a shortlist. The paginated action
-reads at most 100,000 daily rows and fails explicitly rather than silently truncating
-facts. An aggregation revision change during the read requires a refresh.
+reads at most 400,000 daily rows holding at most 120,000 distinct scoped queries, and
+fails explicitly rather than silently truncating facts. An aggregation revision change
+during the read requires a refresh.
+
+The row budget counts rows read, not pages, so it holds whatever the page size. The
+query budget bounds memory, which rows alone cannot: every distinct scoped query in
+the 30-day window is held until ranking. The reader therefore keeps only numeric
+counters per query, a measured 210 bytes, and builds the full row for the returned
+shortlist alone; 120,000 queries use about 25 MB of a 64 MB action. Holding full rows
+cost about 440 bytes per query. The earlier 100,000-row budget was reached in
+production in November 2026, when plugin demand across both sources passed about
+173,000 daily rows and up to 86,000 distinct queries; every default plugin report then
+failed. Only the artifact kind and source narrow the scan. Scope, official-gap and
+intent filters apply after it. A background report that exceeds either budget ends
+after one attempt with `report_scan_budget_exceeded`, because a retry reads the same
+rows. Raising the query budget needs a measured memory margin; past that, the window
+should be read from a per-query rollup instead of daily facts.
 
 Weekly classification storage is an atomic <=100-query replacement per week and
 artifact kind. Classification rows include scope; only catalog gaps enter the current
@@ -213,8 +234,10 @@ Monthly period, scan and ranking metadata appear once per catalog; each card ret
 its own install counts, rank and import provenance. This avoids repeating shared
 metadata on all32 cards while retaining the existing30KB wire bound. Rare query text
 remains suppressed and secondary query detail may be compacted; selected members are
-never dropped to fit. The receiving Hermit contract must support v4 before delivery.
-Already frozen v1/v2/v3 weeks retain their original payload shape and receipt hash.
+never dropped to fit. The weekly Hermit v4 feed retains install-based rankings and evidence for both catalogs;
+the staff plugin recommendation report uses downloads independently. Changing the weekly
+metric requires a compatible Hermit receiver to deploy first. Already frozen weeks retain
+their original payload shape and receipt hash.
 Dry-run report generation never sends a digest.
 
 ## Verification and local fixtures

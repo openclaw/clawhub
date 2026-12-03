@@ -16,9 +16,9 @@ import {
 } from "./lib/searchDigestContract";
 import { deliverSearchDigest } from "./lib/searchDigestDelivery";
 import { buildSearchEvidenceDigest, type DigestCatalogInput } from "./lib/searchEvidenceDigest";
+import { readReport } from "./lib/searchInsightRead";
 import { searchAggregateExpiration, type SearchInsightReport } from "./lib/searchInsights";
 import { classifySearchIntent } from "./lib/searchIntentClassifier";
-import { readReport } from "./searchInsights";
 
 const DAY = 86_400_000;
 const LEASE = 5 * 60_000;
@@ -338,7 +338,7 @@ export const deliverInternal = internalAction({
         const inputs = await Promise.all(
           (["plugin", "skill"] as const).map(async (artifactKind) => {
             const [intelligence, gaps, movers] = await Promise.all([
-              ctx.runAction(internal.featuredIntelligence.getInternal, {
+              ctx.runAction(internal.featuredIntelligence.getWeeklyDigestInternal, {
                 artifactKind,
                 endDay: weekEnd,
                 limit: 100,

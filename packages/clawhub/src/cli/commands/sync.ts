@@ -2,11 +2,11 @@ import { isAbsolute, relative } from "node:path";
 import { intro, outro } from "@clack/prompts";
 import { hashSkillFiles, readSkillOrigin } from "../../skills.js";
 import { getOptionalAuthToken, requireAuthToken } from "../authToken.js";
+import { resolveGitHubPublishSource } from "../githubSource.js";
 import { getRegistry } from "../registry.js";
 import { getFallbackSkillRoots } from "../scanSkills.js";
 import type { GlobalOpts } from "../types.js";
 import { createCrabLoader, fail, formatError, isInteractive } from "../ui.js";
-import { normalizeGitHubRepo } from "./github.js";
 import { cmdPublish, prepareSkillFilesForPublish, resolveDefaultOwnerHandle } from "./publish.js";
 import {
   buildScanRoots,
@@ -283,42 +283,10 @@ export async function cmdSync(opts: GlobalOpts, options: SyncOptions, inputAllow
     }
   }
 
-  if (failedUploads.length > 0) {
-    if (jsonMode) {
-      writeSyncJson(
-        buildSyncJsonOutput({
-          ok: false,
-          dryRun: false,
-          registry,
-          roots: outputRoots,
-          owner: ownerHandle,
-          duplicates: deduped.duplicates,
-          alreadySynced: [...synced.map(formatSyncedJson), ...racedNoOps],
-          wouldPublish: [],
-          published,
-          submitted,
-          failed: failedUploads,
-        }),
-      );
-      process.exitCode = 1;
-      return;
-    }
-    printSection(
-      "Failed to publish",
-      formatBulletList(
-        failedUploads.map((failure) => `${failure.slug}: ${failure.message}`),
-        20,
-      ),
-    );
-    outro(formatSyncPublishSummary({ published, submitted, selected, failedUploads }));
-    process.exitCode = 1;
-    return;
-  }
-
   if (jsonMode) {
     writeSyncJson(
       buildSyncJsonOutput({
-        ok: true,
+        ok: failedUploads.length === 0,
         dryRun: false,
         registry,
         roots: outputRoots,
@@ -328,9 +296,23 @@ export async function cmdSync(opts: GlobalOpts, options: SyncOptions, inputAllow
         wouldPublish: [],
         published,
         submitted,
-        failed: [],
+        failed: failedUploads,
       }),
     );
+    if (failedUploads.length > 0) process.exitCode = 1;
+    return;
+  }
+
+  if (failedUploads.length > 0) {
+    printSection(
+      "Failed to publish",
+      formatBulletList(
+        failedUploads.map((failure) => `${failure.slug}: ${failure.message}`),
+        20,
+      ),
+    );
+    outro(formatSyncPublishSummary({ published, submitted, selected, failedUploads }));
+    process.exitCode = 1;
     return;
   }
 
@@ -442,14 +424,10 @@ function buildSourceProvenance(
   const commit = options.sourceCommit?.trim();
   if (!rawRepo && !commit && !options.sourceRef?.trim()) return undefined;
   if (!rawRepo || !commit) fail("--source-repo and --source-commit must be provided together");
-  const repo = normalizeGitHubRepo(rawRepo);
-  if (!repo) fail("--source-repo must be a GitHub repo or URL");
+  const source = resolveGitHubPublishSource(rawRepo, commit, options.sourceRef?.trim());
+  if (!source) fail("--source-repo must be a GitHub repo or URL");
   return {
-    kind: "github" as const,
-    url: `https://github.com/${repo}`,
-    repo,
-    ref: options.sourceRef?.trim() || commit,
-    commit,
+    ...source,
     path: sourcePathForSkill(opts, skill.folder, scanRoots),
   };
 }

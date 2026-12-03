@@ -4,6 +4,7 @@ import {
   FEATURED_EDITORIAL_SLOTS,
   type EditorialSelection as EditorialItem,
 } from "./featuredSelections";
+import type { SearchInsightReport } from "./searchInsights";
 export type RecommendationArtifact = {
   id: string;
   artifactKind: "plugin" | "skill";
@@ -19,7 +20,6 @@ export type RecommendationArtifact = {
 };
 
 export type AdoptionEvidence = {
-  source: "package-daily-installs" | "skill-daily-installs";
   rank: number;
   snapshotId: string;
   rankingVersion: string;
@@ -27,11 +27,26 @@ export type AdoptionEvidence = {
   periodStart7d: number;
   periodEnd: number;
   generatedAt: number;
-  installs30d: number;
-  installs7d: number;
   importedRows: number;
   importDatasetVersions: string[];
-};
+} & (
+  | { source: "package-daily-downloads"; downloads30d: number; downloads7d: number }
+  | {
+      source: "package-daily-installs" | "skill-daily-installs";
+      installs30d: number;
+      installs7d: number;
+    }
+);
+
+function metric(evidence: AdoptionEvidence) {
+  return evidence.source === "package-daily-downloads"
+    ? {
+        count30d: evidence.downloads30d,
+        count7d: evidence.downloads7d,
+        label: "metered ClawHub downloads",
+      }
+    : { count30d: evidence.installs30d, count7d: evidence.installs7d, label: "installs" };
+}
 
 export type EditorialSelection = {
   revision: number;
@@ -95,7 +110,7 @@ export type AdoptionSummary = {
 };
 
 // Search associations explain context only. Selection uses completed-month
-// installs, the final week's installs, and stable identity in that order.
+// downloads for plugins or installs for skills, then the final week and stable identity.
 export function recommendFeatured(params: {
   artifactKind: "plugin" | "skill";
   editorial: EditorialSelection;
@@ -193,11 +208,21 @@ export function recommendFeatured(params: {
     });
   }
   const byId = new Map(recommendations.map((entry) => [entry.id, entry]));
-  const telemetry = recommendations.filter((entry) => (entry.adoption?.installs30d ?? 0) > 0);
+  // Manual eligibility can differ from automatic eligibility. Rank only artifacts
+  // that qualified for automatic discovery when the adoption evidence was read.
+  const adoptionEligible = new Set(
+    params.adoption
+      .filter(({ artifact }) => artifact.eligibleForFeatured)
+      .map(({ artifact }) => artifact.id),
+  );
+  const telemetry = recommendations.filter(
+    (entry) =>
+      adoptionEligible.has(entry.id) && entry.adoption && metric(entry.adoption).count30d > 0,
+  );
   telemetry.sort(
     (a, b) =>
-      b.adoption!.installs30d - a.adoption!.installs30d ||
-      b.adoption!.installs7d - a.adoption!.installs7d ||
+      metric(b.adoption!).count30d - metric(a.adoption!).count30d ||
+      metric(b.adoption!).count7d - metric(a.adoption!).count7d ||
       (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   );
   const reservedSlots = params.artifactKind === "plugin" ? FEATURED_EDITORIAL_SLOTS : 0;
@@ -241,12 +266,15 @@ export function recommendFeatured(params: {
     ...telemetry
       .filter((entry) => !selectedEditorial.has(entry.id))
       .slice(0, telemetryTarget)
-      .map((candidate, index) => ({
-        candidate,
-        slot: reservedSlots + index,
-        selectionBasis: "telemetry" as const,
-        reason: `${candidate.adoption!.installs30d} installs in 30 completed UTC days; ${candidate.adoption!.installs7d} in the final 7 days.`,
-      })),
+      .map((candidate, index) => {
+        const { count30d, count7d, label } = metric(candidate.adoption!);
+        return {
+          candidate,
+          slot: reservedSlots + index,
+          selectionBasis: "telemetry" as const,
+          reason: `${count30d} ${label} in 30 completed UTC days; ${count7d} in the final 7 days.`,
+        };
+      }),
   ];
   const proposed = selection.map(({ candidate, ...choice }) => ({
     ...candidate,
@@ -297,3 +325,50 @@ export function recommendFeatured(params: {
     excluded,
   };
 }
+
+export type FeaturedIntelligenceReport = {
+  searchReport: SearchInsightReport;
+  recommendations: ReturnType<typeof recommendFeatured>;
+  adoption: AdoptionSummary;
+  metadataCheckedAt: number | null;
+};
+
+export type FeaturedEvidence = {
+  searchReport: SearchInsightReport;
+  currentFeatured: CurrentFeaturedArtifact[];
+  adoption: AdoptionReport;
+  metadataCheckedAt: number;
+  editorial: EditorialSelection;
+  editorialArtifacts: RecommendationArtifact[];
+  currentEditorialRevision: number;
+};
+
+export function renderFeaturedEvidence(
+  evidence: FeaturedEvidence,
+  limit: number,
+): FeaturedIntelligenceReport {
+  const { searchReport, currentFeatured, adoption, metadataCheckedAt } = evidence;
+  return {
+    searchReport,
+    recommendations: recommendFeatured({
+      artifactKind: searchReport.artifactKind,
+      editorial: evidence.editorial,
+      editorialArtifacts: evidence.editorialArtifacts,
+      currentEditorialRevision: evidence.currentEditorialRevision,
+      rows: searchReport.rows,
+      adoption: adoption.artifacts,
+      window: searchReport.window,
+      coverage: searchReport.coverage,
+      limit,
+      currentFeatured,
+    }),
+    adoption: adoption.summary,
+    metadataCheckedAt,
+  };
+}
+
+export type AdoptionReport = {
+  summary: AdoptionSummary;
+  artifacts: AdoptionArtifact[];
+  metadataCheckedAt: number;
+};

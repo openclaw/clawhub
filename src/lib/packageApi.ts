@@ -1,8 +1,12 @@
 import { createIsomorphicFn } from "@tanstack/react-start";
 import type {
+  PackageAigAnalysis,
+  PackageSkillSpectorAnalysis,
   ApiV1PackageResponse,
   ApiV1PackageVersionListResponse,
   PackageCompatibility,
+  PackageFamily,
+  PackageListItem as WirePackageListItem,
   PackageEndorAnalysis,
   PluginManifestSummary,
   PackageVerificationSummary,
@@ -10,55 +14,49 @@ import type {
   TemplateManifestSummary,
 } from "clawhub-schema";
 import { ApiRoutes } from "clawhub-schema/routes";
+import { ConvexHttpClient } from "convex/browser";
+import type { Infer } from "convex/values";
+import { api } from "../../convex/_generated/api";
+import type { PublicPackageDocLike } from "../../convex/lib/packageReadProjection";
 import { getPluginBrowseSnapshotKind } from "../../convex/lib/pluginBrowseSnapshot";
-import type { ThemeChip, ThemePreview } from "../../convex/lib/pluginThemes";
-import { hasOwnProperty } from "./hasOwnProperty";
+import type { llmAnalysisValidator } from "../../convex/schema";
 import { publicApiUrl } from "./publicApiUrl";
 import {
   fetchInitialPublicPluginCatalog,
   fetchInitialPublicPluginCategory,
 } from "./publicPluginBrowse";
-import { getRuntimeEnv } from "./runtimeEnv";
+import { getRequiredRuntimeEnv, getRuntimeEnv } from "./runtimeEnv";
 import { getPublicClawHubSiteUrl } from "./site";
 
-export type PackageListItem = {
-  name: string;
-  displayName: string;
-  family: "skill" | "code-plugin" | "bundle-plugin";
-  runtimeId?: string | null;
-  channel: "official" | "community" | "private";
-  isOfficial: boolean;
-  summary?: string | null;
-  icon?: string | null;
+export type PackageListItem<
+  Family extends "skill" | "code-plugin" | "bundle-plugin" | "template" =
+    | "skill"
+    | "code-plugin"
+    | "bundle-plugin",
+> = Omit<WirePackageListItem, "family" | "verificationTier"> & {
+  family: Family;
   iconAssetUrl?: string;
-  themePreview?: ThemePreview;
-  themeChips?: ThemeChip[];
-  ownerHandle?: string | null;
-  ownerImage?: string | null;
-  ownerOfficial?: boolean;
-  createdAt: number;
-  updatedAt: number;
-  latestVersion?: string | null;
-  categories?: string[];
-  topics?: string[];
-  featuredAt?: number;
-  trending24h?: { downloads: number; installs: number; windowStart: number; windowEnd: number };
   verificationTier?: string | null;
-  stats?: {
-    downloads: number;
-    installs: number;
-    stars: number;
-    versions: number;
-  };
 };
 
-export type PackageDetailResponse = ApiV1PackageResponse;
+export type PackageDetailResponse = ApiV1PackageResponse & {
+  /** Optional wire field. A present but invalid display projection must fail closed. */
+  templateInventory?: unknown;
+  /** The verified release contains retired v1 grammar: original-file display only. */
+  templateDisplayOnly?: true;
+  /** Opt-in exact-release projection. Older registries return ordinary metadata. */
+  templateRelease?: {
+    version: string;
+    contents: string | null;
+    llmAnalysis: NonNullable<PackageVersionDetail["version"]>["llmAnalysis"] | null;
+  };
+};
 
 export type PackageVersionDetail = {
   package: {
     name: string;
     displayName: string;
-    family: "skill" | "code-plugin" | "bundle-plugin";
+    family: "skill" | "code-plugin" | "bundle-plugin" | "template";
   } | null;
   version: {
     endorAnalysis?: PackageEndorAnalysis | null;
@@ -77,128 +75,18 @@ export type PackageVersionDetail = {
     templateManifestSummary?: TemplateManifestSummary | null;
     templateInventory?: TemplateDependencyInventory;
     verification?: PackageVerificationSummary | null;
-    artifact?: {
-      kind: "legacy-zip" | "npm-pack";
-      sha256?: string;
-      size?: number;
-      format?: string;
-      npmIntegrity?: string;
-      npmShasum?: string;
-      npmTarballName?: string;
-      npmUnpackedSize?: number;
-      npmFileCount?: number;
-    } | null;
+    artifact?: NonNullable<PublicPackageDocLike["artifact"]> | null;
     /** @deprecated Compatibility hash for exact /download ZIP bytes. Use artifact.sha256. */
     sha256hash?: string | null;
-    skillSpectorAnalysis?: {
-      status: string;
-      inspectionStatus?: "completed" | "partial";
-      score?: number;
-      severity?: string;
-      recommendation?: string;
-      issueCount: number;
-      issues: Array<{
-        issueId: string;
-        category?: string;
-        pattern?: string;
-        severity: string;
-        confidence?: number;
-        file?: string;
-        startLine?: number;
-        endLine?: number;
-        explanation: string;
-        remediation?: string;
-        finding?: string;
-        codeSnippet?: string;
-      }>;
-      scannerVersion?: string;
-      summary?: string;
-      error?: string;
-      checkedAt: number;
-    } | null;
-    aigAnalysis?: {
-      status: string;
-      issueCount: number;
-      findings: Array<{
-        ruleId: string;
-        level: string;
-        message: string;
-        title?: string;
-        description?: string;
-        file?: string;
-        startLine?: number;
-        endLine?: number;
-        remediation?: string;
-      }>;
-      scannerVersion?: string;
-      summary?: string;
-      error?: string;
-      checkedAt: number;
-    } | null;
-    llmAnalysis?: {
-      status: string;
-      verdict?: string;
-      confidence?: string;
-      summary?: string;
-      dimensions?: Array<{
-        name: string;
-        label: string;
-        rating: string;
-        detail: string;
-      }>;
-      guidance?: string;
-      findings?: string;
-      agenticRiskFindings?: Array<{
-        categoryId: string;
-        categoryLabel: string;
-        riskBucket:
-          | "abnormal_behavior_control"
-          | "permission_boundary"
-          | "sensitive_data_protection";
-        status: "none" | "note" | "concern";
-        severity: string;
-        confidence: "high" | "medium" | "low";
-        evidence?: {
-          path: string;
-          snippet: string;
-          explanation: string;
-        };
-        userImpact: string;
-        recommendation: string;
-      }>;
-      riskSummary?: {
-        abnormal_behavior_control: {
-          status: "none" | "note" | "concern";
-          summary: string;
-          highestSeverity?: string;
-        };
-        permission_boundary: {
-          status: "none" | "note" | "concern";
-          summary: string;
-          highestSeverity?: string;
-        };
-        sensitive_data_protection: {
-          status: "none" | "note" | "concern";
-          summary: string;
-          highestSeverity?: string;
-        };
-      };
-      model?: string;
-      checkedAt: number;
-    } | null;
+    skillSpectorAnalysis?: PackageSkillSpectorAnalysis | null;
+    aigAnalysis?: PackageAigAnalysis | null;
+    llmAnalysis?: Infer<typeof llmAnalysisValidator> | null;
   } | null;
 };
 
-type PluginFamily = "code-plugin" | "bundle-plugin";
 type PackageCatalogSort = "updated" | "recommended" | "downloads" | "trending";
 
 type PluginCatalogResult = {
-  items: PackageListItem[];
-  nextCursor: string | null;
-  totalCount?: number | null;
-};
-
-type PackageCatalogBrowseResponse = {
   items: PackageListItem[];
   nextCursor: string | null;
   totalCount?: number | null;
@@ -398,81 +286,132 @@ async function fetchFastCategorySnapshot(url: URL, signal?: AbortSignal) {
   }
 }
 
-export async function fetchPackages(params: {
-  q?: string;
-  cursor?: string;
-  family?: "skill" | "code-plugin" | "bundle-plugin";
-  isOfficial?: boolean;
-  featured?: boolean;
-  createdAfter?: number;
-  category?: string;
-  topic?: string;
-  officialFirst?: boolean;
-  curated?: boolean;
-  excludedScanStatuses?: Array<"clean" | "suspicious" | "malicious" | "pending" | "not-run">;
-  sort?: PackageCatalogSort;
-  limit?: number;
-  signal?: AbortSignal;
-  viewerMode?: PackageApiViewerMode;
-}) {
-  if (params.q?.trim()) {
-    const url = await packageApiUrl(`${ApiRoutes.packages}/search`);
-    url.searchParams.set("q", params.q.trim());
-    if (typeof params.limit === "number") url.searchParams.set("limit", String(params.limit));
-    if (params.family) url.searchParams.set("family", params.family);
-    if (typeof params.isOfficial === "boolean") {
-      url.searchParams.set("isOfficial", String(params.isOfficial));
-    }
-    if (params.featured) url.searchParams.set("featured", "true");
-    if (typeof params.createdAfter === "number") {
-      url.searchParams.set("createdAfter", String(params.createdAfter));
-    }
-    if (params.category) url.searchParams.set("category", params.category);
-    if (params.topic) url.searchParams.set("topic", params.topic);
-    if (params.officialFirst) url.searchParams.set("officialFirst", "true");
-    if (params.curated && !params.q?.trim()) url.searchParams.set("curated", "true");
-    return await fetchJson<{
-      results: Array<{
-        score: number;
-        package: PackageListItem;
-      }>;
-    }>(url, params.signal, params.viewerMode);
-  }
+const TEMPLATE_PAGE_SIZE = 20;
 
-  const route =
-    params.family === "code-plugin"
-      ? ApiRoutes.codePlugins
-      : params.family === "bundle-plugin"
-        ? ApiRoutes.bundlePlugins
-        : ApiRoutes.packages;
-  const url = await packageApiUrl(route);
-  if (params.cursor) url.searchParams.set("cursor", params.cursor);
-  if (typeof params.limit === "number") url.searchParams.set("limit", String(params.limit));
-  if (params.family === "skill") url.searchParams.set("family", "skill");
-  if (typeof params.isOfficial === "boolean") {
-    url.searchParams.set("isOfficial", String(params.isOfficial));
+// A newly started Convex deployment can accept reads before its ranked search
+// index is ready. Repeat only this idempotent query, never a mutation or a 429.
+const SEARCH_RETRY_DELAYS_MS = [100, 300, 700];
+
+function waitForSearchRetry(ms: number, signal: AbortSignal) {
+  signal.throwIfAborted();
+  return new Promise<void>((resolve, reject) => {
+    const cancel = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", cancel);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", cancel, { once: true });
+  });
+}
+
+async function readRankedTemplates<T>(read: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    try {
+      return await read();
+    } catch (error) {
+      const delay = SEARCH_RETRY_DELAYS_MS[attempt];
+      if (!(error instanceof PackageApiError) || error.status !== 503 || delay === undefined)
+        throw error;
+      const retryAfterMs = (error.retryAfterSeconds ?? 0) * 1000;
+      // Leave longer outages visible rather than holding navigation for a server-directed delay.
+      if (retryAfterMs > 2000) throw error;
+      await waitForSearchRetry(Math.max(delay, retryAfterMs), signal);
+    }
   }
-  if (params.featured) url.searchParams.set("featured", "true");
-  if (params.category) url.searchParams.set("category", params.category);
-  if (params.topic) url.searchParams.set("topic", params.topic);
-  if (params.officialFirst) url.searchParams.set("officialFirst", "true");
-  if (params.curated && !params.q?.trim()) url.searchParams.set("curated", "true");
-  if (params.excludedScanStatuses?.length) {
-    url.searchParams.set("excludeScanStatus", params.excludedScanStatuses.join(","));
+}
+
+function requireTemplateSummary(item: PackageListItem<PackageFamily>): PackageListItem<"template"> {
+  if (item.family !== "template") throw new Error("Unexpected family in Template catalog");
+  return { ...item, family: item.family };
+}
+
+export async function fetchTemplateCatalog(params: {
+  q?: string;
+  category?: string;
+  cursor?: string;
+  /** Rows to request; defaults to the Template catalog page size. */
+  limit?: number;
+  signal: AbortSignal;
+}): Promise<{ items: PackageListItem<"template">[]; nextCursor: string | null }> {
+  params.signal.throwIfAborted();
+  const limit = params.limit ?? TEMPLATE_PAGE_SIZE;
+  // These public queries use the same catalog implementations as the package HTTP
+  // router, without loading the compatibility router or making another service hop.
+  const client = new ConvexHttpClient(getRequiredRuntimeEnv("VITE_CONVEX_URL"), {
+    fetch: async (input, init) => {
+      const response = await fetch(input, { ...init, signal: params.signal, credentials: "omit" });
+      if (response.status === 429 || response.status === 503)
+        throw await createPackageApiError(response);
+      return response;
+    },
+  });
+  const filters = { family: "template" as const, category: params.category };
+  const query = params.q?.trim();
+  const legacyPrefix = "legacy-template-category:" + params.category + ":";
+  const legacyCategoryPage = !query && params.category && params.cursor?.startsWith(legacyPrefix);
+  if ((query || params.category) && !legacyCategoryPage) {
+    try {
+      const page = await readRankedTemplates(
+        () =>
+          client.query(api.templateCatalogPage.get, {
+            q: query || undefined,
+            category: params.category,
+            cursor: params.cursor,
+            limit,
+          }),
+        params.signal,
+      );
+      return { items: page.items.map(requireTemplateSummary), nextCursor: page.nextCursor };
+    } catch (error) {
+      // Only a positively absent capability can use the older registry. Never
+      // reinterpret an invalid ranked cursor as a new first page.
+      if (
+        params.cursor ||
+        !(error instanceof Error) ||
+        !error.message.includes("Could not find public function for 'templateCatalogPage:get'")
+      )
+        throw error;
+    }
   }
-  if (params.sort) url.searchParams.set("sort", params.sort);
-  return await fetchJson<{ items: PackageListItem[]; nextCursor: string | null }>(
-    url,
-    params.signal,
-    params.viewerMode,
-  );
+  if (query) {
+    const results = await readRankedTemplates(
+      () =>
+        client.query(api.packages.searchPublic, {
+          ...filters,
+          query,
+          limit,
+        }),
+      params.signal,
+    );
+    return {
+      items: results.map((entry) => requireTemplateSummary(entry.package)),
+      nextCursor: null,
+    };
+  }
+  const page = await client.query(api.packages.listPublicPage, {
+    ...filters,
+    sort: params.category ? undefined : "downloads",
+    paginationOpts: {
+      cursor: legacyCategoryPage
+        ? params.cursor!.slice(legacyPrefix.length)
+        : (params.cursor ?? null),
+      numItems: limit,
+    },
+  });
+  return {
+    items: page.page.map(requireTemplateSummary),
+    nextCursor: page.isDone ? null : (params.category ? legacyPrefix : "") + page.continueCursor,
+  };
 }
 
 export async function fetchPluginCatalog(params: {
   q?: string;
   searchSource?: "clawhub-web";
   cursor?: string;
-  family?: PluginFamily;
   isOfficial?: boolean;
   featured?: boolean;
   createdAfter?: number;
@@ -486,39 +425,6 @@ export async function fetchPluginCatalog(params: {
   signal?: AbortSignal;
   viewerMode?: PackageApiViewerMode;
 }): Promise<PluginCatalogResult> {
-  if (params.family) {
-    const response = await fetchPackages({
-      q: params.q,
-      cursor: params.cursor,
-      family: params.family,
-      isOfficial: params.isOfficial,
-      featured: params.featured,
-      createdAfter: params.createdAfter,
-      category: params.category,
-      topic: params.topic,
-      officialFirst: params.officialFirst,
-      curated: params.curated,
-      excludedScanStatuses: params.excludedScanStatuses,
-      sort: params.sort,
-      limit: params.limit,
-      signal: params.signal,
-      viewerMode: params.viewerMode,
-    });
-    if (hasOwnProperty(response, "results") && Array.isArray(response.results)) {
-      return {
-        items: response.results.map((entry) => entry?.package).filter(Boolean),
-        nextCursor: null,
-      };
-    }
-
-    const browseResponse = response as PackageCatalogBrowseResponse;
-    return {
-      items: browseResponse?.items ?? [],
-      nextCursor: browseResponse?.nextCursor ?? null,
-      totalCount: browseResponse?.totalCount ?? null,
-    };
-  }
-
   if (params.q?.trim()) {
     const url = await packageApiUrl(`${ApiRoutes.plugins}/search`);
     url.searchParams.set("q", params.q.trim());
@@ -600,8 +506,30 @@ export async function fetchPluginCatalog(params: {
   };
 }
 
-export async function fetchPackageDetail(name: string): Promise<PackageDetailResponse> {
+export async function fetchPackageDetail(
+  name: string,
+  view?: "template-detail" | "template-inventory",
+): Promise<PackageDetailResponse> {
   const url = await packageApiUrl(`${ApiRoutes.packages}/${encodeURIComponent(name)}`);
+  if (view === "template-inventory") {
+    url.searchParams.set("inventoryFallback", "website");
+    if (typeof window === "undefined") {
+      // SSR knows whether this request is carrying viewer credentials. Never probe a denied
+      // public inventory and then retry the same release using a more privileged read.
+      const headers = await getForwardedHeaders("request");
+      url.searchParams.set(
+        "view",
+        headers.authorization || headers.cookie ? "template-detail" : view,
+      );
+    } else {
+      // Same-origin visits let the web proxy inspect HttpOnly cookies. Direct cross-origin dev
+      // reads are always anonymous (packageFetch uses credentials:omit for those).
+      url.searchParams.set(
+        "view",
+        url.origin === window.location.origin ? "website-template" : view,
+      );
+    }
+  } else if (view) url.searchParams.set("view", view);
   const response = await packageFetch(url, "application/json");
   if (response.status === 404) {
     return { package: null, owner: null };
@@ -627,37 +555,21 @@ export async function fetchPackageVersions(
 export async function fetchPackageVersion(
   name: string,
   version: string,
+  options?: { throwOnError?: boolean },
 ): Promise<PackageVersionDetail | null> {
   try {
     const url = await packageApiUrl(
       `${ApiRoutes.packages}/${encodeURIComponent(name)}/versions/${encodeURIComponent(version)}`,
     );
     return await fetchJson<PackageVersionDetail>(url);
-  } catch {
-    // Return null on API error to prevent SSR crashes
+  } catch (error) {
+    // Exact-release audit pages distinguish a missing release from a retryable
+    // registry failure. Keep other callers' existing best-effort SSR behavior.
+    if (options?.throwOnError && !(error instanceof PackageApiError && error.status === 404)) {
+      throw error;
+    }
     return null;
   }
-}
-
-export async function fetchPackageReadme(
-  name: string,
-  version?: string | null,
-): Promise<string | null> {
-  const url = await packageApiUrl(`${ApiRoutes.packages}/${encodeURIComponent(name)}/file`);
-  url.searchParams.set("path", "README.md");
-  url.searchParams.set("preview", "1");
-  if (version) url.searchParams.set("version", version);
-  const response = await packageFetch(url, "text/plain");
-  if (response.ok) return await response.text();
-  if (
-    response.status === 403 ||
-    response.status === 404 ||
-    response.status === 415 ||
-    response.status === 423
-  ) {
-    return null;
-  }
-  throw await createPackageApiError(response);
 }
 
 export async function fetchPackageFile(

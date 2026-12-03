@@ -90,7 +90,6 @@ export const SearchInsightsReportSchema = type({
 });
 
 const adoptionEvidence = type({
-  source: '"package-daily-installs" | "skill-daily-installs"',
   rank: "number",
   snapshotId: "string",
   rankingVersion: "string",
@@ -98,11 +97,19 @@ const adoptionEvidence = type({
   periodStart7d: "number",
   periodEnd: "number",
   generatedAt: "number",
-  installs30d: "number",
-  installs7d: "number",
   importedRows: "number",
   importDatasetVersions: "string[]",
-});
+}).and(
+  type({
+    source: '"package-daily-installs" | "skill-daily-installs"',
+    installs30d: "number",
+    installs7d: "number",
+  }).or({
+    source: '"package-daily-downloads"',
+    downloads30d: "number",
+    downloads7d: "number",
+  }),
+);
 
 const featuredCandidate = type({
   id: "string",

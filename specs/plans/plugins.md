@@ -113,14 +113,11 @@ Some official OpenClaw npm archives omit the icon even though it exists at their
 recorded source commit. Only packages owned by the active `openclaw` publisher in
 the `@openclaw/` scope may recover it from `openclaw/openclaw`, using a full commit
 SHA and an `extensions/<plugin>` path. Never fetch a moving branch, arbitrary
-manifest URL, or caller-selected host for this recovery. Missing/invalid images
-use the category glyph; transient fetch failures remain retryable. Plugin UI
-accepts only hosted presentation assets as bundled icons, including when old
-records contain manifest URLs. Homepage and search listings without a bundled
-icon use the current publisher profile image when available, then the category
-glyph. Profile images remain separate from package icons and are resolved from
-the publisher already read for catalog identity, so profile updates need no
-package digest backfill. Images that fail to load fall back to the category glyph.
+manifest URL, or caller-selected host for this recovery. Transient fetch failures
+remain retryable. Plugin UI accepts only hosted presentation assets as bundled
+icons, including when old records contain manifest URLs. Missing, invalid, or
+unloadable artwork uses the standard plugin glyph, not the publisher avatar. See
+[plugin icon presentation](../plugin-icon-presentation.md).
 
 `maintenance:repairPluginIconsInternal` repairs existing latest releases in
 bounded pages (default 10, maximum 25). It defaults to `dryRun: true`; repeat with
@@ -144,6 +141,12 @@ Publication copies a manifest's `recommendedPrompts` into the release's
 invalid list is dropped whole and never blocks publication. OpenClaw's Gateway
 already reads this summary field for catalog plugins, so keep it the only copy.
 Existing releases gain prompts through the plugin manifest summary backfill.
+ClawHub example rows default to linking to the exact example. For older macOS
+desktop or Gateway versions, builds can opt out with
+`VITE_ENABLE_PLUGIN_PROMPT_DEEP_LINKS=0` and retain package-only links. Only the example rows change. The new
+link identifies the example by lowercase SHA-256 of the UTF-8 bytes of the
+normalized published prompt, never a row index or the prompt text. OpenClaw
+resolves the example and owns installation consent and the unsent draft.
 
 ### Theme previews
 
@@ -360,8 +363,8 @@ Suggested storage model:
 New publication admission discriminates the existing `code-plugin` and
 `bundle-plugin` families before interpreting identity. Native manifests retain
 their required `id`, install-path grammar, config schema, entrypoint and source
-gates. Supported bundles have exactly one `.codex-plugin/plugin.json`,
-`.claude-plugin/plugin.json`, or `.cursor-plugin/plugin.json`; identity comes
+gates. Supported bundles select the first present host manifest in OpenClaw order:
+`.codex-plugin/plugin.json`, `.cursor-plugin/plugin.json`, `.claude-plugin/plugin.json`. Identity comes
 only from canonical name slugging. No missing-name directory fallback or
 upload-provided identity is permitted. Portable root Agent manifests are not
 part of this declared bundle support. Do not silently accept unknown formats.
@@ -370,7 +373,7 @@ Family and optional format/id claims must agree with artifact metadata. Native
 entrypoints belong to the native family. Explicit family selection can choose
 native versus bundle manifests in a mixed artifact. Native selection may retain
 multiple companion host manifests without interpreting their names as native
-identity. Bundle selection still requires exactly one supported bundle marker. The worker passes the exact
+identity. A bundle needs at least one supported marker; companion markers remain in the artifact. The worker passes the exact
 selected manifest to ClawScan, which resolves it back to the full artifact root.
 Legacy extracted artifacts are never relocated by a nested `package.json`.
 Bounded UTF-8 metadata reads must not escape the artifact. Never generate an id,
@@ -391,21 +394,22 @@ parent, preserving genuine bundle history and all original artifacts.
 
 Already-admitted scan jobs are distinct from new publication admission. Retained
 legacy bundles may contain several supported harness manifests or only a native
-envelope. Workers preserve deterministic Codex/Claude/Cursor precedence for those
-bundle scans, falling back to a retained native envelope when none is present.
+envelope. New bundle releases record the admitted host format; workers verify it
+against the artifact. Jobs predating this field keep their original Codex/Claude/Cursor
+precedence and native-envelope fallback.
 Native-family scans continue selecting the native envelope. ClawScan validates
 the selected manifest's identity and inspects every file in the original root;
 the worker never synthesizes an identity or edits the artifact to fit new rules.
 Directory ambiguity remains an error unless an exact manifest is selected.
 
 For new admission, this is the discriminated-family parsing pattern:
-select one known parser, validate its own identity, and reject ambiguity or
+select one known parser by deterministic precedence, validate its identity, and reject
 contradictory claims before staging. OpenClaw source revision
 `36bd762422b348173b951819eef29e7fb2d307c3`, `src/plugins/bundle-manifest.ts`
 (`slugifyPluginId`, `loadBundleManifest`, `detectBundleManifestFormat`) and
 `src/plugins/manifest.ts` (`loadPluginManifest`) anchor the separate contracts.
-ClawHub remains stricter about named bundles and unambiguous inventory, rather
-than relying on machine-dependent directory fallbacks or marker precedence.
+ClawHub requires a named bundle rather than relying on a machine-dependent
+directory name. Companion manifests alone do not make the inventory ambiguous.
 
 ClawHub should stay open to community publishing.
 

@@ -11,19 +11,28 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, QueryCtx } from "./_generated/server";
 import { action, internalAction, internalQuery } from "./functions";
-import { isSkillHighlighted, isSkillOfficial } from "./lib/badges";
 import {
+  getOfficialSkillOwner,
+  isEffectivelyOfficialSkill,
+  isSkillHighlighted,
+  isSkillOfficial,
+} from "./lib/badges";
+import {
+  buildExternalCanonicalResult,
+  buildNativeCanonicalResult,
   classifyCanonicalSkillSearchMatch,
   compareCanonicalSkillSearchCandidates,
   compareCanonicalSkillSearchPriority,
   type CanonicalSkillSearchCandidate,
+  type CanonicalSkillSearchResult,
+  type ExternalSkillSearchDigest,
 } from "./lib/canonicalSkillSearch";
 import { CANONICAL_SKILL_SEARCH_BOUNDS } from "./lib/canonicalSkillSearchBounds";
 import { recordCatalogSearchFacts } from "./lib/catalogSearchObservations";
 import { generateEmbedding, generateEmbeddings } from "./lib/embeddings";
 import { getExternalFeaturedSkills } from "./lib/featuredPolicy";
 import { toDayKey } from "./lib/leaderboards";
-import { hasOfficialPublisherRow, toPublicPublisherWithOfficial } from "./lib/officialPublishers";
+import { toPublicPublisherWithOfficial } from "./lib/officialPublishers";
 import type { HydratableSkill, PublicPublisher } from "./lib/public";
 import { toPublicSkill } from "./lib/public";
 import {
@@ -49,33 +58,32 @@ import {
   digestToOwnerInfo,
   getFirstSearchToken,
   normalizeSkillSearchText,
-} from "./lib/skillSearchDigest";
+} from "./lib/skillSearchDigestProjection";
 import { isSearchableSkillSlugShape, normalizeSkillSlug } from "./lib/skillSlugValidator";
+import { isPublicSkillsShMirrorDigest } from "./lib/skillsShMirrorPublic";
 import { getSkillsShPublicCatalogEnabledHandler } from "./rolloutCapabilities";
 
 type OwnerInfo = { ownerHandle: string | null; owner: PublicPublisher | null };
 
 function makeOwnerInfoGetter(ctx: Pick<QueryCtx, "db">) {
   const ownerCache = new Map<string, Promise<OwnerInfo>>();
-  const officialCache = new Map<Id<"publishers">, Promise<boolean>>();
   return async (
-    ownerUserId: Id<"users">,
-    ownerPublisherId?: Id<"publishers"> | null,
-    preResolved?: OwnerInfo | null,
+    { ownerUserId, ownerPublisherId }: Pick<HydratableSkill, "ownerUserId" | "ownerPublisherId">,
+    digest?: Doc<"skillSearchDigest"> | null,
   ) => {
+    const preResolved = digest && digestToOwnerInfo(digest);
     if (preResolved?.owner) {
-      if (preResolved.owner.official) return preResolved;
-      const publisherId = preResolved.owner._id;
-      // Digests retain their own public owner fields; only the authoritative
-      // official-publisher fact is shared within this query's read snapshot.
-      let official = officialCache.get(publisherId);
-      if (!official) {
-        official = hasOfficialPublisherRow(ctx, publisherId);
-        officialCache.set(publisherId, official);
-      }
-      return (await official)
-        ? { ...preResolved, owner: { ...preResolved.owner, official: true } }
-        : preResolved;
+      const publisher = await getOfficialSkillOwner(ctx, ownerPublisherId);
+      if (!publisher) return preResolved;
+      return {
+        ...preResolved,
+        owner: {
+          ...preResolved.owner,
+          kind: publisher.kind,
+          linkedUserId: publisher.linkedUserId,
+          official: true,
+        },
+      };
     }
     const cacheKey = String(ownerPublisherId ?? ownerUserId);
     const cached = ownerCache.get(cacheKey);
@@ -120,7 +128,8 @@ type PublicSearchResult = SkillSearchEntry & {
 
 function isCuratedSkillSearchEntry(entry: SkillSearchEntry): boolean {
   return isCuratedSearchResult({
-    isOfficial: Boolean(entry.owner?.official || entry.skill.badges?.official),
+    // Existing publisher/endorsement ranking is separate from Official-only eligibility.
+    isOfficial: entry.owner?.official === true || isSkillOfficial(entry.skill),
     featured: isSkillHighlighted(entry.skill),
   });
 }
@@ -284,13 +293,20 @@ function matchesCatalogFilters(
   );
 }
 
+function matchesCreatedAfter(
+  skill: Pick<HydratableSkill, "createdAt">,
+  cutoff: number | undefined,
+) {
+  return cutoff === undefined || skill.createdAt >= cutoff;
+}
+
 function matchesNativeSearchEligibility(
-  skill: Pick<HydratableSkill, "badges" | "createdAt">,
+  { skill, owner }: Pick<SkillSearchEntry, "skill" | "owner">,
   args: Pick<SkillSearchArgs, "officialOnly" | "createdAfter">,
 ) {
   return (
-    (!args.officialOnly || isSkillOfficial(skill)) &&
-    (args.createdAfter === undefined || skill.createdAt >= args.createdAfter)
+    (!args.officialOnly || isEffectivelyOfficialSkill(skill, owner)) &&
+    matchesCreatedAfter(skill, args.createdAfter)
   );
 }
 
@@ -308,12 +324,38 @@ type SkillDigestCandidateQuery = {
 type SkillDigestCandidateQueryFactory = () => SkillDigestCandidateQuery;
 type SkillDigestRead = { rows?: Promise<Doc<"skillSearchDigest">[]> };
 
+// Apply eligibility before the per-index result limit, so unqualified matches
+// cannot crowd out later Official skills within the bounded candidate window.
+function makeDigestCandidateSelector(
+  officialOnly: boolean | undefined,
+  getOwnerInfo: ReturnType<typeof makeOwnerInfoGetter>,
+) {
+  return async (rows: Doc<"skillSearchDigest">[], limit: number) => {
+    if (!officialOnly) return rows.slice(0, limit);
+    const selected: Doc<"skillSearchDigest">[] = [];
+    for (const batch of chunkValues(rows, 64)) {
+      const eligible = await Promise.all(
+        batch.map(async (digest) => {
+          if (isSkillOfficial(digest)) return true;
+          if (!digest.ownerPublisherId) return false;
+          // Grant and revocation both take effect without rewriting the digest.
+          return isEffectivelyOfficialSkill(digest, (await getOwnerInfo(digest, digest)).owner);
+        }),
+      );
+      selected.push(...batch.filter((_, index) => eligible[index]));
+      if (selected.length >= limit) break;
+    }
+    return selected.slice(0, limit);
+  };
+}
+
 async function collectFilteredSkillDigestCandidates(
   createQuery: SkillDigestCandidateQueryFactory,
   opts: {
     limit: number;
     scanLimit: number;
     matches: (digest: Doc<"skillSearchDigest">) => boolean;
+    selectEligible: ReturnType<typeof makeDigestCandidateSelector>;
   },
   sharedRead?: SkillDigestRead,
 ) {
@@ -321,7 +363,7 @@ async function collectFilteredSkillDigestCandidates(
   // take so the several recall indexes can be searched in the same transaction.
   const candidates = sharedRead?.rows ?? createQuery().take(opts.scanLimit);
   if (sharedRead) sharedRead.rows = candidates;
-  return (await candidates).filter(opts.matches).slice(0, opts.limit);
+  return opts.selectEligible((await candidates).filter(opts.matches), opts.limit);
 }
 
 function isSlugLikeQuery(query: string) {
@@ -340,6 +382,7 @@ const skillSearchArgs = {
   query: v.string(),
   limit: v.optional(v.number()),
   mode: v.optional(v.literal("exact")),
+  officialOnly: v.optional(v.boolean()),
   highlightedOnly: v.optional(v.boolean()),
   nonSuspiciousOnly: v.optional(v.boolean()),
   excludePendingScan: v.optional(v.boolean()),
@@ -349,7 +392,6 @@ const skillSearchArgs = {
 
 const nativeSkillSearchArgs = {
   ...skillSearchArgs,
-  officialOnly: v.optional(v.boolean()),
   createdAfter: v.optional(v.number()),
 };
 
@@ -410,7 +452,7 @@ const nativeSkillSearch = {
           (entry) =>
             (!args.highlightedOnly || isSkillHighlighted(entry.skill)) &&
             (!args.excludePendingScan || entry.skill.githubScanStatus !== "pending") &&
-            matchesNativeSearchEligibility(entry.skill, args),
+            matchesNativeSearchEligibility(entry, args),
         )
         .sort(compareSkillTrust)
         .slice(0, exactLimit)
@@ -521,7 +563,7 @@ const nativeSkillSearch = {
               (entry) =>
                 (!args.highlightedOnly || isSkillHighlighted(entry.skill)) &&
                 (!args.excludePendingScan || entry.skill.githubScanStatus !== "pending") &&
-                matchesNativeSearchEligibility(entry.skill, args),
+                matchesNativeSearchEligibility(entry, args),
             );
 
             exactMatches = filtered.filter((entry) =>
@@ -557,12 +599,12 @@ const nativeSkillSearch = {
       (entry) =>
         (!args.highlightedOnly || isSkillHighlighted(entry.skill)) &&
         (!args.excludePendingScan || entry.skill.githubScanStatus !== "pending") &&
-        matchesNativeSearchEligibility(entry.skill, args),
+        matchesNativeSearchEligibility(entry, args),
     );
     const directPrefixMatches = rawDirectPrefixMatches.filter(
       (entry) =>
         (!args.excludePendingScan || entry.skill.githubScanStatus !== "pending") &&
-        matchesNativeSearchEligibility(entry.skill, args),
+        matchesNativeSearchEligibility(entry, args),
     );
 
     const directMatches =
@@ -596,7 +638,7 @@ const nativeSkillSearch = {
       (entry) =>
         matchesCatalogFilters(entry.skill, categorySlug, topic) &&
         (!args.excludePendingScan || entry.skill.githubScanStatus !== "pending") &&
-        matchesNativeSearchEligibility(entry.skill, args),
+        matchesNativeSearchEligibility(entry, args),
     );
 
     const rankedMatches = mergedMatches
@@ -661,8 +703,8 @@ export const searchNativeSkills: ReturnType<typeof action> = action({
         category: args.categorySlug,
         topic: args.topic,
         filtered: true,
-        officialResults: results.map(
-          (entry) => entry.owner?.official === true || isSkillOfficial(entry.skill),
+        officialResults: results.map((entry) =>
+          isEffectivelyOfficialSkill(entry.skill, entry.owner),
         ),
       });
     return results;
@@ -673,67 +715,6 @@ type RollingSkillUsage = {
   skillId: Id<"skills">;
   installs: number;
   bookmarks: number;
-};
-
-type CanonicalSkillSearchResult = {
-  id: string;
-  source: "clawhub" | "skills-sh";
-  slug: string;
-  displayName: string;
-  summary: string | null;
-  icon: string | null;
-  score: number;
-  canonicalUrl: string;
-  links: {
-    canonical: string;
-    source: string | null;
-  };
-  publisher: {
-    kind: "user" | "org";
-    handle: string | null;
-    displayName: string | null;
-    image: string | null;
-    official: boolean;
-  } | null;
-  official: boolean;
-  featured: boolean;
-  install: {
-    kind: "clawhub" | "github" | "skills-sh";
-    reference: string;
-    sourceUrl: string | null;
-  };
-  sourceIdentity: {
-    id: string;
-    owner: string | null;
-    repo: string | null;
-    host: string | null;
-    lifetimeInstalls: number | null;
-  };
-  trust: {
-    visibility: "public";
-    installability: "installable";
-    clawHubVerdict: string | null;
-    upstreamScanners: Doc<"skillsShMirrorDigests">["upstreamScanners"] | null;
-    sourceFreshness: "native" | "observed-only";
-  };
-  metrics: {
-    rolling60DayInstalls: number | null;
-    bookmarks: number | null;
-    updatedAt: number;
-  };
-  // Native rendering payload. External rows intentionally omit this; CLAW-583
-  // owns their detail/install presentation rather than this ranking contract.
-  native: {
-    skill: PublicSearchResult["skill"];
-    version: PublicSearchResult["version"];
-    owner: PublicSearchResult["owner"];
-    ownerHandle: PublicSearchResult["ownerHandle"];
-  } | null;
-  // Compatibility fields retained for existing CLI/OpenClaw parsers.
-  ownerHandle: string | null;
-  version: string | null;
-  downloads: number;
-  updatedAt: number;
 };
 
 const CANONICAL_NATIVE_CANDIDATE_LIMIT = CANONICAL_SKILL_SEARCH_BOUNDS.nativeCandidateLimit;
@@ -767,182 +748,6 @@ function parseQualifiedSearchIdentity(query: string) {
   };
 }
 
-function canonicalScore(relevance: CanonicalSkillSearchCandidate["relevance"]) {
-  return (6 - relevance.tier) * 1_000 + relevance.lexicalScore + relevance.semanticScore;
-}
-
-function omitPublisherBio(owner: PublicPublisher | null) {
-  if (!owner) return null;
-  const { bio: _bio, ...ownerWithoutBio } = owner;
-  return ownerWithoutBio;
-}
-
-function buildNativeCanonicalResult(
-  entry: PublicSearchResult,
-  query: string,
-): (CanonicalSkillSearchResult & CanonicalSkillSearchCandidate) | null {
-  const ownerHandle = entry.ownerHandle ?? entry.owner?.handle ?? null;
-  const identity = ownerHandle ? `${ownerHandle}/${entry.skill.slug}` : entry.skill.slug;
-  const relevance = classifyCanonicalSkillSearchMatch(query, {
-    identities: [identity, entry.skill.slug],
-    name: entry.skill.displayName,
-    slug: entry.skill.slug,
-    taxonomy: [...(entry.skill.categories ?? []), ...(entry.skill.topics ?? [])],
-    summary: entry.skill.summary ?? null,
-    semanticScore: entry.semanticScore,
-  });
-  if (!relevance) return null;
-  const official = Boolean(entry.owner?.official || entry.skill.badges?.official);
-  const featured = isSkillHighlighted(entry.skill);
-  const canonicalUrl = `/${encodeURIComponent(ownerHandle ?? String(entry.skill.ownerPublisherId ?? entry.skill.ownerUserId))}/skills/${encodeURIComponent(entry.skill.slug)}`;
-  const publisher = entry.owner
-    ? {
-        kind: entry.owner.kind,
-        handle: entry.owner.handle ?? null,
-        displayName: entry.owner.displayName ?? null,
-        image: entry.owner.image ?? null,
-        official,
-      }
-    : null;
-  return {
-    id: `clawhub:${String(entry.skill._id)}`,
-    source: "clawhub",
-    relevance,
-    official,
-    featured,
-    rolling60DayInstalls: 0,
-    bookmarks: 0,
-    updatedAt: entry.skill.updatedAt,
-    slug: entry.skill.slug,
-    displayName: entry.skill.displayName,
-    summary: entry.skill.summary ?? null,
-    icon: entry.skill.icon ?? null,
-    score: canonicalScore(relevance),
-    canonicalUrl,
-    links: { canonical: canonicalUrl, source: null },
-    publisher,
-    install: {
-      kind: entry.skill.installKind === "github" ? "github" : "clawhub",
-      reference: identity,
-      sourceUrl: null,
-    },
-    sourceIdentity: {
-      id: String(entry.skill._id),
-      owner: ownerHandle,
-      repo: null,
-      host: null,
-      lifetimeInstalls: null,
-    },
-    trust: {
-      visibility: "public",
-      installability: "installable",
-      clawHubVerdict: entry.skill.githubScanStatus ?? null,
-      upstreamScanners: null,
-      sourceFreshness: "native",
-    },
-    metrics: {
-      rolling60DayInstalls: 0,
-      bookmarks: 0,
-      updatedAt: entry.skill.updatedAt,
-    },
-    native: {
-      skill: entry.skill,
-      version: entry.version,
-      owner: omitPublisherBio(entry.owner),
-      ownerHandle,
-    },
-    ownerHandle,
-    version: entry.version?.version ?? null,
-    downloads: entry.skill.stats.downloads,
-  };
-}
-
-type ExternalSkillSearchDigest = Pick<
-  Doc<"skillsShMirrorDigests">,
-  | "externalId"
-  | "displayName"
-  | "slug"
-  | "inferredCategories"
-  | "inferredTopics"
-  | "searchSummary"
-  | "owner"
-  | "sourceHost"
-  | "lastObservedAt"
-  | "sourceUrl"
-  | "repo"
-  | "upstreamInstalls"
-  | "upstreamScanners"
-> & { featured?: boolean };
-
-export function buildExternalCanonicalResult(
-  digest: ExternalSkillSearchDigest,
-  query: string,
-): (CanonicalSkillSearchResult & CanonicalSkillSearchCandidate) | null {
-  const relevance = classifyCanonicalSkillSearchMatch(query, {
-    identities: [
-      digest.externalId,
-      `skills-sh:${digest.externalId}`,
-      `skills-sh/${digest.externalId}`,
-    ],
-    name: digest.displayName,
-    slug: digest.slug,
-    taxonomy: [...(digest.inferredCategories ?? []), ...(digest.inferredTopics ?? [])],
-    summary: digest.searchSummary ?? null,
-  });
-  if (!relevance) return null;
-  const sourceOwner = digest.owner ?? digest.sourceHost ?? null;
-  const canonicalUrl = `/skills-sh/${digest.externalId
-    .split("/")
-    .map((segment) => encodeURIComponent(segment))
-    .join("/")}`;
-  return {
-    id: `skills-sh:${digest.externalId}`,
-    source: "skills-sh",
-    relevance,
-    official: false,
-    featured: digest.featured ?? false,
-    rolling60DayInstalls: 0,
-    bookmarks: 0,
-    updatedAt: digest.lastObservedAt,
-    slug: digest.slug,
-    displayName: digest.displayName,
-    summary: digest.searchSummary ?? null,
-    icon: null,
-    score: canonicalScore(relevance),
-    canonicalUrl,
-    links: { canonical: canonicalUrl, source: digest.sourceUrl },
-    publisher: null,
-    install: {
-      kind: "skills-sh",
-      reference: `skills-sh:${digest.externalId}`,
-      sourceUrl: digest.sourceUrl,
-    },
-    sourceIdentity: {
-      id: digest.externalId,
-      owner: digest.owner ?? null,
-      repo: digest.repo ?? null,
-      host: digest.sourceHost ?? null,
-      lifetimeInstalls: digest.upstreamInstalls,
-    },
-    trust: {
-      visibility: "public",
-      installability: "installable",
-      clawHubVerdict: null,
-      upstreamScanners: digest.upstreamScanners,
-      sourceFreshness: "observed-only",
-    },
-    metrics: {
-      rolling60DayInstalls: null,
-      bookmarks: null,
-      updatedAt: digest.lastObservedAt,
-    },
-    native: null,
-    ownerHandle: sourceOwner,
-    version: null,
-    downloads: digest.upstreamInstalls,
-  };
-}
-
 async function readCanonicalSkillCandidates(
   ctx: ActionCtx,
   args: SkillSearchArgs,
@@ -967,18 +772,21 @@ async function readCanonicalSkillCandidates(
           topic: args.topic,
         }) as Promise<SkillSearchEntry[]>)
       : Promise.resolve([]),
-    ctx.runQuery(internal.search.getExternalSkillSearchCandidates, {
-      query,
-      highlightedOnly: args.highlightedOnly,
-      categorySlug: args.categorySlug,
-      topic: args.topic,
-      ...(qualified.external ? { exactExternalId: qualified.external } : {}),
-    }) as Promise<ExternalSkillSearchDigest[]>,
+    args.officialOnly
+      ? Promise.resolve([])
+      : (ctx.runQuery(internal.search.getExternalSkillSearchCandidates, {
+          query,
+          highlightedOnly: args.highlightedOnly,
+          categorySlug: args.categorySlug,
+          topic: args.topic,
+          ...(qualified.external ? { exactExternalId: qualified.external } : {}),
+        }) as Promise<ExternalSkillSearchDigest[]>),
   ]);
 
   const nativeById = new Map<string, PublicSearchResult>();
   for (const entry of [...qualifiedNativeMatches, ...nativeMatches]) {
     if (args.excludePendingScan && entry.skill.githubScanStatus === "pending") continue;
+    if (!matchesNativeSearchEligibility(entry, args)) continue;
     nativeById.set(String(entry.skill._id), {
       ...entry,
       semanticScore: "semanticScore" in entry ? Number(entry.semanticScore) : 0,
@@ -1251,10 +1059,11 @@ export const getExactSkillSlugMatch = internalQuery({
         if (args.nonSuspiciousOnly && isSkillSuspicious(skill)) return null;
         if (args.highlightedOnly && !isSkillHighlighted(skill)) return null;
         if (!matchesCatalogFilters(skill, categorySlug, topic)) return null;
-        if (!matchesNativeSearchEligibility(skill, args)) return null;
+        if (!matchesCreatedAfter(skill, args.createdAfter)) return null;
         if (!(await hasResolvablePublicBrowseVersionFromState(ctx, skill, undefined))) return null;
 
-        const resolved = await getOwnerInfo(skill.ownerUserId, skill.ownerPublisherId);
+        const resolved = await getOwnerInfo(skill);
+        if (args.officialOnly && !isEffectivelyOfficialSkill(skill, resolved.owner)) return null;
         const publicSkill = toPublicSearchSkill(skill);
         if (!publicSkill || !resolved.owner) return null;
 
@@ -1314,7 +1123,7 @@ export const getOwnerQualifiedSkillMatch = internalQuery({
         : null;
     const resolved = directOwner
       ? { ownerHandle: directOwner.handle ?? null, owner: directOwner }
-      : await makeOwnerInfoGetter(ctx)(skill.ownerUserId, skill.ownerPublisherId);
+      : await makeOwnerInfoGetter(ctx)(skill);
     const publicSkill = toPublicSearchSkill(skill);
     if (!resolved.owner || !publicSkill) return [];
     return [
@@ -1327,16 +1136,6 @@ export const getOwnerQualifiedSkillMatch = internalQuery({
     ];
   },
 });
-
-function isPublicExternalSearchDigest(digest: Doc<"skillsShMirrorDigests">) {
-  return (
-    digest.active &&
-    digest.publicVisible &&
-    digest.installable &&
-    digest.sourceFreshnessStatus === "observed-only" &&
-    digest.tombstonedAt === undefined
-  );
-}
 
 const MAX_EXTERNAL_SEARCH_CANDIDATES_PER_INDEX =
   CANONICAL_SKILL_SEARCH_BOUNDS.externalCandidateLimitPerIndex;
@@ -1464,7 +1263,7 @@ export const getExternalSkillSearchCandidates = internalQuery({
       .filter((digest) => {
         if (seen.has(digest.externalId)) return false;
         seen.add(digest.externalId);
-        if (!isPublicExternalSearchDigest(digest)) return false;
+        if (!isPublicSkillsShMirrorDigest(digest)) return false;
         if (
           categorySlug &&
           !(digest.inferredCategories ?? []).some((category) => category === categorySlug)
@@ -1521,6 +1320,13 @@ export const getRollingSkillSearchUsage = internalQuery({
   },
 });
 
+const SKILL_PREFIX_FIELDS = {
+  slug: "normalizedSlug",
+  display_name: "normalizedDisplayName",
+  slug_first_token: "normalizedSlugFirstToken",
+  display_name_first_token: "normalizedDisplayNameFirstToken",
+} as const;
+
 export const directPrefixSkillMatches = internalQuery({
   args: {
     query: v.string(),
@@ -1544,6 +1350,8 @@ export const directPrefixSkillMatches = internalQuery({
     const exactRecallTopics = [
       ...new Set([topicQuery, topic].filter((value): value is string => !!value)),
     ];
+    const getOwnerInfo = makeOwnerInfoGetter(ctx);
+    const selectEligible = makeDigestCandidateSelector(args.officialOnly, getOwnerInfo);
     const passesAllQueryTokens = (digest: Doc<"skillSearchDigest">) =>
       queryTokens.length === 0 ||
       matchesExactTokens(queryTokens, [
@@ -1558,7 +1366,7 @@ export const directPrefixSkillMatches = internalQuery({
       return (
         !shouldExcludeSkillFromPublicBrowse(skill) &&
         (!args.highlightedOnly || isSkillHighlighted(skill)) &&
-        matchesNativeSearchEligibility(skill, args) &&
+        matchesCreatedAfter(skill, args.createdAfter) &&
         passesAllQueryTokens(digest) &&
         matchesCatalogFilters(skill, categorySlug, topic)
       );
@@ -1576,7 +1384,7 @@ export const directPrefixSkillMatches = internalQuery({
         relevance !== null &&
         !shouldExcludeSkillFromPublicBrowse(skill) &&
         (!args.highlightedOnly || isSkillHighlighted(skill)) &&
-        matchesNativeSearchEligibility(skill, args) &&
+        matchesCreatedAfter(skill, args.createdAfter) &&
         matchesCatalogFilters(skill, categorySlug, topic)
       );
     };
@@ -1602,9 +1410,12 @@ export const directPrefixSkillMatches = internalQuery({
             .unique(),
         ),
       );
-      return digests.filter(
-        (digest): digest is Doc<"skillSearchDigest"> =>
-          digest !== null && matchesCuratedRecallFilters(digest),
+      return selectEligible(
+        digests.filter(
+          (digest): digest is Doc<"skillSearchDigest"> =>
+            digest !== null && matchesCuratedRecallFilters(digest),
+        ),
+        rows.length,
       );
     };
     const needsExpandedRecall = Boolean(
@@ -1656,12 +1467,13 @@ export const directPrefixSkillMatches = internalQuery({
             .unique(),
         ),
       );
-      return digests
-        .filter(
+      return selectEligible(
+        digests.filter(
           (digest): digest is Doc<"skillSearchDigest"> =>
             digest !== null && matchesDirectRecallFilters(digest),
-        )
-        .slice(0, limit);
+        ),
+        limit,
+      );
     };
 
     const upperBound = prefixUpperBound(normalizedQuery);
@@ -1674,7 +1486,36 @@ export const directPrefixSkillMatches = internalQuery({
         limit,
         scanLimit: directScanLimit(limit),
         matches: matchesDirectRecallFilters,
+        selectEligible,
       });
+
+    const collectPrefixCandidates = (
+      suffix: keyof typeof SKILL_PREFIX_FIELDS,
+      lowerBound: string,
+      upperExclusive: string,
+    ) => {
+      const field = SKILL_PREFIX_FIELDS[suffix];
+      return collectDirectCandidates(
+        () =>
+          args.nonSuspiciousOnly
+            ? ctx.db
+                .query("skillSearchDigest")
+                .withIndex(`by_nonsuspicious_normalized_${suffix}` as const, (q) =>
+                  q
+                    .eq("softDeletedAt", undefined)
+                    .eq("isSuspicious", false)
+                    .gte(field, lowerBound)
+                    .lt(field, upperExclusive),
+                )
+            : ctx.db
+                .query("skillSearchDigest")
+                .withIndex(`by_active_normalized_${suffix}` as const, (q) =>
+                  q.eq("softDeletedAt", undefined).gte(field, lowerBound).lt(field, upperExclusive),
+                ),
+        MAX_DIRECT_SKILL_SEARCH_CANDIDATES,
+      );
+    };
+
     const [
       curatedDigests,
       slugDigests,
@@ -1686,97 +1527,13 @@ export const directPrefixSkillMatches = internalQuery({
       exactTopicDigestPages,
     ] = await Promise.all([
       loadCuratedDigests(),
-      collectDirectCandidates(
-        () =>
-          args.nonSuspiciousOnly
-            ? ctx.db
-                .query("skillSearchDigest")
-                .withIndex("by_nonsuspicious_normalized_slug", (q) =>
-                  q
-                    .eq("softDeletedAt", undefined)
-                    .eq("isSuspicious", false)
-                    .gte("normalizedSlug", normalizedQuery)
-                    .lt("normalizedSlug", upperBound),
-                )
-            : ctx.db
-                .query("skillSearchDigest")
-                .withIndex("by_active_normalized_slug", (q) =>
-                  q
-                    .eq("softDeletedAt", undefined)
-                    .gte("normalizedSlug", normalizedQuery)
-                    .lt("normalizedSlug", upperBound),
-                ),
-        MAX_DIRECT_SKILL_SEARCH_CANDIDATES,
-      ),
-      collectDirectCandidates(
-        () =>
-          args.nonSuspiciousOnly
-            ? ctx.db
-                .query("skillSearchDigest")
-                .withIndex("by_nonsuspicious_normalized_display_name", (q) =>
-                  q
-                    .eq("softDeletedAt", undefined)
-                    .eq("isSuspicious", false)
-                    .gte("normalizedDisplayName", normalizedQuery)
-                    .lt("normalizedDisplayName", upperBound),
-                )
-            : ctx.db
-                .query("skillSearchDigest")
-                .withIndex("by_active_normalized_display_name", (q) =>
-                  q
-                    .eq("softDeletedAt", undefined)
-                    .gte("normalizedDisplayName", normalizedQuery)
-                    .lt("normalizedDisplayName", upperBound),
-                ),
-        MAX_DIRECT_SKILL_SEARCH_CANDIDATES,
-      ),
+      collectPrefixCandidates("slug", normalizedQuery, upperBound),
+      collectPrefixCandidates("display_name", normalizedQuery, upperBound),
       firstTokenUpperBound
-        ? collectDirectCandidates(
-            () =>
-              args.nonSuspiciousOnly
-                ? ctx.db
-                    .query("skillSearchDigest")
-                    .withIndex("by_nonsuspicious_normalized_slug_first_token", (q) =>
-                      q
-                        .eq("softDeletedAt", undefined)
-                        .eq("isSuspicious", false)
-                        .gte("normalizedSlugFirstToken", firstToken)
-                        .lt("normalizedSlugFirstToken", firstTokenUpperBound),
-                    )
-                : ctx.db
-                    .query("skillSearchDigest")
-                    .withIndex("by_active_normalized_slug_first_token", (q) =>
-                      q
-                        .eq("softDeletedAt", undefined)
-                        .gte("normalizedSlugFirstToken", firstToken)
-                        .lt("normalizedSlugFirstToken", firstTokenUpperBound),
-                    ),
-            MAX_DIRECT_SKILL_SEARCH_CANDIDATES,
-          )
+        ? collectPrefixCandidates("slug_first_token", firstToken, firstTokenUpperBound)
         : Promise.resolve([]),
       firstTokenUpperBound
-        ? collectDirectCandidates(
-            () =>
-              args.nonSuspiciousOnly
-                ? ctx.db
-                    .query("skillSearchDigest")
-                    .withIndex("by_nonsuspicious_normalized_display_name_first_token", (q) =>
-                      q
-                        .eq("softDeletedAt", undefined)
-                        .eq("isSuspicious", false)
-                        .gte("normalizedDisplayNameFirstToken", firstToken)
-                        .lt("normalizedDisplayNameFirstToken", firstTokenUpperBound),
-                    )
-                : ctx.db
-                    .query("skillSearchDigest")
-                    .withIndex("by_active_normalized_display_name_first_token", (q) =>
-                      q
-                        .eq("softDeletedAt", undefined)
-                        .gte("normalizedDisplayNameFirstToken", firstToken)
-                        .lt("normalizedDisplayNameFirstToken", firstTokenUpperBound),
-                    ),
-            MAX_DIRECT_SKILL_SEARCH_CANDIDATES,
-          )
+        ? collectPrefixCandidates("display_name_first_token", firstToken, firstTokenUpperBound)
         : Promise.resolve([]),
       // Full-text search on displayName — matches any token at any position.
       // Resolves Bug (non-first-token undiscoverable) by leveraging the
@@ -1859,19 +1616,18 @@ export const directPrefixSkillMatches = internalQuery({
       .filter(passesAllQueryTokens);
     if (digests.length === 0) return [];
 
-    const getOwnerInfo = makeOwnerInfoGetter(ctx);
     const entries = await Promise.all(
       digests.map(async (digest): Promise<SkillSearchEntry | null> => {
         const skill = digestToHydratableSkill(digest);
         if (args.nonSuspiciousOnly && isSkillSuspicious(skill)) return null;
         if (args.highlightedOnly && !isSkillHighlighted(skill)) return null;
-        if (!matchesNativeSearchEligibility(skill, args)) return null;
+        if (!matchesCreatedAfter(skill, args.createdAfter)) return null;
         if (!matchesCatalogFilters(skill, categorySlug, topic)) return null;
         if (!(await hasResolvablePublicBrowseVersionFromState(ctx, skill, digest.publicVersion))) {
           return null;
         }
-        const preResolved = digestToOwnerInfo(digest);
-        const resolved = await getOwnerInfo(skill.ownerUserId, skill.ownerPublisherId, preResolved);
+        const resolved = await getOwnerInfo(skill, digest);
+        if (args.officialOnly && !isEffectivelyOfficialSkill(skill, resolved.owner)) return null;
         const publicSkill = toPublicSearchSkill(skill);
         if (!publicSkill || !resolved.owner) return null;
         return {
@@ -1927,11 +1683,11 @@ export const hydrateResults = internalQuery({
         if (!skill || skill.softDeletedAt) return null;
         if (args.nonSuspiciousOnly && isSkillSuspicious(skill)) return null;
         if (!matchesCatalogFilters(skill, categorySlug, topic)) return null;
-        if (!matchesNativeSearchEligibility(skill, args)) return null;
+        if (!matchesCreatedAfter(skill, args.createdAfter)) return null;
         // Use pre-resolved owner from digest to avoid reading the users table.
         // Fall back to live lookup when digest owner is null (deactivated/deleted user).
-        const preResolved = digest ? digestToOwnerInfo(digest) : null;
-        const resolved = await getOwnerInfo(skill.ownerUserId, skill.ownerPublisherId, preResolved);
+        const resolved = await getOwnerInfo(skill, digest);
+        if (args.officialOnly && !isEffectivelyOfficialSkill(skill, resolved.owner)) return null;
         if (!resolved.owner) return null;
         if (
           !(await hasResolvablePublicBrowseVersionFromState(
@@ -1979,12 +1735,9 @@ async function lexicalFallbackSkillsImpl(
   const scanLimit = limit;
   const seenSkillIds = new Set<Id<"skills">>();
   const candidates: HydratableSkill[] = [];
-  // Keep digest rows around so we can resolve owner info without hitting users table.
-  const preResolvedOwners = new Map<
-    Id<"skills">,
-    { ownerHandle: string | null; owner: PublicPublisher | null }
-  >();
-  const publicVersions = new Map<Id<"skills">, Doc<"skillSearchDigest">["publicVersion"]>();
+  const getOwnerInfo = makeOwnerInfoGetter(ctx);
+  const selectEligible = makeDigestCandidateSelector(args.officialOnly, getOwnerInfo);
+  const digestBySkill = new Map<Id<"skills">, Doc<"skillSearchDigest">>();
 
   // Exact slug matches via the skills table. Slugs are unique per publisher,
   // so this read must tolerate multiple rows for the same global slug.
@@ -2002,7 +1755,7 @@ async function lexicalFallbackSkillsImpl(
         !shouldExcludeSkillFromPublicBrowse(exactSlugSkill) &&
         (!args.nonSuspiciousOnly || !isSkillSuspicious(exactSlugSkill)) &&
         (!args.excludePendingScan || exactSlugSkill.githubScanStatus !== "pending") &&
-        matchesNativeSearchEligibility(exactSlugSkill, args) &&
+        matchesCreatedAfter(exactSlugSkill, args.createdAfter) &&
         matchesCatalogFilters(exactSlugSkill, categorySlug, topic)
       ) {
         seenSkillIds.add(exactSlugSkill._id);
@@ -2053,7 +1806,7 @@ async function lexicalFallbackSkillsImpl(
       !shouldExcludeSkillFromPublicBrowse(skill) &&
       (!args.highlightedOnly || isSkillHighlighted(skill)) &&
       (!args.excludePendingScan || skill.githubScanStatus !== "pending") &&
-      matchesNativeSearchEligibility(skill, args) &&
+      matchesCreatedAfter(skill, args.createdAfter) &&
       matchesCatalogFilters(skill, categorySlug, topic) &&
       matchesExactTokens(args.queryTokens, [
         skill.displayName,
@@ -2071,6 +1824,7 @@ async function lexicalFallbackSkillsImpl(
         limit: scanLimit,
         scanLimit: filteredScanLimit,
         matches: matchesFallbackRecallFilters,
+        selectEligible,
       },
       sharedReads?.updated,
     ),
@@ -2080,6 +1834,7 @@ async function lexicalFallbackSkillsImpl(
         limit: scanLimit,
         scanLimit: filteredScanLimit,
         matches: matchesFallbackRecallFilters,
+        selectEligible,
       },
       sharedReads?.created,
     ),
@@ -2091,14 +1846,10 @@ async function lexicalFallbackSkillsImpl(
       const skill = digestToHydratableSkill(digest);
       if (args.nonSuspiciousOnly && isSkillSuspicious(skill)) continue;
       if (args.excludePendingScan && skill.githubScanStatus === "pending") continue;
-      if (!matchesNativeSearchEligibility(skill, args)) continue;
       if (!matchesCatalogFilters(skill, categorySlug, topic)) continue;
       seenSkillIds.add(digest.skillId);
       candidates.push(skill);
-      // Pre-resolve owner from digest to avoid users table reads.
-      const ownerInfo = digestToOwnerInfo(digest);
-      if (ownerInfo) preResolvedOwners.set(digest.skillId, ownerInfo);
-      publicVersions.set(digest.skillId, digest.publicVersion);
+      digestBySkill.set(skill._id, digest);
     }
   };
   addDigestCandidates(recentByUpdated);
@@ -2115,17 +1866,15 @@ async function lexicalFallbackSkillsImpl(
   );
   if (matched.length === 0) return [];
 
-  const getOwnerInfo = makeOwnerInfoGetter(ctx);
-
   const resolveEntry = async (skill: HydratableSkill): Promise<SkillSearchEntry | null> => {
-    const preResolved = preResolvedOwners.get(skill._id);
-    const resolved = await getOwnerInfo(skill.ownerUserId, skill.ownerPublisherId, preResolved);
+    const digest = digestBySkill.get(skill._id);
+    const resolved = await getOwnerInfo(skill, digest);
     if (!resolved.owner) return null;
     if (
       !(await hasResolvablePublicBrowseVersionFromState(
         ctx,
         { ...skill, _id: skill._id },
-        publicVersions.get(skill._id),
+        digest?.publicVersion,
       ))
     )
       return null;
@@ -2156,7 +1905,7 @@ async function lexicalFallbackSkillsImpl(
   const filtered = validEntries.filter(
     (entry) =>
       (!args.highlightedOnly || isSkillHighlighted(entry.skill)) &&
-      matchesNativeSearchEligibility(entry.skill, args),
+      matchesNativeSearchEligibility(entry, args),
   );
   return filtered.slice(0, limit);
 }

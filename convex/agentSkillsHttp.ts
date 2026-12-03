@@ -10,6 +10,7 @@ import {
 } from "./lib/agentSkillsDiscovery";
 import { fetchGitHubZipBytes, stripGitHubZipRoot } from "./lib/githubImport";
 import { computeGitHubSkillFolderContentHash } from "./lib/githubSkillSync";
+import { sha256Hex } from "./lib/hash";
 import {
   buildSkillInstallResolution,
   type InstallResolverSkill,
@@ -333,10 +334,7 @@ async function buildArchive(ctx: AgentSkillsCtx, resolved: ResolvedSkill) {
       }
       entries[file.path] = new Uint8Array(await blob.arrayBuffer());
     }
-    return {
-      ok: true as const,
-      archive: buildNormalizedAgentSkillArchive(entries),
-    };
+    return skillArchiveResult(entries);
   }
 
   const github = resolved.resolution.github;
@@ -363,10 +361,28 @@ async function buildArchive(ctx: AgentSkillsCtx, resolved: ResolvedSkill) {
       message: "GitHub skill archive no longer matches its pinned content hash",
     };
   }
-  return {
-    ok: true as const,
-    archive: buildNormalizedAgentSkillArchive(entries, github.path),
-  };
+  return skillArchiveResult(entries, github.path);
+}
+
+function skillArchiveResult(entries: Record<string, Uint8Array>, rootPath?: string) {
+  try {
+    return {
+      ok: true as const,
+      archive: rootPath
+        ? buildNormalizedAgentSkillArchive(entries, rootPath)
+        : buildNormalizedAgentSkillArchive(entries),
+    };
+  } catch (error) {
+    if (error instanceof Error && error.message === "Skill archive is missing SKILL.md") {
+      return {
+        ok: false as const,
+        status: 422,
+        message:
+          "Skill archive is missing SKILL.md. Ask the publisher to publish a version containing SKILL.md.",
+      };
+    }
+    throw error;
+  }
 }
 
 type ArchivePin =
@@ -385,13 +401,6 @@ function parseArchivePin(request: Request): ArchivePin | null {
     return { kind: "github", commit, contentHash };
   }
   return null;
-}
-
-async function sha256Hex(bytes: Uint8Array) {
-  const digest = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes));
-  return Array.from(new Uint8Array(digest))
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
 }
 
 function text(message: string, status: number) {

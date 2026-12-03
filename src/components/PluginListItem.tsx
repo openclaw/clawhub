@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { isPluginCategorySlug } from "clawhub-schema/catalogMetadata";
 import { Download } from "lucide-react";
 import { emitAnalytics, publicAnalyticsContentId } from "../lib/analyticsEvents";
+import { hasOfficialBadge } from "../lib/badges";
 import { BrowseCategoryIcon } from "../lib/browseCategoryIcons";
 import { getPluginCategoryBySlug } from "../lib/categories";
 import { formatCompactStat } from "../lib/numberFormat";
@@ -17,13 +18,20 @@ import { OfficialBadge } from "./OfficialBadge";
 import { ThemePreviewWindow } from "./ThemePreviewWindow";
 
 type PluginListItemProps = {
-  item: PackageListItem;
+  item: PackageListItem | PackageListItem<"template">;
   variant?: "list" | "card";
   href?: string;
+  /** Templates share this row layout but are not plugins; callers pass their own `href`. */
+  itemKind?: "plugin" | "template";
   showOfficialBadge?: boolean;
 };
 
-function getPluginTaxonomyDisplay(item: PackageListItem) {
+const ITEM_KIND_COPY = {
+  plugin: { label: "Plugin", fallbackSummary: "Plugin package for agent workflows." },
+  template: { label: "Template", fallbackSummary: "Agent template." },
+} as const;
+
+function getPluginTaxonomyDisplay(item: PluginListItemProps["item"]) {
   const topics = (item.topics ?? []).filter((topic) => topic.trim());
   if (topics.length > 0) return { labels: topics, ariaLabel: "Topics" };
 
@@ -33,7 +41,7 @@ function getPluginTaxonomyDisplay(item: PackageListItem) {
   return { labels: categories, ariaLabel: "Categories" };
 }
 
-function getPluginCategories(item: PackageListItem) {
+function getPluginCategories(item: PluginListItemProps["item"]) {
   return (item.categories ?? []).flatMap((slug) => {
     if (!isPluginCategorySlug(slug)) return [];
     const category = getPluginCategoryBySlug(slug);
@@ -45,17 +53,21 @@ export function PluginListItem({
   item,
   variant = "list",
   href,
+  itemKind = "plugin",
   showOfficialBadge = true,
 }: PluginListItemProps) {
-  const isOfficial = item.isOfficial || item.ownerOfficial === true;
+  const kindCopy = ITEM_KIND_COPY[itemKind];
+  const isOfficial = hasOfficialBadge(item.isOfficial, item.ownerOfficial);
   const downloads = formatCompactStat(item.stats?.downloads ?? 0);
-  const taxonomy = getPluginTaxonomyDisplay(item);
-  const categories = getPluginCategories(item);
+  const taxonomy = itemKind === "plugin" ? getPluginTaxonomyDisplay(item) : null;
+  const categories = itemKind === "plugin" ? getPluginCategories(item) : [];
   const primaryCategory = categories[0] ?? null;
   const pluginHref = href ?? buildPluginDetailHref(item.name, { ownerHandle: item.ownerHandle });
   const displayName = presentationTitle(item.displayName, item.name);
   const siteMode = useSiteThemeMode();
   const recordSelection = () => {
+    // Plugin selection analytics identify plugin packages only.
+    if (itemKind !== "plugin") return;
     if (item.channel === "official" || item.channel === "community")
       emitAnalytics("select_content", {
         content_type: "plugin",
@@ -104,16 +116,14 @@ export function PluginListItem({
           to={pluginHref}
           onClick={recordSelection}
           className="plugin-detail-link"
-          aria-label={`Plugin: ${displayName}`}
+          aria-label={`${kindCopy.label}: ${displayName}`}
         />
         <div className="skill-card-header">
           <MarketplaceIcon
-            kind="plugin"
+            kind={itemKind}
             label={displayName}
             imageUrl={item.icon}
             rasterAssetUrl={item.iconAssetUrl}
-            publisherImageUrl={item.ownerImage}
-            categorySlug={primaryCategory?.slug}
             size="md"
           />
           <div className="skill-card-identity">
@@ -129,11 +139,11 @@ export function PluginListItem({
           </div>
         </div>
         <p className="skill-card-summary plugin-summary">
-          <InlineMarkdownSummary>
-            {item.summary ?? "Plugin package for agent workflows."}
-          </InlineMarkdownSummary>
+          <InlineMarkdownSummary>{item.summary ?? kindCopy.fallbackSummary}</InlineMarkdownSummary>
         </p>
-        <CatalogTopicList topics={taxonomy.labels} limit={2} ariaLabel={taxonomy.ariaLabel} />
+        {taxonomy ? (
+          <CatalogTopicList topics={taxonomy.labels} limit={2} ariaLabel={taxonomy.ariaLabel} />
+        ) : null}
         <div className="skill-card-footer">
           <div className="skill-card-bottom-row">
             <div className="skill-card-bottom-meta">
@@ -165,15 +175,13 @@ export function PluginListItem({
         to={pluginHref}
         onClick={recordSelection}
         className="plugin-detail-link"
-        aria-label={`Plugin: ${displayName}`}
+        aria-label={`${kindCopy.label}: ${displayName}`}
       />
       <MarketplaceIcon
-        kind="plugin"
+        kind={itemKind}
         label={displayName}
         imageUrl={item.icon}
         rasterAssetUrl={item.iconAssetUrl}
-        publisherImageUrl={item.ownerImage}
-        categorySlug={primaryCategory?.slug}
       />
       <div className="skill-list-item-body">
         <div className="skill-list-item-main">
@@ -186,12 +194,12 @@ export function PluginListItem({
             ) : null}
           </span>
           {showOfficialBadge && isOfficial ? <OfficialBadge /> : null}
-          <CatalogTopicList topics={taxonomy.labels} limit={2} ariaLabel={taxonomy.ariaLabel} />
+          {taxonomy ? (
+            <CatalogTopicList topics={taxonomy.labels} limit={2} ariaLabel={taxonomy.ariaLabel} />
+          ) : null}
         </div>
         <p className="skill-list-item-summary plugin-summary">
-          <InlineMarkdownSummary>
-            {item.summary ?? "Plugin package for agent workflows."}
-          </InlineMarkdownSummary>
+          <InlineMarkdownSummary>{item.summary ?? kindCopy.fallbackSummary}</InlineMarkdownSummary>
         </p>
       </div>
       <div className="skill-list-item-meta">

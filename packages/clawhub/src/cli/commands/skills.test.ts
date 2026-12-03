@@ -2,6 +2,7 @@
 
 import * as fsPromises from "node:fs/promises";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { makeApiSkill } from "../../../test/apiFixtures.js";
 import {
   createAuthTokenModuleMocks,
   createHttpModuleMocks,
@@ -9,6 +10,7 @@ import {
   createUiModuleMocks,
   makeGlobalOpts as makeOpts,
 } from "../../../test/cliCommandTestKit.js";
+import { buildGitHubFolderContentHash } from "../../fileInventory.js";
 import { ApiRoutes, LegacyApiRoutes } from "../../schema/index.js";
 import * as skillStore from "../../skills.js";
 
@@ -533,7 +535,7 @@ describe("cmdUpdate", () => {
     const previousCommit = "a".repeat(40);
     const nextCommit = "b".repeat(40);
     const installedFiles = [{ path: "SKILL.md", sha256: "c".repeat(64), size: 1 }];
-    const contentHash = skillStore.buildGitHubFolderContentHash(installedFiles);
+    const contentHash = buildGitHubFolderContentHash(installedFiles);
     mockGetOptionalAuthToken.mockResolvedValue("tkn");
     mockApiRequest
       .mockResolvedValueOnce({
@@ -661,7 +663,7 @@ describe("cmdUpdate", () => {
     const previousCommit = "a".repeat(40);
     const nextCommit = "b".repeat(40);
     const installedFiles = [{ path: "SKILL.md", sha256: "c".repeat(64), size: 1 }];
-    const contentHash = skillStore.buildGitHubFolderContentHash(installedFiles);
+    const contentHash = buildGitHubFolderContentHash(installedFiles);
     mockGetOptionalAuthToken.mockResolvedValue("tkn");
     mockApiRequest
       .mockResolvedValueOnce({
@@ -798,7 +800,7 @@ describe("cmdUpdate", () => {
     const sourceRef = "skills-sh:patrick-erichsen/skills/html";
     const commit = "a".repeat(40);
     const installedFiles = [{ path: "SKILL.md", sha256: "c".repeat(64), size: 1 }];
-    const contentHash = skillStore.buildGitHubFolderContentHash(installedFiles);
+    const contentHash = buildGitHubFolderContentHash(installedFiles);
     mockGetOptionalAuthToken.mockResolvedValue("tkn");
     mockApiRequest.mockResolvedValueOnce({
       ok: true,
@@ -1064,15 +1066,7 @@ describe("cmdUpdate", () => {
 
   it("uses stored owner handle when updating an owner-qualified install", async () => {
     mockApiRequest.mockResolvedValue({
-      skill: {
-        slug: "demo",
-        displayName: "Demo",
-        summary: null,
-        tags: {},
-        stats: {},
-        createdAt: 0,
-        updatedAt: 0,
-      },
+      skill: makeApiSkill(),
       latestVersion: { version: "2.0.0" },
       owner: { handle: "openclaw" },
       moderation: null,
@@ -1114,15 +1108,7 @@ describe("cmdUpdate", () => {
 
   it("updates owner-qualified lock entries in their owner-scoped directory", async () => {
     mockApiRequest.mockResolvedValue({
-      skill: {
-        slug: "demo",
-        displayName: "Demo",
-        summary: null,
-        tags: {},
-        stats: {},
-        createdAt: 0,
-        updatedAt: 0,
-      },
+      skill: makeApiSkill(),
       latestVersion: { version: "2.0.0" },
       owner: { handle: "alice" },
       moderation: null,
@@ -1563,15 +1549,7 @@ describe("cmdUpdate", () => {
 
   it("writes identical installedAt to origin and lockfile on update", async () => {
     mockApiRequest.mockResolvedValue({
-      skill: {
-        slug: "demo",
-        displayName: "Demo",
-        summary: null,
-        tags: {},
-        stats: {},
-        createdAt: 0,
-        updatedAt: 0,
-      },
+      skill: makeApiSkill(),
       latestVersion: { version: "2.0.0" },
       owner: null,
       moderation: null,
@@ -1670,6 +1648,38 @@ describe("cmdUpdate", () => {
     const writeOrder = vi.mocked(writeLockfile).mock.invocationCallOrder[0];
     const secondRequestOrder = mockApiRequest.mock.invocationCallOrder[1];
     expect(writeOrder).toBeLessThan(secondRequestOrder);
+  });
+
+  it("does not advance past a failed lockfile write during update --all", async () => {
+    mockApiRequest.mockResolvedValue({
+      latestVersion: { version: "2.0.0" },
+      moderation: null,
+    });
+    mockDownloadZip.mockResolvedValue(new Uint8Array([1, 2, 3]));
+    vi.mocked(readLockfile).mockResolvedValue({
+      version: 1,
+      skills: {
+        first: { version: "1.0.0", installedAt: 111 },
+        second: { version: "1.0.0", installedAt: 222 },
+      },
+    });
+    const writeError = new Error("Lockfile write failed");
+    vi.mocked(writeLockfile).mockRejectedValueOnce(writeError);
+
+    await expect(cmdUpdate(makeOpts(), undefined, { all: true }, false)).rejects.toBe(writeError);
+
+    expect(writeLockfile).toHaveBeenCalledExactlyOnceWith("/work", {
+      version: 1,
+      skills: {
+        first: { version: "2.0.0", installedAt: expect.any(Number) },
+        second: { version: "1.0.0", installedAt: 222 },
+      },
+    });
+    expect(writeSkillOrigin).toHaveBeenCalledOnce();
+    expect(mockApiRequest).toHaveBeenCalledOnce();
+    expect(mockDownloadZip).toHaveBeenCalledOnce();
+    expect(mockSpinner.succeed).not.toHaveBeenCalled();
+    expect(mockSpinner.fail).toHaveBeenCalledExactlyOnceWith("Lockfile write failed");
   });
 });
 
@@ -1826,7 +1836,7 @@ describe("cmdInstall", () => {
     const sourceRef = "skills-sh:patrick-erichsen/skills/html";
     const commit = "a".repeat(40);
     const installedFiles = [{ path: "SKILL.md", sha256: "b".repeat(64), size: 1 }];
-    const contentHash = skillStore.buildGitHubFolderContentHash(installedFiles);
+    const contentHash = buildGitHubFolderContentHash(installedFiles);
     mockGetOptionalAuthToken.mockResolvedValue("tkn");
     mockApiRequest
       .mockResolvedValueOnce({
@@ -2039,7 +2049,7 @@ describe("cmdInstall", () => {
     const sourceRef = "skills-sh:patrick-erichsen/skills/html";
     const commit = "a".repeat(40);
     const installedFiles = [{ path: "SKILL.md", sha256: "b".repeat(64), size: 1 }];
-    const contentHash = skillStore.buildGitHubFolderContentHash(installedFiles);
+    const contentHash = buildGitHubFolderContentHash(installedFiles);
     mockGetOptionalAuthToken.mockResolvedValue("tkn");
     mockApiRequest
       .mockResolvedValueOnce({
@@ -2269,15 +2279,7 @@ describe("cmdInstall", () => {
     mockApiRequest.mockImplementation(async (_registry, args) => {
       if (args.path === LegacyApiRoutes.cliTelemetryInstall) return { ok: true };
       return {
-        skill: {
-          slug: "demo",
-          displayName: "Demo",
-          summary: null,
-          tags: {},
-          stats: {},
-          createdAt: 0,
-          updatedAt: 0,
-        },
+        skill: makeApiSkill(),
         latestVersion: { version: "1.0.0" },
         owner: null,
         moderation: null,
@@ -2318,15 +2320,7 @@ describe("cmdInstall", () => {
     mockApiRequest.mockImplementation(async (_registry, args) => {
       if (args.path === LegacyApiRoutes.cliTelemetryInstall) throw new Error("telemetry down");
       return {
-        skill: {
-          slug: "demo",
-          displayName: "Demo",
-          summary: null,
-          tags: {},
-          stats: {},
-          createdAt: 0,
-          updatedAt: 0,
-        },
+        skill: makeApiSkill(),
         latestVersion: { version: "1.0.0" },
         owner: null,
         moderation: null,
@@ -2349,15 +2343,10 @@ describe("cmdInstall", () => {
     mockGetOptionalAuthToken.mockResolvedValue("tkn");
     mockApiRequest
       .mockResolvedValueOnce({
-        skill: {
+        skill: makeApiSkill({
           slug: "aiq-deploy",
           displayName: "AIQ Deploy",
-          summary: null,
-          tags: {},
-          stats: {},
-          createdAt: 0,
-          updatedAt: 0,
-        },
+        }),
         latestVersion: null,
         owner: null,
         moderation: null,
@@ -2428,15 +2417,10 @@ describe("cmdInstall", () => {
     mockGetOptionalAuthToken.mockResolvedValue("tkn");
     mockApiRequest
       .mockResolvedValueOnce({
-        skill: {
+        skill: makeApiSkill({
           slug: "aiq-deploy",
           displayName: "AIQ Deploy",
-          summary: null,
-          tags: {},
-          stats: {},
-          createdAt: 0,
-          updatedAt: 0,
-        },
+        }),
         latestVersion: null,
         owner: null,
         moderation: null,
@@ -2472,15 +2456,7 @@ describe("cmdInstall", () => {
   it("installs owner-qualified skill refs using owner-scoped API requests", async () => {
     mockGetOptionalAuthToken.mockResolvedValue("tkn");
     mockApiRequest.mockResolvedValue({
-      skill: {
-        slug: "demo",
-        displayName: "Demo",
-        summary: null,
-        tags: {},
-        stats: {},
-        createdAt: 0,
-        updatedAt: 0,
-      },
+      skill: makeApiSkill(),
       latestVersion: { version: "1.0.0" },
       owner: { handle: "openclaw" },
       moderation: null,
@@ -2550,15 +2526,7 @@ describe("cmdInstall", () => {
     mockApiRequest.mockImplementation(async (_registry, args) => {
       const ownerHandle = args.url ? new URL(args.url).searchParams.get("ownerHandle") : null;
       return {
-        skill: {
-          slug: "demo",
-          displayName: "Demo",
-          summary: null,
-          tags: {},
-          stats: {},
-          createdAt: 0,
-          updatedAt: 0,
-        },
+        skill: makeApiSkill(),
         latestVersion: { version: ownerHandle === "alice" ? "1.0.0" : "2.0.0" },
         owner: { handle: ownerHandle },
         moderation: null,
@@ -2593,15 +2561,7 @@ describe("cmdInstall", () => {
   it("keeps the requested owner namespace when installing through an owner alias", async () => {
     mockGetOptionalAuthToken.mockResolvedValue("tkn");
     mockApiRequest.mockResolvedValue({
-      skill: {
-        slug: "demo",
-        displayName: "Demo",
-        summary: null,
-        tags: {},
-        stats: {},
-        createdAt: 0,
-        updatedAt: 0,
-      },
+      skill: makeApiSkill(),
       latestVersion: { version: "1.0.0" },
       owner: { handle: "target" },
       moderation: null,
@@ -2647,15 +2607,7 @@ describe("cmdInstall", () => {
   it("uses the resolved slug when an unqualified alias resolves to an owner-scoped skill", async () => {
     mockGetOptionalAuthToken.mockResolvedValue("tkn");
     mockApiRequest.mockResolvedValue({
-      skill: {
-        slug: "demo",
-        displayName: "Demo",
-        summary: null,
-        tags: {},
-        stats: {},
-        createdAt: 0,
-        updatedAt: 0,
-      },
+      skill: makeApiSkill(),
       latestVersion: { version: "1.0.0" },
       owner: { handle: "target" },
       moderation: null,
@@ -2701,15 +2653,7 @@ describe("cmdInstall", () => {
   it("does not rm local directory when skill is malware-blocked (--force)", async () => {
     vi.mocked(stat).mockResolvedValue({} as unknown as Awaited<ReturnType<typeof stat>>); // target exists
     mockApiRequest.mockResolvedValue({
-      skill: {
-        slug: "demo",
-        displayName: "Demo",
-        summary: null,
-        tags: {},
-        stats: {},
-        createdAt: 0,
-        updatedAt: 0,
-      },
+      skill: makeApiSkill(),
       latestVersion: { version: "1.0.0" },
       owner: null,
       moderation: { isMalwareBlocked: true, isSuspicious: false },
@@ -2732,15 +2676,7 @@ describe("cmdInstall", () => {
   it("keeps the installed directory when force reinstall download fails", async () => {
     vi.mocked(stat).mockResolvedValue({} as unknown as Awaited<ReturnType<typeof stat>>);
     mockApiRequest.mockResolvedValue({
-      skill: {
-        slug: "demo",
-        displayName: "Demo",
-        summary: null,
-        tags: {},
-        stats: {},
-        createdAt: 0,
-        updatedAt: 0,
-      },
+      skill: makeApiSkill(),
       latestVersion: { version: "1.0.0" },
       owner: null,
       moderation: null,
@@ -2769,15 +2705,7 @@ describe("cmdInstall", () => {
     vi.mocked(stat).mockResolvedValue({} as unknown as Awaited<ReturnType<typeof stat>>); // target exists
     mockApiRequest
       .mockResolvedValueOnce({
-        skill: {
-          slug: "demo",
-          displayName: "Demo",
-          summary: null,
-          tags: {},
-          stats: {},
-          createdAt: 0,
-          updatedAt: 0,
-        },
+        skill: makeApiSkill(),
         latestVersion: { version: "1.0.0" },
         owner: null,
         moderation: null,
@@ -2803,15 +2731,7 @@ describe("cmdInstall", () => {
     vi.mocked(stat).mockResolvedValue({} as unknown as Awaited<ReturnType<typeof stat>>); // target exists
     mockApiRequest
       .mockResolvedValueOnce({
-        skill: {
-          slug: "demo",
-          displayName: "Demo",
-          summary: null,
-          tags: {},
-          stats: {},
-          createdAt: 0,
-          updatedAt: 0,
-        },
+        skill: makeApiSkill(),
         latestVersion: { version: "1.0.0" },
         owner: null,
         moderation: null,
@@ -2854,15 +2774,7 @@ describe("cmdInstall", () => {
   it("stages replacement before swapping an existing install (--force)", async () => {
     vi.mocked(stat).mockResolvedValue({} as unknown as Awaited<ReturnType<typeof stat>>); // target exists
     mockApiRequest.mockResolvedValue({
-      skill: {
-        slug: "demo",
-        displayName: "Demo",
-        summary: null,
-        tags: {},
-        stats: {},
-        createdAt: 0,
-        updatedAt: 0,
-      },
+      skill: makeApiSkill(),
       latestVersion: { version: "1.0.0" },
       owner: null,
       moderation: null,
@@ -2899,15 +2811,7 @@ describe("cmdInstall", () => {
   it("keeps a finished --force swap when backup delete fails", async () => {
     vi.mocked(stat).mockResolvedValue({} as unknown as Awaited<ReturnType<typeof stat>>);
     mockApiRequest.mockResolvedValue({
-      skill: {
-        slug: "demo",
-        displayName: "Demo",
-        summary: null,
-        tags: {},
-        stats: {},
-        createdAt: 0,
-        updatedAt: 0,
-      },
+      skill: makeApiSkill(),
       latestVersion: { version: "1.0.0" },
       owner: null,
       moderation: null,
@@ -2939,15 +2843,7 @@ describe("cmdInstall", () => {
     mockApiRequest.mockImplementation(async (_registry, args) => {
       if (args.path === LegacyApiRoutes.cliTelemetryInstall) return { ok: true };
       return {
-        skill: {
-          slug: "demo",
-          displayName: "Demo",
-          summary: null,
-          tags: {},
-          stats: {},
-          createdAt: 0,
-          updatedAt: 0,
-        },
+        skill: makeApiSkill(),
         latestVersion: { version: "1.0.0" },
         owner: null,
         moderation: null,

@@ -1,6 +1,7 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internalMutation, mutation } from "./functions";
 import { requireUser } from "./lib/access";
+import { PORTAL_UPLOAD_TYPE_PREFIX } from "./lib/pluginPortalContract";
 
 const PACKAGE_PUBLISH_UPLOAD_TICKET_TTL_MS = 15 * 60_000;
 
@@ -136,7 +137,10 @@ export const consumePackagePublishUploadTicketInternal = internalMutation({
     }
 
     const metadata = await ctx.db.system.get("_storage", args.storageId);
-    if (!metadata) throw new Error("Package tarball upload no longer exists");
+    if (!metadata) throw new ConvexError("Package tarball upload no longer exists");
+    // Portal inputs expire; only their owner-bound portal ticket can claim them.
+    if (metadata.contentType?.startsWith(PORTAL_UPLOAD_TYPE_PREFIX))
+      throw new ConvexError("A portal archive requires its original portal upload ticket");
     if (metadata._creationTime < ticket.createdAt) {
       throw new Error("Package tarball upload must be created after its upload ticket");
     }

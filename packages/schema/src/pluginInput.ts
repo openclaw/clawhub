@@ -1,7 +1,8 @@
+// Match OpenClaw's detectBundleManifestFormat, independent of archive entry order.
 export const PLUGIN_BUNDLE_MANIFESTS = [
   { path: ".codex-plugin/plugin.json", format: "codex" },
-  { path: ".claude-plugin/plugin.json", format: "claude" },
   { path: ".cursor-plugin/plugin.json", format: "cursor" },
+  { path: ".claude-plugin/plugin.json", format: "claude" },
 ] as const;
 
 export function selectPluginManifest(input: {
@@ -9,7 +10,6 @@ export function selectPluginManifest(input: {
   paths: string[];
   bundleFormat?: string;
 }) {
-  const markers = PLUGIN_BUNDLE_MANIFESTS.filter((marker) => input.paths.includes(marker.path));
   if (input.family === "code-plugin") {
     if (input.bundleFormat !== undefined)
       throw new Error("Bundle format requires the bundle-plugin family");
@@ -21,10 +21,8 @@ export function selectPluginManifest(input: {
   if (input.family !== "bundle-plugin") {
     throw new Error("Unsupported plugin input family");
   }
-  if (markers.length !== 1) {
-    throw new Error("bundle-plugin requires exactly one supported bundle manifest");
-  }
-  const marker = markers[0];
+  const marker = PLUGIN_BUNDLE_MANIFESTS.find((candidate) => input.paths.includes(candidate.path));
+  if (!marker) throw new Error("bundle-plugin requires a supported bundle manifest");
   if (input.bundleFormat !== undefined && input.bundleFormat !== marker.format) {
     throw new Error("Claimed bundle format does not match the bundle manifest");
   }

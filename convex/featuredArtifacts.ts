@@ -1,16 +1,17 @@
-import { getPluginDiscoveryExclusion } from "clawhub-schema";
+import { getPluginDiscoveryExclusion } from "clawhub-schema/pluginCategories";
 import { v } from "convex/values";
+import { buildPluginDetailHref } from "../src/lib/pluginRoutes";
 import type { QueryCtx } from "./_generated/server";
 import { internalQuery } from "./functions";
 import { getSkillBadgeMap, isSkillHighlighted, isSkillOfficial } from "./lib/badges";
 import type { CurrentFeaturedArtifact } from "./lib/featuredIntelligence";
-import { isPublicSkillDoc } from "./lib/globalStats";
 import { buildSkillInstallResolution } from "./lib/installResolver";
 import { isOfficialPublisher } from "./lib/officialPublishers";
 import {
   getPackageDownloadSecurityBlock,
   resolvePackageReleaseScanStatus,
 } from "./lib/packageSecurity";
+import { readPackageForViewer, readPackageVersionForViewer } from "./lib/packageViewerRead";
 import {
   resolvePublicBrowseVersionForSkill,
   shouldExcludeSkillFromPublicBrowse,
@@ -20,21 +21,21 @@ import { searchArtifactKind } from "./lib/searchInsights";
 import type { SearchCurrentResult } from "./lib/searchInsights";
 import { normalizeSecurityScanStatus } from "./lib/securityScanPolicy";
 import { isPublicSkillVersionAvailableForSkill } from "./lib/skillFileAccess";
+import { isPublicSkillDoc } from "./lib/skillSafety";
 import { isPublicSkillsShMirrorDigest } from "./lib/skillsShMirrorPublic";
-import { readPackageForViewer, readPackageVersionForViewer } from "./packages";
 import { getSkillsShPublicCatalogEnabledHandler } from "./rolloutCapabilities";
 
 // Search and adoption readers share this current eligibility owner. Each batch is
 // a single read snapshot; none of these advisory reads changes Featured badges.
 export const readInternal = internalQuery({
-  args: { identities: v.array(v.string()) },
-  handler: async (ctx, { identities }): Promise<SearchCurrentResult[]> => {
+  args: { identities: v.array(v.string()), editorial: v.optional(v.literal(true)) },
+  handler: async (ctx, { identities, editorial }): Promise<SearchCurrentResult[]> => {
     if (identities.length > 100 || identities.some((id) => !id || id.length > 300))
       throw new Error("Maximum 100 bounded artifact identities");
     const results: SearchCurrentResult[] = [];
     for (const id of new Set(identities)) {
       const row = id.startsWith("plugin:")
-        ? await readPlugin(ctx, id)
+        ? await readPlugin(ctx, id, editorial ? "explicit-featured" : "automatic")
         : id.startsWith("clawhub:")
           ? await readSkill(ctx, id)
           : id.startsWith("skills-sh:")
@@ -46,7 +47,11 @@ export const readInternal = internalQuery({
   },
 });
 
-async function readPlugin(ctx: QueryCtx, id: string): Promise<SearchCurrentResult | null> {
+async function readPlugin(
+  ctx: QueryCtx,
+  id: string,
+  selection: "automatic" | "explicit-featured",
+): Promise<SearchCurrentResult | null> {
   const detail = await readPackageForViewer(ctx, { name: id.slice(7) });
   if (
     !detail ||
@@ -63,7 +68,7 @@ async function readPlugin(ctx: QueryCtx, id: string): Promise<SearchCurrentResul
     .withIndex("by_package_kind", (q) => q.eq("packageId", pkg._id).eq("kind", "highlighted"))
     .unique();
   const eligibilityReasons = [];
-  const discoveryExclusion = getPluginDiscoveryExclusion(pkg.categories);
+  const discoveryExclusion = getPluginDiscoveryExclusion(pkg.categories, selection);
   if (discoveryExclusion) eligibilityReasons.push(`discovery-excluded:${discoveryExclusion}`);
   if (!release) eligibilityReasons.push("no-public-version");
   else {
@@ -83,7 +88,7 @@ async function readPlugin(ctx: QueryCtx, id: string): Promise<SearchCurrentResul
     displayName: pkg.displayName.slice(0, 120),
     summary: pkg.summary?.slice(0, 500) ?? null,
     version: pkg.latestVersion ?? null,
-    url: `/plugins/${encodeURIComponent(pkg.name)}`,
+    url: buildPluginDetailHref(pkg.name, { ownerHandle: detail.owner?.handle }),
     isOfficial: pkg.isOfficial === true,
     isFeatured: Boolean(badge),
     eligibleForFeatured: eligibilityReasons.length === 0,
@@ -168,6 +173,7 @@ async function readExternal(ctx: QueryCtx, id: string): Promise<SearchCurrentRes
 // The complete current set is an independent input, not the intersection with
 // this week's top search or Trending results. Keep unavailable members visible
 // for an explicit removal decision instead of silently losing their membership.
+// Existing badges are reviewed for manual eligibility, not automatic ranking.
 export const readCurrentFeaturedInternal = internalQuery({
   args: { artifactKind: searchArtifactKind },
   handler: async (ctx, { artifactKind }): Promise<CurrentFeaturedArtifact[]> => {
@@ -191,7 +197,11 @@ export const readCurrentFeaturedInternal = internalQuery({
         : "skillId" in badge
           ? `clawhub:${badge.skillId}`
           : `package:${badge.packageId}`;
-      const artifact = pkg ? await readPlugin(ctx, id) : skill ? await readSkill(ctx, id) : null;
+      const artifact = pkg
+        ? await readPlugin(ctx, id, "explicit-featured")
+        : skill
+          ? await readSkill(ctx, id)
+          : null;
       rows.push({
         ...(artifact ?? {
           id,
@@ -201,7 +211,9 @@ export const readCurrentFeaturedInternal = internalQuery({
           summary: null,
           version: null,
           url: pkg
-            ? `/plugins/${encodeURIComponent(pkg.name)}`
+            ? buildPluginDetailHref(pkg.name, {
+                ownerHandle: (await getOwnerPublisher(ctx, pkg))?.handle,
+              })
             : `/management?view=${artifactKind === "plugin" ? "plugins" : "skills"}`,
           eligibleForFeatured: false,
           eligibilityReasons: ["no-public-version"],

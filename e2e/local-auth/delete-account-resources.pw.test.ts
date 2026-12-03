@@ -181,8 +181,8 @@ test("users can permanently delete their account and personal publisher resource
 
   await gotoUntilVisible(
     page,
-    `/plugins/${encodeURIComponent(packageName)}`,
-    page.getByText(packageDisplayName),
+    `/${fixture.handle}/plugins/${encodeURIComponent(packageName)}`,
+    page.getByRole("heading", { level: 1, name: packageDisplayName, exact: true }),
   );
 
   await page.goto("/settings?view=danger", { waitUntil: "domcontentloaded" });
@@ -254,7 +254,9 @@ test("users can permanently delete their account and personal publisher resource
   await expect(page.getByText("No plugins found")).toBeVisible();
   await expect(page.getByText(new RegExp(escapeRegExp(packageDisplayName)))).toHaveCount(0);
 
-  await page.goto(`/plugins/${encodeURIComponent(packageName)}`, { waitUntil: "domcontentloaded" });
+  await page.goto(`/${fixture.handle}/plugins/${encodeURIComponent(packageName)}`, {
+    waitUntil: "domcontentloaded",
+  });
   await waitForHydration(page);
   await expect(page.getByRole("heading", { name: "Plugin not found" })).toBeVisible();
   await expect(page.getByText(new RegExp(escapeRegExp(packageDisplayName)))).toHaveCount(0);

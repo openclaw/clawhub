@@ -2,6 +2,8 @@
 /* @vitest-environment edge-runtime */
 import { convexTest } from "convex-test";
 import { describe, expect, it } from "vitest";
+import { createActiveSkillSeedDefaults } from "../src/__tests__/helpers/activeSkillSeed";
+import { createPackageSeedDefaults } from "../src/__tests__/helpers/packageSeed";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 
@@ -24,31 +26,22 @@ async function fixture() {
     for (let i = 0; i < 17; i++) {
       const name = `workflow-${i}`;
       const packageId = await ctx.db.insert("packages", {
+        ...createPackageSeedDefaults(),
         name,
         normalizedName: name,
         displayName: name,
-        family: "code-plugin",
         ownerUserId: actorUserId,
         ownerPublisherId: publisherId,
-        channel: "community",
-        isOfficial: false,
         categories: ["developer-tools"],
-        tags: {},
         stats: { downloads: 1, installs: 1, stars: 0, versions: 1 },
-        createdAt: 1,
-        updatedAt: 1,
       });
       const skillId = await ctx.db.insert("skills", {
+        ...createActiveSkillSeedDefaults(),
         slug: name,
         displayName: name,
         ownerUserId: actorUserId,
         ownerPublisherId: publisherId,
-        tags: {},
-        badges: {},
-        moderationStatus: "active",
         stats: { comments: 0, downloads: 1, stars: 0, versions: 1 },
-        createdAt: 1,
-        updatedAt: 1,
       });
       items.push({ name, packageId, skillId });
     }
@@ -183,36 +176,50 @@ describe("Featured publication", () => {
     expect(counts).toEqual({ plugins: 17, skills: 16 });
   });
 
-  it("rejects excluded install purposes through UI and admin publication while allowing removal", async () => {
+  it("allows manual model badges but rejects agent runtimes through UI and admin writes", async () => {
     const { t, actorUserId, items } = await fixture();
     const staff = t.withIdentity({ subject: `${actorUserId}|test-session` });
-    for (const [index, category] of ["channels", "models", "agent-runtimes"].entries()) {
-      const item = items[index];
-      await t.run((ctx) => ctx.db.patch(item.packageId, { categories: [category] }));
-      await expect(
-        staff.mutation(api.packages.setBatch, { packageId: item.packageId, batch: "highlighted" }),
-      ).rejects.toThrow(/discovery/i);
-      await expect(
-        t.mutation(internal.packages.setPackageFeaturedForUserInternal, {
-          actorUserId,
-          name: item.name,
-          featured: true,
-        }),
-      ).rejects.toThrow(/discovery/i);
-      await t.run((ctx) =>
-        ctx.db.insert("packageBadges", {
-          packageId: item.packageId,
-          kind: "highlighted",
-          byUserId: actorUserId,
-          at: 1,
-        }),
-      );
-      await t.mutation(internal.packages.setPackageFeaturedForUserInternal, {
+    const [provider, item] = items;
+    await t.run(async (ctx) => {
+      await ctx.db.patch(provider.packageId, { categories: ["models"] });
+      await ctx.db.patch(item.packageId, { categories: ["agent-runtimes"] });
+    });
+    const manual = (featured: boolean) =>
+      t.mutation(internal.packages.setPackageFeaturedForUserInternal, {
+        actorUserId,
+        name: provider.name,
+        featured,
+      });
+    await manual(true);
+    expect(
+      await t.query(internal.featuredArtifacts.readCurrentFeaturedInternal, {
+        artifactKind: "plugin",
+      }),
+    ).toMatchObject([{ id: `plugin:${provider.name}`, eligibilityReasons: ["no-public-version"] }]);
+    await manual(false);
+    await expect(
+      staff.mutation(api.packages.setBatch, { packageId: item.packageId, batch: "highlighted" }),
+    ).rejects.toThrow(/discovery/i);
+    await expect(
+      t.mutation(internal.packages.setPackageFeaturedForUserInternal, {
         actorUserId,
         name: item.name,
-        featured: false,
-      });
-    }
+        featured: true,
+      }),
+    ).rejects.toThrow(/discovery/i);
+    await t.run((ctx) =>
+      ctx.db.insert("packageBadges", {
+        packageId: item.packageId,
+        kind: "highlighted",
+        byUserId: actorUserId,
+        at: 1,
+      }),
+    );
+    await t.mutation(internal.packages.setPackageFeaturedForUserInternal, {
+      actorUserId,
+      name: item.name,
+      featured: false,
+    });
     expect(await t.run((ctx) => ctx.db.query("packageBadges").collect())).toEqual([]);
   });
 

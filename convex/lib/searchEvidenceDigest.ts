@@ -12,6 +12,15 @@ type EvidenceRow = {
   classification: { intentKind: string; confidence: number; companyProductName?: string } | null;
 };
 type Catalog = MonthlySearchDigest["catalogs"]["plugins"];
+type InputRecommendation = Omit<MonthlySearchRecommendation, "adoption"> & {
+  adoption:
+    | MonthlySearchRecommendation["adoption"]
+    | {
+        source: "package-daily-downloads";
+        downloads30d: number;
+        downloads7d: number;
+      };
+};
 export type DigestCatalogInput = {
   totalSearches7d: number;
   sources7d: { "clawhub-web": number; "openclaw-control-ui": number };
@@ -25,12 +34,12 @@ export type DigestCatalogInput = {
   moverRows: EvidenceRow[];
   recommendations: {
     candidates: Omit<
-      MonthlySearchRecommendation,
+      InputRecommendation,
       "metadataCheckedAt" | "slot" | "selectionBasis" | "reason"
     >[];
     lineup: Omit<Catalog["lineup"], "changes"> & {
       proposed: Array<
-        Omit<MonthlySearchRecommendation, "metadataCheckedAt"> & {
+        Omit<InputRecommendation, "metadataCheckedAt"> & {
           change: "retain" | "add";
           emerging: boolean;
         }
@@ -209,6 +218,9 @@ export function buildSearchEvidenceDigest(input: {
             .filter((query) => query.searches7d >= 3 && representable(query.query, 256))
             .slice(0, 3) ?? [];
         const adoption = candidate.adoption;
+        if (adoption?.source === "package-daily-downloads") {
+          throw new Error("Weekly v4 requires install evidence until the receiver is upgraded");
+        }
         return {
           artifactKind: candidate.artifactKind,
           slot: candidate.slot,

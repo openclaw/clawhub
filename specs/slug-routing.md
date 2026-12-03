@@ -25,9 +25,8 @@ Publisher profiles:
 - Canonical page: `/<handle>`
 - Legacy compatibility pages: `/user/<handle>`, `/p/<handle>`, `/u/<handle>`,
   and `/orgs/<handle>` redirect to `/<handle>`
-- Existing publisher handles that predate an official OpenClaw alias remain
-  reachable at `/user/<handle>` so the alias can keep its canonical top-level
-  shortcut.
+- A bare `/<handle>` identifies a publisher. An extension alias or matching
+  skill name must not capture an existing publisher profile.
 
 Skills:
 
@@ -52,8 +51,7 @@ Plugins:
 - Encoded security compatibility page: `/plugins/%40scope%2Fname/security-audit`
 - Legacy scanner pages redirect to the corresponding plugin security audit page.
 
-Bare `/<handle>` routes are profile routes after static routes and official
-OpenClaw plugin aliases have won precedence.
+Bare `/<handle>` routes are profile routes after static routes have won precedence.
 
 Encoded compatibility routes are npm-style package-name routes. They redirect
 with `308` to the readable scoped route so the address bar shows
@@ -76,14 +74,12 @@ slug, package slug, and any user-facing plugin alias when they differ.
 
 For every official alias, these URLs redirect to the canonical plugin page:
 
-- `/<alias>`
 - `/openclaw/<alias>`
 - `/@openclaw/<alias>`
 
 Example:
 
 ```text
-/codex -> /openclaw/plugins/codex
 /openclaw/codex -> /openclaw/plugins/codex
 /@openclaw/codex -> /openclaw/plugins/codex
 ```
@@ -94,31 +90,35 @@ The effective precedence is:
 
 1. Static app routes win first, such as `/search`, `/settings`, `/plugins`, and
    `/api/...`.
-2. A top-level path matching an official OpenClaw extension alias redirects to
-   that plugin package.
-3. Any other top-level path may resolve as a publisher profile.
-4. Unknown top-level paths may still resolve through the historical skill slug
-   fallback and redirect to `/<owner>/skills/<slug>`.
-5. `/openclaw/<alias>` and `/@openclaw/<alias>` only resolve official OpenClaw
-   plugin aliases.
-6. Other `/:owner/:slug` paths are legacy skill routes and redirect to
-   `/:owner/skills/:slug`.
-7. `/:owner/:slug` with an unsupported `@scope` owner returns not found instead
-   of accidentally resolving a skill by slug.
-8. `/:owner/plugins/:slug` is the canonical publisher plugin route.
-9. `/plugins/@scope/name` and `/plugins/<name>` remain compatibility routes.
-   `/plugins/<name>` probes package candidates in this order: official OpenClaw
-   alias package, `@openclaw/<name>`, then the unscoped package name.
+2. A top-level path resolves a publisher profile or returns not found. It is
+   not an ownerless skill or plugin shortcut.
+3. `/openclaw/<alias>` and `/@openclaw/<alias>` support the historical OpenClaw
+   extension aliases.
+4. Other `/:owner/:slug` paths are legacy skill routes and redirect to
+   `/:owner/skills/:slug`. An unsupported `@scope` returns not found.
+5. `/:owner/plugins/:slug` is the canonical publisher plugin route. Explicit
+   scopes on `/plugins/@scope/name` and encoded equivalents remain explicit.
+6. Ownerless `/plugins/<name>` and `/packages/<name>` are official-only
+   shortcuts. Look for a public official plugin: check the mapped extension package,
+   `@openclaw/<name>`, the bare package name, then an exact manifest runtime ID.
+   Next check public official skills by exact slug, then historical skill alias.
+   If neither qualifies, return HTTP 404 without loading package details by
+   name. A community listing, even an exact match such as `deep-research`,
+   does not claim the shortcut. When an older Convex backend lacks the
+   resolver, return the same 404 rather than guessing. Other lookup errors
+   propagate. Detail, `/security-audit`, and `/security/:scanner` use the
+   same winner and preserve the query string (including pinned versions).
 
-This means official OpenClaw aliases are reserved before skills at the root.
-That is intentional: `https://clawhub.ai/codex` must show the official OpenClaw
-Codex plugin even if a skill named `codex` exists.
+Official-only resolution is a compatibility-link rule, not permission to rewrite a
+canonical publisher URL. A user who names the community publisher must still
+reach that publisher’s listing.
 
-Plugin manifest runtime ids do not determine these routes. Different publisher
-namespaces may distribute packages with the same runtime id. Explicit scoped
-package names keep resolving to their original publisher, while a known bare
-OpenClaw alias selects the canonical official package. Moving a bare alias does
-not rename a community manifest, rewrite its archives, or transfer its owner.
+A runtime ID is a lookup key, not proof of official status. The listing must
+be publicly visible and either explicitly endorsed or owned by an active Official
+organization. A personal publisher’s identity badge alone does not endorse its items.
+For example, `/plugins/meta` finds `@openclaw/meta-provider` by its `meta`
+runtime ID without changing which artifact a bare API or CLI request selects.
+No archive, ownership, or canonical publisher link changes.
 
 Publisher handle creation and rename paths reserve the full official alias set.
 This prevents new profiles from taking over those top-level plugin shortcuts.
@@ -126,14 +126,12 @@ This prevents new profiles from taking over those top-level plugin shortcuts.
 ## Collision policy
 
 Do not make every `/:owner/:slug` path a universal package route. Owners can
-have skills and plugins, and skill slugs are already unique in the skill
-registry. Package names have separate npm-like semantics. Publisher plugin
+have skills and plugins, and skill slugs are scoped to the publisher. Package names have separate npm-like semantics. Publisher plugin
 routes must include the `plugins` segment.
 
-Unknown top-level slugs still fall back to skill resolution. Unknown
-`@scope/name` owner routes return not found unless a dedicated package route
-handles them under `/:owner/plugins/...` or the legacy `/plugins/...`
-compatibility routes.
+Unknown top-level slugs return not found. Unknown `@scope/name` owner routes
+return not found unless a dedicated package route handles them under
+`/:owner/plugins/...` or the legacy `/plugins/...` compatibility routes.
 
 Skill write paths must reject platform and trust-signal namespace squatting.
 Exact route/brand/role words are reserved, and slugs that start or end with
@@ -174,7 +172,7 @@ When OpenClaw ships a new extension:
 
 The route tests should cover:
 
-- `/<alias>` redirects to `/openclaw/plugins/<package>`.
+- `/<handle>` remains a publisher route even when the handle matches an extension alias.
 - `/openclaw/<alias>` redirects to `/openclaw/plugins/<package>`.
 - `/@openclaw/<alias>` redirects to `/openclaw/plugins/<package>`.
 - `/plugins/%40openclaw%2F<package>` redirects to

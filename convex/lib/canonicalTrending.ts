@@ -143,14 +143,47 @@ type ExternalTrendingDigest = Pick<
   | "lastObservedAt"
 >;
 
+// Share native identity between materialization and serving: a rank snapshot may
+// outlive its publisher's Official grant or an ownership transfer.
+export function nativeTrendingIdentity(
+  digest: NativeTrendingDigest,
+  ownerHandle: string,
+  officialKind: "org" | "user" | null = null,
+) {
+  const canonicalUrl = `/${encodeURIComponent(ownerHandle)}/skills/${encodeURIComponent(digest.slug)}`;
+  return {
+    slug: digest.slug,
+    canonicalUrl,
+    links: { canonical: canonicalUrl, source: null },
+    publisher: {
+      kind: officialKind ?? digest.ownerKind ?? "user",
+      handle: ownerHandle,
+      displayName: digest.ownerDisplayName ?? digest.ownerName ?? ownerHandle,
+      image: digest.ownerImage ?? null,
+      official: officialKind !== null,
+    },
+    official: Boolean(digest.badges?.official) || officialKind === "org",
+    install: {
+      kind: digest.installKind === "github" ? ("github" as const) : ("clawhub" as const),
+      reference: `${ownerHandle}/${digest.slug}`,
+      sourceUrl: null,
+    },
+    sourceIdentity: {
+      id: String(digest.skillId),
+      owner: ownerHandle,
+      repo: null,
+      host: null,
+      lifetimeInstalls: digest.statsInstallsAllTime ?? digest.stats.installsAllTime ?? null,
+    },
+  };
+}
+
 export function buildNativeCanonicalTrendingCandidate(
   digest: NativeTrendingDigest,
   usage: { downloads: number; installs: number; bookmarks: number; updatedAt: number },
 ): CanonicalTrendingMaterializationCandidate | null {
   const ownerHandle = digest.ownerHandle?.trim();
   if (!ownerHandle || !isEnglishTrendingText(digest.displayName, digest.summary)) return null;
-  const official = Boolean(digest.badges?.official);
-  const canonicalUrl = `/${encodeURIComponent(ownerHandle)}/skills/${encodeURIComponent(digest.slug)}`;
   const identity = `clawhub:${String(digest.skillId)}`;
   const lifetimeInstalls = digest.statsInstallsAllTime ?? digest.stats.installsAllTime ?? null;
   return {
@@ -167,32 +200,10 @@ export function buildNativeCanonicalTrendingCandidate(
     card: {
       id: identity,
       source: "clawhub",
-      slug: digest.slug,
       displayName: digest.displayName,
       summary: digest.summary ?? null,
-      canonicalUrl,
-      links: { canonical: canonicalUrl, source: null },
-      publisher: {
-        kind: digest.ownerKind ?? "user",
-        handle: ownerHandle,
-        displayName: digest.ownerDisplayName ?? digest.ownerName ?? ownerHandle,
-        image: digest.ownerImage ?? null,
-        official,
-      },
-      official,
+      ...nativeTrendingIdentity(digest, ownerHandle),
       featured: Boolean(digest.badges?.highlighted),
-      install: {
-        kind: digest.installKind === "github" ? "github" : "clawhub",
-        reference: `${ownerHandle}/${digest.slug}`,
-        sourceUrl: null,
-      },
-      sourceIdentity: {
-        id: String(digest.skillId),
-        owner: ownerHandle,
-        repo: null,
-        host: null,
-        lifetimeInstalls,
-      },
       trust: {
         visibility: "public",
         installability: "installable",

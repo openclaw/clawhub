@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "../components/ui/tooltip";
 import type { CanonicalTrendingItem } from "../lib/trendingApi";
+import { makeCanonicalTrendingPage } from "./helpers/trending";
 
 const navigateMock = vi.fn();
 const convexQueryMock = vi.fn();
@@ -78,11 +79,11 @@ describe("HomeListingSection", () => {
     convexQueryMock.mockResolvedValue({ page: [], hasMore: false, nextCursor: null });
     convexActionMock.mockResolvedValue([]);
     fetchPluginCatalogMock.mockResolvedValue({ items: [], nextCursor: null });
-    fetchCanonicalTrendingPageMock.mockResolvedValue(canonicalPage([]));
+    fetchCanonicalTrendingPageMock.mockResolvedValue(makeCanonicalTrendingPage([]));
   });
 
   it("shows canonical Trending download totals without changing order", () => {
-    const first = makeTrending("first", "First Skill", 3, 9000, 71);
+    const first = { ...makeTrending("first", "First Skill", 3, 9000, 71), official: true };
     const second = makeTrending("second", "Second Skill", 17, 8000, 29);
     render(<HomeListingSection initialListing={initialTrending([first, second])} />);
 
@@ -113,19 +114,27 @@ describe("HomeListingSection", () => {
         (node) => node.textContent,
       ),
     ).toEqual(["First Skill", "Second Skill"]);
+    expect(screen.getByLabelText("Official").closest("a")?.textContent).toContain("First Skill");
     expect(screen.getByText("71")).toBeTruthy();
     expect(screen.getByText("29")).toBeTruthy();
     expect(screen.queryByText("17")).toBeNull();
     expect(screen.queryByText("3")).toBeNull();
-    expect(screen.getByText("Downloads")).toBeTruthy();
-    expect(screen.getAllByLabelText("24-hour downloads")).toHaveLength(2);
+    expect(screen.queryByText("Downloads", { exact: true })).toBeNull();
+    expect(screen.getByRole("link", { name: /First Skill.*24-hour downloads:\s*71/ })).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: /Second Skill.*24-hour downloads:\s*29/ }),
+    ).toBeTruthy();
     expect(screen.queryByText("24h installs")).toBeNull();
     expect(screen.queryByLabelText("24-hour installs")).toBeNull();
     expect(screen.queryByText("9K")).toBeNull();
     expect(screen.queryByText("8K")).toBeNull();
     expect(screen.queryByText("skills.sh")).toBeNull();
     expect(document.querySelector(".home-v2-listing-row-icon")).toBeNull();
-    expect(document.querySelector(".home-v2-listing-row-stats svg")).toBeNull();
+    const downloadMetrics = screen.getAllByTitle("24-hour downloads");
+    expect(downloadMetrics).toHaveLength(2);
+    for (const metric of downloadMetrics) {
+      expect(metric.querySelector(".lucide-download")?.getAttribute("aria-hidden")).toBe("true");
+    }
 
     expect(screen.queryByRole("button", { name: "Grid view" })).toBeNull();
   });
@@ -165,8 +174,9 @@ describe("HomeListingSection", () => {
     const source = sourceBadge.parentElement!;
     expect(source.firstElementChild).toBe(sourceBadge);
     expect(sourceBadge.getAttribute("title")).toBeNull();
-    expect(source.textContent).toBe("skills.sh12.3k");
-    expect(screen.getByLabelText("skills.sh lifetime installs").textContent).toBe("12.3k");
+    const metric = screen.getByTitle("skills.sh lifetime installs");
+    expect(sourceBadge.nextElementSibling).toBe(metric);
+    expect(metric.textContent).toBe("skills.sh lifetime installs: 12.3k");
 
     fireEvent.pointerMove(sourceBadge);
     expect((await screen.findByRole("tooltip")).textContent).toBe("Synced from skills.sh");
@@ -204,7 +214,9 @@ describe("HomeListingSection", () => {
 
     const sourceBadge = screen.getByText("skills.sh");
     expect(sourceBadge.getAttribute("title")).toBeNull();
-    expect(sourceBadge.parentElement?.textContent).toBe("skills.sh—");
+    const metric = screen.getByTitle("skills.sh lifetime installs");
+    expect(sourceBadge.nextElementSibling).toBe(metric);
+    expect(metric.textContent).toBe("skills.sh lifetime installs: —");
   });
 
   it("searches within the canonical Trending feed without changing source or order", async () => {
@@ -225,8 +237,8 @@ describe("HomeListingSection", () => {
     };
     const native = makeTrending("calendar-native", "Calendar Native", 3, 80, 3);
     fetchCanonicalTrendingPageMock
-      .mockResolvedValueOnce(canonicalPage([unrelated], "trending-page-2"))
-      .mockResolvedValueOnce(canonicalPage([external, native]));
+      .mockResolvedValueOnce(makeCanonicalTrendingPage([unrelated], "trending-page-2"))
+      .mockResolvedValueOnce(makeCanonicalTrendingPage([external, native]));
 
     render(
       <TooltipProvider>
@@ -401,7 +413,7 @@ describe("HomeListingSection", () => {
   it("preserves the explicit Load more interaction", async () => {
     const first = makeTrending("first", "First Skill", 17, 9000);
     const second = makeTrending("second", "Second Skill", 3, 8000);
-    fetchCanonicalTrendingPageMock.mockResolvedValue(canonicalPage([first, second]));
+    fetchCanonicalTrendingPageMock.mockResolvedValue(makeCanonicalTrendingPage([first, second]));
     render(<HomeListingSection initialListing={initialTrending([first], true)} />);
 
     expect(screen.getByRole("button", { name: "Load more" })).toBeTruthy();
@@ -416,7 +428,7 @@ describe("HomeListingSection", () => {
   it("keeps loaded Trending rows when a later Load more page fails", async () => {
     const first = makeTrending("first", "First Skill", 17, 9000);
     fetchCanonicalTrendingPageMock
-      .mockResolvedValueOnce(canonicalPage([first], "opaque cursor 2"))
+      .mockResolvedValueOnce(makeCanonicalTrendingPage([first], "opaque cursor 2"))
       .mockRejectedValueOnce(new Error("second page unavailable"));
     render(<HomeListingSection initialListing={initialTrending([first], true)} />);
 
@@ -443,20 +455,6 @@ function initialTrending(
     items: items.map((trending) => ({ trending })),
     hasMore,
     trendingState,
-  };
-}
-
-function canonicalPage(items: CanonicalTrendingItem[], nextCursor: string | null = null) {
-  return {
-    kind: "skills" as const,
-    snapshotId: "snapshot-1",
-    snapshotCursor: "snapshot-cursor",
-    generatedAt: "2026-07-26T00:00:00.000Z",
-    windowHours: 24 as const,
-    rankingVersion: "skills-trending-v1",
-    totalItems: items.length,
-    items,
-    nextCursor,
   };
 }
 

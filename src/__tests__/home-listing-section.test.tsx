@@ -1,7 +1,8 @@
 /* @vitest-environment jsdom */
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { PackageListItem } from "../lib/packageApi";
 
 const navigateMock = vi.fn();
 const convexQueryMock = vi.fn();
@@ -74,12 +75,14 @@ const featuredPlugin = {
 
 function initialPluginListing({
   items = [featuredPlugin],
+  tab = "featured",
 }: {
-  items?: (typeof featuredPlugin)[];
+  items?: PackageListItem[];
+  tab?: "featured" | "official";
 } = {}) {
   return {
     kind: "plugins" as const,
-    tab: "featured" as const,
+    tab,
     categorySlugs: [] as [],
     fetchLimit: 20 as const,
     items,
@@ -149,6 +152,82 @@ describe("HomeListingSection", () => {
     });
   });
 
+  it.each([
+    { isOfficial: false, ownerOfficial: true, expected: true },
+    { isOfficial: true, ownerOfficial: false, expected: true },
+    { isOfficial: false, ownerOfficial: false, expected: false },
+  ])(
+    "badges Featured packages independently of curation: %j",
+    ({ isOfficial, ownerOfficial, expected }) => {
+      const item = { ...featuredPlugin, isOfficial, ownerOfficial, featuredAt: 100 };
+      render(<HomeListingSection initialListing={initialPluginListing({ items: [item] })} />);
+      const row = screen.getByRole("link", { name: /Demo Plugin/ });
+      expect(Boolean(row.querySelector('[aria-label="Official"]'))).toBe(expected);
+    },
+  );
+
+  it("labels a featured publisher fallback, preserves plugin artwork, and stops after errors", () => {
+    const plugin = {
+      ...featuredPlugin,
+      name: "@demo/demo-plugin",
+      ownerHandle: "demo",
+      ownerImage: "https://example.com/publisher-logo.png",
+      ownerOfficial: true,
+      featuredAt: 100,
+      channel: "official" as const,
+      isOfficial: true,
+    };
+    const listing = (icon: string | null) => (
+      <HomeListingSection initialListing={initialPluginListing({ items: [{ ...plugin, icon }] })} />
+    );
+
+    const { unmount } = render(listing(null));
+    const missing = screen.getByRole("link", { name: /Demo Plugin/ });
+    expect(missing.getAttribute("href")).toBe("/demo/plugins/demo-plugin");
+    expect(missing.querySelector("img")?.getAttribute("src")).toBe(plugin.ownerImage);
+    expect(screen.getByTitle("Official publisher logo: @demo")).toBeTruthy();
+    unmount();
+
+    render(listing(plugin.icon));
+    const branded = screen.getByRole("link", { name: /Demo Plugin/ });
+    const image = branded.querySelector(".marketplace-icon-image");
+    expect(image?.getAttribute("src")).toBe(plugin.icon);
+    expect(image).not.toBeNull();
+    expect(screen.queryByTitle("Official publisher logo: @demo")).toBeNull();
+    fireEvent.error(image!);
+    const publisherImage = branded.querySelector("img");
+    expect(publisherImage?.getAttribute("src")).toBe(plugin.ownerImage);
+    fireEvent.error(publisherImage!);
+    expect(screen.queryByTitle("Official publisher logo: @demo")).toBeNull();
+    expect(branded.querySelector(".marketplace-icon-glyph.lucide-plug")).toBeTruthy();
+    expect(branded.querySelector(".marketplace-icon-image")).toBeNull();
+  });
+
+  it.each([
+    ["not curated", { featuredAt: undefined }, "featured"],
+    ["unofficial publisher", { ownerOfficial: false }, "featured"],
+    ["missing publisher identity", { ownerHandle: null }, "featured"],
+    ["missing logo", { ownerImage: null }, "featured"],
+    ["untrusted URL scheme", { ownerImage: "http://example.com/logo.png" }, "featured"],
+    ["non-featured tab", {}, "official"],
+  ] as const)("keeps the plug for %s", (_reason, overrides, tab) => {
+    const plugin = {
+      ...featuredPlugin,
+      icon: null,
+      ownerHandle: "demo",
+      ownerImage: "https://example.com/publisher-logo.png",
+      ownerOfficial: true,
+      featuredAt: 100,
+      channel: "official" as const,
+      isOfficial: true,
+      ...overrides,
+    };
+    render(<HomeListingSection initialListing={initialPluginListing({ items: [plugin], tab })} />);
+    const row = screen.getByRole("link", { name: /Demo Plugin/ });
+    expect(row.querySelector(".marketplace-icon-glyph.lucide-plug")).toBeTruthy();
+    expect(row.querySelector("img")).toBeNull();
+  });
+
   it("renders kind and its tabs on the left, secondary controls on the right, and only lists", async () => {
     render(<HomeListingSection initialListing={initialPluginListing()} />);
 
@@ -191,7 +270,6 @@ describe("HomeListingSection", () => {
     expect(screen.queryByRole("button", { name: "Grid view" })).toBeNull();
     expect(screen.getByText("Demo Plugin")).toBeTruthy();
     expect(document.querySelector(".home-v2-listing-list")).toBeTruthy();
-    expect(screen.getByText("Downloads")).toBeTruthy();
     expect(document.querySelectorAll(".home-v2-listing-row-icon")).toHaveLength(1);
     expect(
       document
@@ -344,7 +422,6 @@ describe("HomeListingSection", () => {
     );
     const loadingResults = screen.getByRole("status", { name: "Loading results" });
     expect(loadingResults.querySelector(".browse-results-skeleton-icon")).toBeNull();
-    expect(loadingResults.querySelector(".browse-list-head-icon-spacer")).toBeNull();
     expect(loadingResults.querySelectorAll(".skill-listing-row")).toHaveLength(6);
   });
 
@@ -580,6 +657,67 @@ describe("HomeListingSection", () => {
     expect(screen.queryByText("Listings took a coffee break")).toBeNull();
   });
 
+  it("hides plugin download counts on Featured and shows them on the other tabs", async () => {
+    render(<HomeListingSection initialListing={initialPluginListing()} />);
+
+    const featuredRow = document.querySelector(".home-v2-listing-row");
+    expect(featuredRow?.textContent).toContain("Demo Plugin");
+    expect(featuredRow?.textContent).not.toContain("120");
+    expect(featuredRow?.classList.contains("has-no-stats")).toBe(true);
+    expect(document.querySelector(".home-v2-listing-row-stats")).toBeNull();
+    expect(screen.queryByText("Downloads")).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Official" }));
+    const downloads = await screen.findByTitle("Downloads");
+    expect(downloads.textContent).toBe("Downloads: 120");
+    expect(downloads.querySelector(".lucide-download")).not.toBeNull();
+    expect(screen.queryByText("Downloads", { exact: true })).toBeNull();
+    expect(document.querySelector(".home-v2-listing-row")?.classList.contains("has-no-stats")).toBe(
+      false,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Featured" }));
+    await waitFor(() => expect(document.querySelector(".home-v2-listing-row-stats")).toBeNull());
+    expect(screen.getByText("Demo Plugin")).toBeTruthy();
+    expect(screen.queryByText("Downloads")).toBeNull();
+  });
+
+  it("hides skill download counts on Featured and shows them on the other tabs", async () => {
+    render(<HomeListingSection requestedView={{ kind: "skills", tab: "featured" }} />);
+
+    await screen.findByText("Demo Skill");
+    expect(convexQueryMock).toHaveBeenCalledWith("featuredSkills:listPublic", expect.anything());
+    expect(document.querySelector(".skill-listing-row")?.textContent).not.toContain("340");
+    expect(document.querySelector(".home-v2-listing-row-stats")).toBeNull();
+    expect(screen.queryByTitle("Downloads")).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "New" }));
+    const downloads = await screen.findByTitle("Downloads");
+    expect(downloads.textContent).toBe("Downloads: 340");
+    expect(downloads.querySelector(".lucide-download")).not.toBeNull();
+    expect(screen.queryByText("Downloads", { exact: true })).toBeNull();
+  });
+
+  it("shows metric placeholders only on tabs with downloads, without a header", () => {
+    fetchPluginCatalogMock.mockReturnValue(new Promise(() => {}));
+    convexQueryMock.mockReturnValue(new Promise(() => {}));
+
+    render(<HomeListingSection />);
+    const pluginLoading = screen.getByRole("status", { name: "Loading results" });
+    expect(pluginLoading.children).toHaveLength(1);
+    expect(pluginLoading.querySelector(".skill-list-item-meta")).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Official" }));
+    const officialLoading = screen.getByRole("status", { name: "Loading results" });
+    expect(officialLoading.children).toHaveLength(1);
+    expect(officialLoading.querySelector(".skill-list-item-meta")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Skills" }));
+    const skillLoading = screen.getByRole("status", { name: "Loading results" });
+    expect(skillLoading.children).toHaveLength(6);
+    expect(skillLoading.querySelector(".skill-listing-row")?.children).toHaveLength(1);
+  });
+
   it("shows 24-hour downloads for plugin Trending instead of lifetime totals", () => {
     render(
       <HomeListingSection
@@ -595,7 +733,7 @@ describe("HomeListingSection", () => {
         }}
       />,
     );
-    expect(document.querySelector(".home-v2-listing-row")?.textContent).toContain("7");
+    expect(screen.getByTitle("24-hour downloads").textContent).toBe("24-hour downloads: 7");
     expect(document.querySelector(".home-v2-listing-row")?.textContent).not.toContain("120");
   });
 
@@ -741,7 +879,7 @@ describe("HomeListingSection", () => {
     });
   });
 
-  it("renders an initial Skills New listing without refetching on mount", async () => {
+  it("shows an Official publisher on an initial Skills New listing without refetching on mount", async () => {
     render(
       <HomeListingSection
         initialListing={{
@@ -765,6 +903,14 @@ describe("HomeListingSection", () => {
                 },
               } as never,
               ownerHandle: "builder",
+              owner: {
+                _id: "publishers:builder" as never,
+                _creationTime: 1,
+                kind: "org",
+                handle: "builder",
+                displayName: "Builder",
+                official: true,
+              },
             },
           ],
           hasMore: true,
@@ -773,6 +919,7 @@ describe("HomeListingSection", () => {
     );
 
     expect(screen.getByText("Initial Skill")).toBeTruthy();
+    expect(screen.getByLabelText("Official")).toBeTruthy();
     expect(document.querySelector(".home-v2-listing-row-icon")).toBeNull();
     expect(document.querySelector(".marketplace-icon-skill")).toBeNull();
     expect(screen.getByRole("button", { name: "Load more" })).toBeTruthy();
@@ -906,6 +1053,68 @@ describe("HomeListingSection", () => {
     });
     expect(fetchPluginCatalogMock).toHaveBeenCalledTimes(1);
   });
+
+  it.each(["skills", "plugins"] as const)(
+    "does not publish or cache an abandoned %s listing response",
+    async (kind) => {
+      const listingResult = (name: string) =>
+        kind === "skills"
+          ? {
+              page: [
+                {
+                  skill: {
+                    _id: `skills:${name}`,
+                    slug: name,
+                    displayName: name,
+                    summary: "Listing response.",
+                    stats: { downloads: 1 },
+                  },
+                  ownerHandle: "builder",
+                },
+              ],
+              nextCursor: null,
+            }
+          : {
+              items: [{ ...featuredPlugin, name, displayName: name }],
+              nextCursor: null,
+            };
+      let resolveAbandoned!: (value: ReturnType<typeof listingResult>) => void;
+      const abandoned = new Promise<ReturnType<typeof listingResult>>((resolve) => {
+        resolveAbandoned = resolve;
+      });
+      const fetchListing = kind === "skills" ? convexQueryMock : fetchPluginCatalogMock;
+      fetchListing
+        .mockReturnValueOnce(abandoned)
+        .mockResolvedValueOnce(listingResult("Fresh listing"));
+
+      render(
+        <HomeListingSection
+          initialListing={
+            kind === "skills"
+              ? { ...initialPluginListing(), kind: "skills", items: [] }
+              : initialPluginListing()
+          }
+        />,
+      );
+      fireEvent.click(screen.getByRole("tab", { name: "Official" }));
+      await waitFor(() => expect(fetchListing).toHaveBeenCalledTimes(1));
+
+      fireEvent.click(screen.getByRole("tab", { name: "Featured" }));
+      await act(async () => {
+        resolveAbandoned(listingResult("Abandoned listing"));
+        await abandoned;
+      });
+      expect(screen.queryByText("Abandoned listing")).toBeNull();
+      expect(screen.getByRole("tab", { name: "Featured" }).getAttribute("aria-selected")).toBe(
+        "true",
+      );
+
+      fireEvent.click(screen.getByRole("tab", { name: "Official" }));
+      expect(await screen.findByText("Fresh listing")).toBeTruthy();
+      expect(fetchListing).toHaveBeenCalledTimes(2);
+      expect(screen.queryByText("Abandoned listing")).toBeNull();
+    },
+  );
 
   it("uses the skills cursor when loading beyond the first page", async () => {
     const firstSkill = {

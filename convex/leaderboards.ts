@@ -2,14 +2,16 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery } from "./functions";
+import { skillLeaderboardEntryValidator } from "./lib/leaderboardEntry";
 import {
   compareTrendingEntries,
   getTrendingRange,
-  takeTopNonSuspiciousTrendingEntries,
+  type LeaderboardEntry,
   takeTopTrendingEntries,
   TRENDING_LEADERBOARD_KIND,
   TRENDING_NON_SUSPICIOUS_LEADERBOARD_KIND,
 } from "./lib/leaderboards";
+import { isSkillSuspicious } from "./lib/skillSafety";
 
 const MAX_TRENDING_LIMIT = 200;
 const KEEP_LEADERBOARD_ENTRIES = 3;
@@ -49,18 +51,20 @@ export const getDailyStatsPage = internalQuery({
 
 export const filterTopNonSuspiciousTrendingEntries = internalQuery({
   args: {
-    entries: v.array(
-      v.object({
-        skillId: v.id("skills"),
-        score: v.number(),
-        installs: v.number(),
-        downloads: v.number(),
-      }),
-    ),
+    entries: v.array(skillLeaderboardEntryValidator),
     limit: v.number(),
   },
   handler: async (ctx, { entries, limit }) => {
-    return takeTopNonSuspiciousTrendingEntries(ctx, entries, limit);
+    const items: LeaderboardEntry[] = [];
+
+    for (const entry of entries) {
+      const skill = await ctx.db.get(entry.skillId);
+      if (!skill || skill.softDeletedAt || isSkillSuspicious(skill)) continue;
+      items.push(entry);
+      if (items.length >= limit) break;
+    }
+
+    return items;
   },
 });
 
@@ -68,14 +72,7 @@ export const filterTopNonSuspiciousTrendingEntries = internalQuery({
 export const writeTrendingLeaderboard = internalMutation({
   args: {
     kind: v.string(),
-    items: v.array(
-      v.object({
-        skillId: v.id("skills"),
-        score: v.number(),
-        installs: v.number(),
-        downloads: v.number(),
-      }),
-    ),
+    items: v.array(skillLeaderboardEntryValidator),
     startDay: v.number(),
     endDay: v.number(),
   },

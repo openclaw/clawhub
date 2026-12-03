@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { useId } from "react";
 import type { Doc } from "../../../convex/_generated/dataModel";
 import { Button } from "../../components/ui/button";
 import { formatTimestamp, resolveOwnerParam, type ReportedSkillEntry } from "./managementShared";
@@ -22,6 +23,8 @@ export function ReportsPage({
   onHardDeleteSkill: (skill: Doc<"skills">) => void;
   onToggleSkillHidden: (skill: Doc<"skills">) => void;
 }) {
+  const searchId = useId();
+
   return (
     <div className="management-view">
       <h2 className="section-title text-[1.2rem] m-0">Reported skills</h2>
@@ -30,15 +33,20 @@ export function ReportsPage({
       </p>
       <div className="management-controls">
         <div className="management-control management-search">
-          <span className="mono">Filter</span>
+          <label className="mono" htmlFor={searchId}>
+            Filter
+          </label>
           <input
+            id={searchId}
             type="search"
             placeholder="Search reported skills"
             value={search}
             onChange={(event) => onChangeSearch(event.target.value)}
           />
         </div>
-        <div className="management-count">{summary}</div>
+        <div className="management-count" role="status" aria-atomic="true">
+          {summary}
+        </div>
       </div>
       <div className="management-list">
         {!items ? (
@@ -52,6 +60,8 @@ export function ReportsPage({
               owner?.handle ?? null,
               owner?._id ?? skill.ownerUserId,
             );
+            const skillTarget = `${ownerParam}/${skill.slug}`;
+            const visibilityAction = skill.softDeletedAt ? "Restore" : "Hide";
             const reportEntries = reports ?? [];
             return (
               <div key={skill._id} className="management-item">
@@ -60,7 +70,9 @@ export function ReportsPage({
                     {skill.displayName}
                   </Link>
                   <div className="section-subtitle m-0">
-                    @{owner?.handle ?? owner?.name ?? "user"} · v{latestVersion?.version ?? "—"} ·
+                    <span className="wrap-anywhere">{skillTarget}</span> · v
+                    {latestVersion?.version ?? "—"}
+                    {" · "}
                     {skill.reportCount ?? 0} report
                     {(skill.reportCount ?? 0) === 1 ? "" : "s"}
                     {skill.lastReportedAt ? ` · last ${formatTimestamp(skill.lastReportedAt)}` : ""}
@@ -88,6 +100,7 @@ export function ReportsPage({
                   <Button asChild>
                     <Link
                       to="/management"
+                      aria-label={`Manage ${skillTarget}`}
                       search={{
                         view: "skills",
                         skill: skill.slug,
@@ -97,13 +110,18 @@ export function ReportsPage({
                       Manage
                     </Link>
                   </Button>
-                  <Button type="button" onClick={() => onToggleSkillHidden(skill)}>
-                    {skill.softDeletedAt ? "Restore" : "Hide"}
+                  <Button
+                    type="button"
+                    aria-label={`${visibilityAction} ${skillTarget}`}
+                    onClick={() => onToggleSkillHidden(skill)}
+                  >
+                    {visibilityAction}
                   </Button>
                   {admin ? (
                     <Button
                       type="button"
                       variant="destructive"
+                      aria-label={`Hard delete ${skillTarget}`}
                       onClick={() => onHardDeleteSkill(skill)}
                     >
                       Hard delete

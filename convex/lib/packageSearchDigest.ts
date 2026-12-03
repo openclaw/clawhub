@@ -1,116 +1,21 @@
-import { getCatalogTopicSlugs, resolveCatalogTopics } from "clawhub-schema/catalogMetadata";
-import { resolveStoredPluginCategories } from "clawhub-schema/pluginCategories";
-import type { Doc, Id } from "../_generated/dataModel";
+import { getCatalogTopicSlugs } from "clawhub-schema/catalogMetadata";
+import type { Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
-import { adjustGlobalPublicPluginsCount, getPublicPluginVisibilityDelta } from "./globalStats";
+import { adjustGlobalPublicPluginsCount } from "./globalStats";
+import {
+  extractPackageFacetFields,
+  type PackageSearchDigestFields,
+} from "./packageSearchDigestProjection";
+import { getPublicPluginVisibilityDelta } from "./packageSecurity";
+import { hasDigestChanged, reconcileSearchDigestRows } from "./searchDigestRows";
 
-function pick<T extends Record<string, unknown>, K extends keyof T>(obj: T, keys: K[]): Pick<T, K> {
-  return Object.fromEntries(keys.map((key) => [key, obj[key]])) as Pick<T, K>;
-}
-
-type SharedPackageKey = Extract<keyof Doc<"packages">, keyof Doc<"packageSearchDigest">>;
-
-const SHARED_KEYS = [
-  "name",
-  "normalizedName",
-  "displayName",
-  "family",
-  "channel",
-  "isOfficial",
-  "ownerUserId",
-  "ownerPublisherId",
-  "summary",
-  "icon",
-  "stats",
-  "recommendedScore",
-  "recommendedScoreVersion",
-  "runtimeId",
-  "categories",
-  "topics",
-  "scanStatus",
-  "softDeletedAt",
-  "createdAt",
-  "updatedAt",
-] as const satisfies readonly SharedPackageKey[];
-
-const FACET_SHARED_KEYS = [
-  "packageId",
-  "name",
-  "normalizedName",
-  "displayName",
-  "family",
-  "channel",
-  "isOfficial",
-  "ownerUserId",
-  "ownerPublisherId",
-  "ownerHandle",
-  "ownerKind",
-  "summary",
-  "icon",
-  "latestVersion",
-  "runtimeId",
-  "categories",
-  "topics",
-  "pluginCategoryTags",
-  "verificationTier",
-  "stats",
-  "recommendedScore",
-  "recommendedScoreVersion",
-  "scanStatus",
-  "softDeletedAt",
-  "createdAt",
-  "updatedAt",
-] as const satisfies readonly Extract<
-  keyof Doc<"packagePluginCategorySearchDigest">,
-  keyof Doc<"packageTopicSearchDigest">
->[];
-
-export type PackageSearchDigestFields = Pick<Doc<"packages">, (typeof SHARED_KEYS)[number]> & {
-  packageId: Id<"packages">;
-  latestVersion?: string;
-  ownerHandle?: string;
-  ownerKind?: "user" | "org";
-  verificationTier?: Doc<"packageSearchDigest">["verificationTier"];
-  pluginCategoryTags?: string[];
-};
-
-type PackagePluginCategorySearchDigestFields = Pick<
-  PackageSearchDigestFields,
-  (typeof FACET_SHARED_KEYS)[number]
-> & {
+type PackagePluginCategorySearchDigestFields = ReturnType<typeof extractPackageFacetFields> & {
   pluginCategory: string;
 };
 
-type PackageTopicSearchDigestFields = Pick<
-  PackageSearchDigestFields,
-  (typeof FACET_SHARED_KEYS)[number]
-> & {
+type PackageTopicSearchDigestFields = ReturnType<typeof extractPackageFacetFields> & {
   topic: string;
 };
-
-export function extractPackageDigestFields(pkg: Doc<"packages">): PackageSearchDigestFields {
-  const pluginCategoryTags =
-    pkg.family === "code-plugin" || pkg.family === "bundle-plugin"
-      ? resolveStoredPluginCategories(pkg)
-      : [];
-  // Template assignments use their own taxonomy; plugin normalization discards them.
-  const categories = pkg.family === "claw" ? (pkg.categories ?? ["other"]) : pluginCategoryTags;
-  const inferenceCurrent =
-    Boolean(pkg.latestReleaseId) && pkg.latestReleaseId === pkg.inferredFromReleaseId;
-  return {
-    ...pick(pkg, [...SHARED_KEYS]),
-    categories,
-    topics: resolveCatalogTopics({
-      declared: pkg.topics,
-      inferred: pkg.inferredTopics,
-      inferenceCurrent,
-    }),
-    packageId: pkg._id,
-    latestVersion: pkg.latestVersionSummary?.version,
-    verificationTier: pkg.verification?.tier,
-    pluginCategoryTags,
-  };
-}
 
 export async function upsertPackageSearchDigest(
   ctx: Pick<MutationCtx, "db">,
@@ -149,26 +54,17 @@ async function syncPackagePluginCategorySearchDigests(
   const nextByCategory = new Map<string, PackagePluginCategorySearchDigestFields>();
   for (const pluginCategory of categories) {
     nextByCategory.set(pluginCategory, {
-      ...pick(fields, [...FACET_SHARED_KEYS]),
+      ...extractPackageFacetFields(fields),
       pluginCategory,
     });
   }
-  for (const row of existing) {
-    const next = nextByCategory.get(row.pluginCategory);
-    if (!next) {
-      await ctx.db.delete(row._id);
-      continue;
-    }
-    if (!hasDigestChanged(row, next)) {
-      nextByCategory.delete(row.pluginCategory);
-      continue;
-    }
-    await ctx.db.patch(row._id, next);
-    nextByCategory.delete(row.pluginCategory);
-  }
-  for (const next of nextByCategory.values()) {
-    await ctx.db.insert("packagePluginCategorySearchDigest", next);
-  }
+  await reconcileSearchDigestRows(
+    ctx.db,
+    "packagePluginCategorySearchDigest",
+    existing,
+    nextByCategory,
+    (row) => row.pluginCategory,
+  );
 }
 
 async function syncPackageTopicSearchDigests(
@@ -183,26 +79,17 @@ async function syncPackageTopicSearchDigests(
   const nextByTopic = new Map<string, PackageTopicSearchDigestFields>();
   for (const topic of topics) {
     nextByTopic.set(topic, {
-      ...pick(fields, [...FACET_SHARED_KEYS]),
+      ...extractPackageFacetFields(fields),
       topic,
     });
   }
-  for (const row of existing) {
-    const next = nextByTopic.get(row.topic);
-    if (!next) {
-      await ctx.db.delete(row._id);
-      continue;
-    }
-    if (!hasDigestChanged(row, next)) {
-      nextByTopic.delete(row.topic);
-      continue;
-    }
-    await ctx.db.patch(row._id, next);
-    nextByTopic.delete(row.topic);
-  }
-  for (const next of nextByTopic.values()) {
-    await ctx.db.insert("packageTopicSearchDigest", next);
-  }
+  await reconcileSearchDigestRows(
+    ctx.db,
+    "packageTopicSearchDigest",
+    existing,
+    nextByTopic,
+    (row) => row.topic,
+  );
 }
 
 export async function deletePackageSearchDigests(
@@ -229,17 +116,4 @@ export async function deletePackageSearchDigests(
     .collect()) {
     await ctx.db.delete(row._id);
   }
-}
-
-function hasDigestChanged(
-  existing: Record<string, unknown>,
-  fields: Record<string, unknown>,
-): boolean {
-  for (const key of Object.keys(fields)) {
-    const oldValue = existing[key];
-    const newValue = fields[key];
-    if (oldValue === newValue) continue;
-    if (JSON.stringify(oldValue) !== JSON.stringify(newValue)) return true;
-  }
-  return false;
 }

@@ -29,6 +29,7 @@ import {
 } from "../convex/lib/skillZip";
 import { VERIFIED_CLIENT_IP_HEADER } from "../convex/lib/verifiedClientIp";
 import { convexDeploymentName, resolveConvexSiteUrl } from "../src/lib/convexDeploymentUrl";
+import { isHostedVercelRuntime, trustedVercelClientIp } from "./vercelIngress";
 
 const ARCHIVE_MANIFEST_REQUEST_HEADER = "x-clawhub-archive-manifest";
 const ARCHIVE_MANIFEST_MAX_AGE_MS = 60_000;
@@ -102,26 +103,14 @@ export function resolveConvexProxyEnv(
   };
 }
 
-function isPreviewFrontend(env: ProxyEnv) {
+function isFrontendEnvironment(env: ProxyEnv, expected: "preview" | "test" | "staging") {
   const targetEnvironment =
     env.VITE_CLAWHUB_DEPLOY_ENV?.trim() || env.VERCEL_TARGET_ENV?.trim() || env.VERCEL_ENV?.trim();
-  return targetEnvironment === "preview";
-}
-
-function isTestFrontend(env: ProxyEnv) {
-  const targetEnvironment =
-    env.VITE_CLAWHUB_DEPLOY_ENV?.trim() || env.VERCEL_TARGET_ENV?.trim() || env.VERCEL_ENV?.trim();
-  return targetEnvironment === "test";
-}
-
-function isStagingFrontend(env: ProxyEnv) {
-  const targetEnvironment =
-    env.VITE_CLAWHUB_DEPLOY_ENV?.trim() || env.VERCEL_TARGET_ENV?.trim() || env.VERCEL_ENV?.trim();
-  return targetEnvironment === "staging";
+  return targetEnvironment === expected;
 }
 
 export function isConvexProxyMethodAllowed(method: string, env: ProxyEnv) {
-  if (!isPreviewFrontend(env)) return true;
+  if (!isFrontendEnvironment(env, "preview")) return true;
   return method === "GET" || method === "HEAD";
 }
 
@@ -152,8 +141,23 @@ export async function proxyConvexRequest(
   }
 
   const requestUrl = getRequestURL(event);
+  // The website cannot see HttpOnly cookies. Choose its read before contacting the registry:
+  // public discovery uses the byte-free inventory; credentialed viewers retain their authorized
+  // detail read. Explicit API requests for the public inventory are never rewritten.
+  if (
+    event.req.method === "GET" &&
+    requestUrl.pathname.startsWith("/api/v1/packages/") &&
+    requestUrl.searchParams.get("view") === "website-template"
+  ) {
+    requestUrl.searchParams.set(
+      "view",
+      event.req.headers.has("authorization") || event.req.headers.has("cookie")
+        ? "template-detail"
+        : "template-inventory",
+    );
+  }
   const target = buildConvexProxyTarget(`${requestUrl.pathname}${requestUrl.search}`, env);
-  const stagingFrontend = isStagingFrontend(env);
+  const stagingFrontend = isFrontendEnvironment(env, "staging");
   const stagingTarget = new URL(target).origin === STAGING_CONVEX_SITE_ORIGIN;
   const stagingEdgeSecret =
     stagingFrontend && stagingTarget ? env.CLAWHUB_STAGING_EDGE_SECRET?.trim() : undefined;
@@ -171,8 +175,7 @@ export async function proxyConvexRequest(
   }
   const isArchiveRequest = isArchivePath(new URL(target).pathname);
   let archiveRequestToken: string | undefined;
-  const isVercelRuntime = env.VERCEL_ENV === "production" || env.VERCEL_ENV === "preview";
-  if (isArchiveRequest || isVercelRuntime) {
+  if (isArchiveRequest || isHostedVercelRuntime(env.VERCEL_ENV)) {
     try {
       archiveRequestToken = await dependencies.getArchiveRequestToken();
     } catch {
@@ -182,13 +185,7 @@ export async function proxyConvexRequest(
       });
     }
   }
-  // Vercel overwrites this header at ingress. Never forward a visitor's chosen
-  // ClawHub IP/identity headers, including when running outside Vercel.
-  const clientIp = isVercelRuntime
-    ? (
-        event.req.headers.get("x-vercel-forwarded-for") ?? event.req.headers.get("x-forwarded-for")
-      )?.trim()
-    : undefined;
+  const clientIp = trustedVercelClientIp(event.req.headers, env.VERCEL_ENV);
   const proxied = await proxyRequest(event, target, {
     fetchOptions: {
       headers: {
@@ -301,23 +298,11 @@ async function streamArchive(
   const stream = buildDeterministicZipStream(
     manifest.entries.map((entry) => ({
       path: entry.path,
-      openStream: async () => {
-        const response = await fetch(entry.url, { redirect: "error", signal });
-        if (response.status === 404) {
-          throw new Error("Signed archive entry disappeared after manifest creation");
-        }
-        if (!response.ok || !response.body) {
-          throw new Error(`Failed to fetch archive entry: ${response.status}`);
-        }
-        return response.body;
-      },
+      openStream: () => fetchArchiveEntryStream(entry.url, signal),
     })),
     manifest.meta,
   );
-  const headers = new Headers(manifestResponse.headers);
-  for (const name of ARCHIVE_REPRESENTATION_HEADERS) headers.delete(name);
-  headers.set("content-type", "application/zip");
-  headers.set("content-disposition", `attachment; filename="${manifest.filename}"`);
+  const headers = archiveResponseHeaders(manifestResponse, manifest.filename);
   // Only complete archives count. Keep the original capability expiry: a slow
   // successful download may outlive its best-effort metric, never its bytes.
   const completedStream = stream.pipeThrough(
@@ -330,6 +315,20 @@ async function streamArchive(
   const response = new Response(completedStream, { status: 200, headers });
   addDeploymentProofHeader(response, env, target);
   return response;
+}
+
+async function fetchArchiveEntryStream(url: string, signal: AbortSignal) {
+  const response = await fetch(url, { redirect: "error", signal });
+  if (response.ok && response.body) return response.body;
+
+  const error = new Error(
+    response.status === 404
+      ? "Signed archive entry disappeared after manifest creation"
+      : `Failed to fetch archive entry: ${response.status}`,
+  );
+  // Discard rejected bodies without delaying or replacing the archive failure.
+  void response.body?.cancel(error).catch(() => undefined);
+  throw error;
 }
 
 function streamSkillExportArchive(
@@ -375,16 +374,10 @@ function prefetchSkillExportEntries(
     entry: Extract<SkillExportArchiveManifestEntry, { kind: "storage" }>,
   ): Promise<PrefetchResult> => {
     try {
-      const response = await fetch(entry.url, { redirect: "error", signal: controller.signal });
-      if (response.status === 404) {
-        throw new Error("Signed archive entry disappeared after manifest creation");
-      }
-      if (!response.ok || !response.body) {
-        throw new Error(`Failed to fetch archive entry: ${response.status}`);
-      }
+      const stream = await fetchArchiveEntryStream(entry.url, controller.signal);
       return {
         ok: true,
-        stream: enforceStreamIntegrity(response.body, entry.size, entry.sha256),
+        stream: enforceStreamIntegrity(stream, entry.size, entry.sha256),
       };
     } catch (error) {
       return { ok: false, error };
@@ -444,24 +437,42 @@ function cancelPrefetchWithArchive(
   cancelPrefetch: (reason?: unknown) => Promise<void>,
 ) {
   const reader = stream.getReader();
+  let terminal = false;
+  let cleanup: Promise<void> | undefined;
+  const cancel = (reason?: unknown) => {
+    cleanup ??= (async () => {
+      try {
+        await Promise.allSettled([reader.cancel(reason), cancelPrefetch(reason)]);
+      } finally {
+        reader.releaseLock();
+      }
+    })();
+    return cleanup;
+  };
   return new ReadableStream<Uint8Array>(
     {
       async pull(controller) {
         try {
           const chunk = await reader.read();
+          if (terminal) return;
           if (chunk.done) {
+            terminal = true;
             reader.releaseLock();
             controller.close();
           } else {
             controller.enqueue(chunk.value);
           }
         } catch (error) {
-          await cancelPrefetch(error);
+          if (terminal) return;
+          terminal = true;
+          // Report the archive failure before waiting for prefetched source cleanup.
           controller.error(error);
+          await cancel(error);
         }
       },
       async cancel(reason) {
-        await Promise.allSettled([reader.cancel(reason), cancelPrefetch(reason)]);
+        terminal = true;
+        await cancel(reason);
       },
     },
     { highWaterMark: 0 },
@@ -476,30 +487,54 @@ function enforceStreamIntegrity(
   const reader = stream.getReader();
   const hash = createHash("sha256");
   let receivedBytes = 0;
+  let terminal = false;
+  let cleanup: Promise<void> | undefined;
+  const cancel = (reason?: unknown) => {
+    cleanup ??= (async () => {
+      try {
+        await reader.cancel(reason);
+      } finally {
+        reader.releaseLock();
+      }
+    })();
+    return cleanup;
+  };
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
-      const chunk = await reader.read();
-      if (chunk.done) {
-        const digestMatches = hash.digest("hex") === expectedSha256.toLowerCase();
-        if (receivedBytes !== expectedBytes || !digestMatches) {
-          controller.error(new Error("Archive entry did not match its signed manifest"));
-        } else {
-          controller.close();
+      try {
+        const chunk = await reader.read();
+        if (terminal) return;
+        if (chunk.done) {
+          const digestMatches = hash.digest("hex") === expectedSha256.toLowerCase();
+          terminal = true;
+          if (receivedBytes !== expectedBytes || !digestMatches) {
+            controller.error(new Error("Archive entry did not match its signed manifest"));
+          } else {
+            controller.close();
+          }
+          reader.releaseLock();
+          return;
         }
-        reader.releaseLock();
-        return;
+        receivedBytes += chunk.value.byteLength;
+        if (receivedBytes > expectedBytes) {
+          terminal = true;
+          // A failed integrity check must not wait for the source to finish canceling.
+          controller.error(new Error("Archive entry exceeded its signed size"));
+          await cancel("Archive entry exceeded its signed size").catch(() => undefined);
+          return;
+        }
+        hash.update(chunk.value);
+        controller.enqueue(chunk.value);
+      } catch (error) {
+        if (terminal) return;
+        terminal = true;
+        controller.error(error);
+        await cancel(error).catch(() => undefined);
       }
-      receivedBytes += chunk.value.byteLength;
-      if (receivedBytes > expectedBytes) {
-        await reader.cancel("Archive entry exceeded its signed size").catch(() => undefined);
-        controller.error(new Error("Archive entry exceeded its signed size"));
-        return;
-      }
-      hash.update(chunk.value);
-      controller.enqueue(chunk.value);
     },
     async cancel(reason) {
-      await reader.cancel(reason);
+      terminal = true;
+      await cancel(reason);
     },
   });
 }
@@ -513,18 +548,18 @@ function archiveResponseHeaders(manifestResponse: Response, filename: string) {
 }
 
 function addDeploymentProofHeader(response: Response, env: ProxyEnv, target: string) {
-  const header = isTestFrontend(env)
+  const header = isFrontendEnvironment(env, "test")
     ? "X-ClawHub-Test-Backend"
-    : isStagingFrontend(env)
+    : isFrontendEnvironment(env, "staging")
       ? "X-ClawHub-Staging-Backend"
-      : isPreviewFrontend(env)
+      : isFrontendEnvironment(env, "preview")
         ? "X-ClawHub-Preview-Backend"
         : null;
   if (!header) return;
   const deployment = convexDeploymentName(target);
   if (!deployment) return;
   response.headers.set(header, deployment);
-  if (isStagingFrontend(env)) {
+  if (isFrontendEnvironment(env, "staging")) {
     response.headers.delete("X-ClawHub-Staging-Build-SHA");
     const buildSha = env.VITE_APP_BUILD_SHA?.trim();
     if (buildSha && /^[0-9a-f]{40}$/.test(buildSha)) {
@@ -549,11 +584,7 @@ function parseSkillArchiveManifest(
   ) {
     return null;
   }
-  if (!Number.isFinite(manifest.issuedAt) || !Number.isFinite(manifest.expiresAt)) return null;
-  const issuedAt = manifest.issuedAt as number;
-  const expiresAt = manifest.expiresAt as number;
-  if (issuedAt > now + ARCHIVE_MANIFEST_CLOCK_SKEW_MS || expiresAt <= now) return null;
-  if (expiresAt <= issuedAt || expiresAt - issuedAt > ARCHIVE_MANIFEST_MAX_AGE_MS) return null;
+  if (!isFreshArchiveManifest(manifest, now)) return null;
   if (typeof manifest.filename !== "string" || !ARCHIVE_FILENAME_PATTERN.test(manifest.filename)) {
     return null;
   }

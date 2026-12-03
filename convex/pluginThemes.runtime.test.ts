@@ -9,8 +9,9 @@ vi.mock("./lib/verifiedClientIp", () => ({
 }));
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { sha256Hex } from "./lib/clawpack";
-import { extractPackageDigestFields, upsertPackageSearchDigest } from "./lib/packageSearchDigest";
+import { sha256Hex } from "./lib/hash";
+import { upsertPackageSearchDigest } from "./lib/packageSearchDigest";
+import { extractPackageDigestFields } from "./lib/packageSearchDigestProjection";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import type { ManagedMcpDefinition } from "clawhub-schema";
 import { getFunctionName } from "convex/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { deferred } from "../../__tests__/helpers/deferred";
 import { ManagedMcpTools } from "./ManagedMcpTools";
 
 const { getDefinition, publish, unpublish } = vi.hoisted(() => ({
@@ -48,8 +49,8 @@ function submitForm() {
 
 describe("ManagedMcpTools", () => {
   it("waits for backend eligibility before offering managed actions", async () => {
-    let resolve!: (value: ManagedMcpDefinition) => void;
-    getDefinition.mockReturnValue(new Promise((done) => (resolve = done)));
+    const { promise, resolve } = deferred<ManagedMcpDefinition>();
+    getDefinition.mockReturnValue(promise);
     render(<ManagedMcpTools packageName="@openclaw/deepwiki" />);
     expect(screen.queryByRole("button", { name: "Edit MCP integration" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Unpublish MCP integration" })).toBeNull();
@@ -77,8 +78,8 @@ describe("ManagedMcpTools", () => {
   );
 
   it("ignores eligibility responses for a previous selection", async () => {
-    let resolve!: (value: ManagedMcpDefinition) => void;
-    getDefinition.mockReturnValueOnce(new Promise((done) => (resolve = done)));
+    const { promise, resolve } = deferred<ManagedMcpDefinition>();
+    getDefinition.mockReturnValueOnce(promise);
     const page = render(<ManagedMcpTools packageName="@openclaw/deepwiki" />);
     page.rerender(<ManagedMcpTools packageName="@openclaw/ordinary-plugin" />);
     await act(async () => resolve(definition));
@@ -110,6 +111,33 @@ describe("ManagedMcpTools", () => {
     expect(
       (within(dialog).getByRole("button", { name: "Unpublish" }) as HTMLButtonElement).disabled,
     ).toBe(false);
+  });
+
+  it("focuses each publish rejection next to the retry button without discarding the draft", async () => {
+    getDefinition.mockResolvedValue(definition);
+    publish.mockRejectedValue(new Error("Version must be a stable semantic version"));
+    render(<ManagedMcpTools packageName="@openclaw/deepwiki" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit MCP integration" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Publish an updated MCP integration",
+    });
+    const version = within(dialog).getByLabelText("Version") as HTMLInputElement;
+    fireEvent.change(version, { target: { value: "1.1" } });
+    const button = within(dialog).getByRole("button", {
+      name: "Publish version",
+    }) as HTMLButtonElement;
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      button.focus();
+      submitForm();
+      const alert = await within(dialog).findByRole("alert");
+      expect(alert.textContent).toContain("Version must be a stable semantic version");
+      expect(alert.nextElementSibling).toBe(button);
+      expect(document.activeElement).toBe(alert);
+      expect(button.disabled).toBe(false);
+      expect(version.value).toBe("1.1");
+    }
+    expect(publish).toHaveBeenCalledTimes(2);
   });
 
   it("retains a new pending submission receipt without a broken public link", async () => {

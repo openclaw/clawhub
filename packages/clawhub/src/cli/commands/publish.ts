@@ -1,22 +1,22 @@
 import { readFile, readdir, stat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import semver from "semver";
-import { apiRequest, getHttpErrorDiagnostic, registryUrl, uploadBinary } from "../../http.js";
+import { apiRequest, getHttpErrorDiagnostic, uploadBinary } from "../../http.js";
 import {
   ApiRoutes,
   ApiUploadFileResponseSchema,
   ApiV1PublishResponseSchema,
-  ApiV1SkillResolveResponseSchema,
   ApiV1SkillUploadUrlResponseSchema,
   ApiV1WhoamiResponseSchema,
 } from "../../schema/index.js";
-import { hashSkillFiles, listSkillFiles } from "../../skills.js";
+import { hashSkillFiles, listSkillFiles, sortSkillFilesByPath } from "../../skills.js";
 import { getOptionalAuthToken, requireAuthToken } from "../authToken.js";
+import { resolveGitHubPublishSource } from "../githubSource.js";
 import { getRegistry } from "../registry.js";
+import { resolveSkillVersion } from "../skillResolution.js";
 import { sanitizeSlug, titleCase } from "../slug.js";
 import type { GlobalOpts } from "../types.js";
 import { createCrabLoader, fail, formatError, withTransportErrorContext } from "../ui.js";
-import { normalizeGitHubRepo } from "./github.js";
 
 const MAX_PUBLISH_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_PUBLISH_TOTAL_BYTES = 50 * 1024 * 1024;
@@ -123,13 +123,10 @@ export async function cmdPublish(
         ? explicitSourceOwnerHandle ||
           (optionalToken ? await getDefaultOwnerHandle(optionalToken) : undefined)
         : undefined;
-    const resolved = await resolveSkillVersion(
-      registry,
-      slug,
-      hashed.fingerprint,
-      ownerHandle,
-      optionalToken,
-    );
+    const params = new URLSearchParams({ slug });
+    if (ownerHandle) params.set("ownerHandle", ownerHandle);
+    params.set("hash", hashed.fingerprint);
+    const resolved = await resolveSkillVersion(registry, params, optionalToken);
     const latestVersion = resolved.latestVersion?.version ?? null;
 
     if (!explicitVersion && resolved.match && !hasExplicitCatalogMetadata) {
@@ -331,31 +328,6 @@ export async function resolveDefaultOwnerHandle(registry: string, token: string)
   return handle;
 }
 
-async function resolveSkillVersion(
-  registry: string,
-  slug: string,
-  fingerprint: string,
-  ownerHandle?: string,
-  token?: string,
-) {
-  const url = registryUrl(ApiRoutes.resolve, registry);
-  url.searchParams.set("slug", slug);
-  if (ownerHandle) url.searchParams.set("ownerHandle", ownerHandle);
-  url.searchParams.set("hash", fingerprint);
-  try {
-    return await apiRequest(
-      registry,
-      { method: "GET", url: url.toString(), token },
-      ApiV1SkillResolveResponseSchema,
-    );
-  } catch (error) {
-    if (/skill not found|HTTP 404/i.test(formatError(error))) {
-      return { match: null, latestVersion: null };
-    }
-    throw error;
-  }
-}
-
 function resolveAutomaticVersion(latestVersion: string | null) {
   if (!latestVersion) return "1.0.0";
   const nextVersion = semver.inc(latestVersion, "patch");
@@ -372,7 +344,7 @@ function writePublishJsonIfRequested(json: boolean | undefined, result: SkillPub
 }
 
 export async function prepareSkillFilesForPublish(folder: string) {
-  return stripGeneratedSkillCards(
+  const files = stripGeneratedSkillCards(
     await ensureRootManifestFile(
       folder,
       await listSkillFiles(folder, {
@@ -381,6 +353,9 @@ export async function prepareSkillFilesForPublish(folder: string) {
       }),
     ),
   );
+  // A restored root manifest is appended after the collection-time sort.
+  sortSkillFilesByPath(files);
+  return files;
 }
 
 function stripGeneratedSkillCards(files: Awaited<ReturnType<typeof listSkillFiles>>) {
@@ -487,14 +462,10 @@ function buildPublishSource(options: {
   const path = normalizeSourcePath(options.sourcePath);
   if (!rawRepo && !commit && !ref && !options.sourcePath?.trim()) return undefined;
   if (!rawRepo || !commit) fail("--source-repo and --source-commit must be provided together");
-  const repo = normalizeGitHubRepo(rawRepo);
-  if (!repo) fail("--source-repo must be a GitHub repo or URL");
+  const source = resolveGitHubPublishSource(rawRepo, commit, ref);
+  if (!source) fail("--source-repo must be a GitHub repo or URL");
   return {
-    kind: "github" as const,
-    url: `https://github.com/${repo}`,
-    repo,
-    ref: ref || commit,
-    commit,
+    ...source,
     path,
     importedAt: Date.now(),
   };

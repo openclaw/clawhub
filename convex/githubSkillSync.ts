@@ -16,17 +16,21 @@ import {
 } from "./lib/githubImport";
 import { GITHUB_ORG_MEMBERSHIP_VERIFICATION_MAX_AGE_MS } from "./lib/githubOrgMemberships";
 import {
+  getGitHubSyncErrorMessage as getErrorMessage,
+  latestVersionSummary as latestGitHubVersionSummary,
   normalizeRepoPath,
   buildGitHubSkillSourceSnapshot,
   buildGitHubSkillSyncPlan,
   type DiscoveredGitHubSkill,
+  discoveredGitHubSkillContentValidator,
+  discoveredGitHubSkillMetadataValidator,
   type DisplayManifestStatus,
   githubBackedSkillModeration,
   type GitHubSkillScanStatus,
   type GitHubSkillSourceMetadataSnapshot,
   type GitHubSkillSourceSnapshot,
 } from "./lib/githubSkillSync";
-import { adjustGlobalPublicSkillsCount, getPublicSkillVisibilityDelta } from "./lib/globalStats";
+import { adjustGlobalPublicSkillsCount } from "./lib/globalStats";
 import { sha256Hex } from "./lib/hash";
 import { Events, logErrorEvent, logEvent } from "./lib/observabilityEvents";
 import { requirePublisherRole } from "./lib/publishers";
@@ -37,21 +41,22 @@ import {
   isLegacyNvidiaSkillSource,
 } from "./lib/rolloutCapabilities";
 import { buildSkillPresentationIconPath } from "./lib/skillPresentation";
-import { isMacJunkPath, parseFrontmatter } from "./lib/skills";
+import {
+  isDecodableSkillPresentationRaster,
+  storeSkillPresentationAsset,
+} from "./lib/skillPresentationAssetStorage";
+import { isMacJunkPath, parseFrontmatter } from "./lib/skills/skillMarkdown";
 import {
   getSkillBySlugForPublisher,
   getSkillSlugAliasBySlugForPublisher,
 } from "./lib/skills/slugResolution";
+import { getPublicSkillVisibilityDelta } from "./lib/skillSafety";
 import { chunkSkillScanRequestFiles } from "./lib/skillScanRequestFiles";
 import { syncSkillSearchDigestForSkill } from "./lib/skillSearchDigest";
 import { assertValidSkillSlug } from "./lib/skillSlugValidator";
 import { getSkillsShFixtureEnvironmentPolicy } from "./lib/skillsShCatalogEnvironment";
 import { createInitialSkillStats } from "./lib/skillStats";
 import { enqueueNvidiaSkillEvaluation } from "./skillEvaluations";
-import {
-  isDecodableSkillPresentationRaster,
-  storeSkillPresentationAsset,
-} from "./skillPresentationAssets";
 
 const DEFAULT_BRANCH = "main";
 const GITHUB_SKILL_SCAN_ACTION_LEASE_MS = 15 * 60 * 1000;
@@ -121,15 +126,7 @@ export type SyncOneResult = {
   };
 };
 
-type GitHubSkillSourceSyncIssue = {
-  slug: string;
-  path: string;
-  displayName: string;
-  kind: "invalid_slug" | "slug_conflict";
-  severity: "error" | "warning";
-  message: string;
-  existingOwnerHandle?: string;
-};
+type GitHubSkillSourceSyncIssue = NonNullable<Doc<"githubSkillSources">["lastSyncIssues"]>[number];
 
 type SyncManyResult = {
   ok: true;
@@ -209,46 +206,6 @@ function clampInt(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, finite));
 }
 
-const discoveredSkillMetadataValidator = v.object({
-  slug: v.string(),
-  displayName: v.string(),
-  summary: v.optional(v.string()),
-  upstreamVersion: v.optional(v.string()),
-  path: v.string(),
-  skillMarkdownPath: v.string(),
-  skillCardMarkdownPath: v.optional(v.string()),
-  iconAsset: v.optional(
-    v.object({
-      path: v.string(),
-      sha256: v.string(),
-      contentType: v.string(),
-      size: v.number(),
-    }),
-  ),
-  contentHash: v.string(),
-});
-
-const discoveredSkillContentValidator = v.object({
-  slug: v.string(),
-  displayName: v.string(),
-  summary: v.optional(v.string()),
-  upstreamVersion: v.optional(v.string()),
-  path: v.string(),
-  skillMarkdownPath: v.string(),
-  skillMarkdown: v.string(),
-  skillCardMarkdownPath: v.optional(v.string()),
-  skillCardMarkdown: v.optional(v.string()),
-  iconAsset: v.optional(
-    v.object({
-      path: v.string(),
-      sha256: v.string(),
-      contentType: v.string(),
-      size: v.number(),
-    }),
-  ),
-  contentHash: v.string(),
-});
-
 export const sourceSnapshotValidator = v.object({
   repo: v.string(),
   defaultBranch: v.string(),
@@ -256,7 +213,7 @@ export const sourceSnapshotValidator = v.object({
   manifestStatus: displayManifestStatusValidator,
   manifestHash: v.optional(v.string()),
   manifest: v.optional(displayManifestValidator),
-  skills: v.array(discoveredSkillMetadataValidator),
+  skills: v.array(discoveredGitHubSkillMetadataValidator),
 });
 
 const githubSkillScanStatusValidator = v.union(
@@ -1817,16 +1774,6 @@ function githubSkillSyncConflictIssue(
   };
 }
 
-function latestGitHubVersionSummary(version: string | undefined, now: number) {
-  if (!version) return undefined;
-  return {
-    version,
-    createdAt: now,
-    changelog: "Synced from GitHub source.",
-    changelogSource: "auto" as const,
-  };
-}
-
 async function findGitHubSkillRevivalCandidate(
   ctx: MutationCtx,
   args: {
@@ -1951,7 +1898,7 @@ export const upsertGitHubSkillContentInternal = internalMutation({
   args: {
     skillId: v.id("skills"),
     sourceId: v.id("githubSkillSources"),
-    discovered: discoveredSkillContentValidator,
+    discovered: discoveredGitHubSkillContentValidator,
     commit: v.string(),
     now: v.optional(v.number()),
   },
@@ -2002,7 +1949,7 @@ export async function upsertGitHubSkillCandidateContentHandler(
 export const upsertGitHubSkillCandidateContentInternal = internalMutation({
   args: {
     candidateId: v.id("githubSkillCandidates"),
-    discovered: discoveredSkillContentValidator,
+    discovered: discoveredGitHubSkillContentValidator,
     commit: v.string(),
     now: v.optional(v.number()),
   },
@@ -3364,16 +3311,6 @@ async function resolveOwnerUserIdForPublisher(ctx: QueryCtx, publisherId: Id<"pu
     members[0];
   if (!owner) throw new ConvexError("GitHub source owner publisher has no usable owner user");
   return owner.userId;
-}
-
-function getErrorMessage(error: unknown) {
-  if (error instanceof Error) return error.message;
-  if (typeof error === "string") return error;
-  if (error && typeof error === "object" && "message" in error) {
-    const message = (error as { message?: unknown }).message;
-    if (typeof message === "string") return message;
-  }
-  return String(error);
 }
 
 function normalizeRepo(value: string) {

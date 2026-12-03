@@ -1,4 +1,5 @@
 import type { Doc, Id } from "../_generated/dataModel";
+import { toReleaseArtifact } from "./packageArtifacts";
 import { resolvePackageReleaseScanStatus } from "./packageSecurity";
 import type { PublicPublisher } from "./public";
 
@@ -55,6 +56,7 @@ export type PublicPackageDocLike = {
   latestReleaseId?: Id<"packageReleases">;
   channel: "official" | "community" | "private";
   isOfficial: boolean;
+  inheritsOfficial?: boolean;
   scanStatus?: Doc<"packages">["scanStatus"];
   publicDownloadBlocked?: boolean;
   runtimeId?: string;
@@ -62,51 +64,13 @@ export type PublicPackageDocLike = {
   latestVersion?: string | null;
   compatibility?: Doc<"packages">["compatibility"];
   verification?: Doc<"packages">["verification"];
-  artifact?: {
-    kind: "legacy-zip" | "npm-pack";
-    sha256?: string;
-    size?: number;
-    format?: string;
-    npmIntegrity?: string;
-    npmShasum?: string;
-    npmTarballName?: string;
-    npmUnpackedSize?: number;
-    npmFileCount?: number;
-  };
+  artifact?: NonNullable<NonNullable<Doc<"packages">["latestVersionSummary"]>["artifact"]>;
   templateManifestSummary?: Doc<"packageReleases">["clawManifestSummary"];
   templateInventory?: Doc<"packageReleases">["templateInventory"];
   stats?: { downloads: number; installs: number; stars: number; versions: number };
   createdAt: number;
   updatedAt: number;
 };
-
-export function toReleaseArtifact(release: ReleaseLike, packageName?: string) {
-  if (release.artifactKind === "npm-pack") {
-    return {
-      kind: "npm-pack" as const,
-      sha256: release.clawpackSha256,
-      size: release.clawpackSize,
-      format: release.clawpackFormat ?? "tgz",
-      npmIntegrity: release.npmIntegrity,
-      npmShasum: release.npmShasum,
-      npmTarballName: release.npmTarballName,
-      npmUnpackedSize: release.npmUnpackedSize,
-      npmFileCount: release.npmFileCount,
-    };
-  }
-  const sha256 = release.sha256hash;
-  return {
-    kind: "legacy-zip" as const,
-    ...(sha256 ? { sha256 } : {}),
-    ...(release.clawpackSize !== undefined ? { size: release.clawpackSize } : {}),
-    format: "zip",
-    source: "clawhub" as const,
-    artifactKind: "legacy-zip" as const,
-    ...(sha256 ? { artifactSha256: sha256 } : {}),
-    packageName,
-    version: release.version,
-  };
-}
 
 export function toPackageVersionResponse(release: ReleaseLike, packageName: string) {
   const scanStatus = resolvePackageReleaseScanStatus(release);
@@ -143,7 +107,11 @@ export function toPackageMetadataResponse(
   tags: Record<string, string>,
 ) {
   return {
-    package: { ...toPackageDetailResponsePackage(pkg), tags },
+    package: {
+      ...toPackageDetailResponsePackage(pkg),
+      isOfficial: pkg.isOfficial || pkg.inheritsOfficial === true,
+      tags,
+    },
     owner: owner
       ? {
           handle: owner.handle ?? null,
@@ -157,6 +125,7 @@ export function toPackageMetadataResponse(
 
 function toPackageDetailResponsePackage(pkg: PublicPackageDocLike) {
   const {
+    inheritsOfficial: _inheritsOfficial,
     capabilityTags: _capabilityTags,
     capabilities: _capabilities,
     executesCode: _executesCode,

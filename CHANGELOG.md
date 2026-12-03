@@ -2,7 +2,105 @@
 
 ## Unreleased
 
+- Skill archives: discard rejected storage response bodies without delaying or replacing the download error.
+
+- Skill exports: report stream failures without waiting for storage cleanup and release canceled transport readers.
+
+- Skill downloads: stop ZIP work after cancellation, release late sources, and preserve the original error when source cleanup fails.
+
+- Skill exports: use current canonical counters in archive metadata and manifests while retaining legacy values and absent optional install counts.
+
+- Skill details: show canonical counters on owners' non-public skill pages while preserving legacy values and absent optional install counts.
+
+- User statistics: use canonical skill stars and downloads when recomputing user totals, retaining legacy fallback for older skills.
+
+- Proof tooling: close launched browsers when preview or UI proof initialization and context cleanup fail.
+
+- Skill scans: update SkillSpector to 2.13.7 so reaching a scanner budget leaves a partial-coverage record without adding a HIGH finding against the skill. Content-related findings remain visible.
+
+- Pagination: ignore callbacks and requests from previous audit tabs or catalog searches so stale pages cannot mix into the current results.
+
+- Navigation: restore keyboard focus and selection in publisher member menus and the header's More menu.
+
+- Plugin validation: hide native package-entry warnings on bundle plugins, including retained findings from older scans. Applicable findings and scan history remain available.
+
+- Scanner qualification: allow the fixed nonpublishing Template check from protected `next` after Test deploys that exact commit. Publication remains main-only, with no new credentials or selectable fixtures.
+
+- Scanner runtime: adopt the qualified ClawScan 0.4.0 source and released immutable image binding for host skills, whole plugins and Templates, preserving exact source and binary checks.
+
+- Version history: keep skill and plugin versions, dates, release tags, and download controls readable without overlapping on mobile.
+
+- Skill publishing: keep reusable-workflow tooling out of repository-root skills while preserving checkout cleanup.
+
+- Package publishing: exclude reusable-workflow tooling from local root packages while preserving checkout cleanup.
+
+- Scanner installation: pin test-tool dependencies and wheel hashes for each scanner so upstream package releases cannot silently change the qualified host environment.
+
+- CI: deploy the permanent Test environment from the `next` branch instead of `main`. A push to `next` deploys after CI passes for that commit; a manual dispatch deploys the exact current `next` commit. Merging to `main` no longer deploys Test.
+- Release: production deploys no longer require a Test deployment of the exact `main` commit. Test follows `next` and is not a production release gate.
+
+- Management: show Publisher abuse for unsupported view links instead of an empty page. Selected skill and plugin links keep their existing precedence.
+
+- Link previews: release the rendered image and renderer after PNG generation, including when rendering fails.
+
+- Browser tests: start the local preview on `PLAYWRIGHT_PORT` so custom-port runs probe the same server they launch.
+
+- Developer workers: keep shutdown handling with the worker runner when it loads environment files, so an unrelated worktree handler cannot exit first.
+
+- Skill details: keep one README request active across equivalent live updates and render its first response instead of discarding it and fetching again.
+
+- Skill diffs: release Monaco editors and text models in the correct order when switching files or leaving the diff view, preventing model-disposal errors without retaining stale models.
+
+- CLI: remove temporary package-publish directories when preparation fails, including a rejected package version. Caller-owned source directories are preserved.
+
+- CI: keep independent Testbox sessions on the same branch running when another session starts. Repeated runs for the same Testbox still cancel the earlier run.
+
+- Skill reports: a missing skill, a blank reason, and the open-report limit return "Skill not found", "Report reason required.", or "Report limit reached. Please wait for moderation before reporting more." instead of a server failure.
+
+- Templates: the package security API now links a Template release to its Template security-audit page (`/<publisher>/templates/<name>/security-audit`). It used to return the plugin audit address, so OpenClaw opened a Template's audit under `/plugins/`. Plugin links are unchanged.
+- CLI: list skill files in stable path order before publish, so the uploaded file list no longer follows the local filesystem's directory order.
+
+- Agent Skills download: an archive with no SKILL.md returns "Skill archive is missing SKILL.md. Ask the publisher to publish a version containing SKILL.md." instead of a server failure.
+
+- Templates: ClawHub now lists each Template under one of ten categories: Engineering, Operations, Household, Entertainment, Travel, Productivity, Research, Health, Sales, and Product. Household and Entertainment are new; Personal, Governance, Finance, and People are removed. A Template takes the first category its `CLAW.md` declares and ClawHub ignores the rest. If that category is missing or no longer exists, ClawHub classifies the Template instead of rejecting the publish, so every published Template still republishes unchanged. `categories` in API responses stays an array, and `category=personal`, `governance`, `finance`, and `people` still work as list and search filters for the Templates that store them.
+
+- Skill reads: invalid UTF-8 in a skill file is a client error for the readme, skill card, and file text. The message stays "File is not valid UTF-8 text".
+
+- Skill publishing: keep manually edited or cleared changelogs when an earlier preview finishes generating.
+
+- Fix Official directory pagination mixing older search results into a new search or ending a newer page's loading state early.
+
+- Publisher views: dashboard, Add, skill publishing, skill details and audits, and publisher profiles request membership summaries instead of full published inventories. Publishers with incomplete legacy counters keep the existing catalog fallback.
+
+## 0.27.0 - 2026-11-17
+
+- Scan reports: `clawhub scan download <skill> --version <version>` now returns a report when a skill version's publication checks failed before a verdict. It used to answer "Scan results not found". The archive says the scan failed with no safety verdict, lists the check states and whether a retry is waiting, and says to remove Python bytecode when that stopped the scan. Worker errors are not included. Plugin versions are unchanged.
+
+- CLI: add `clawhub skill publication <skill> --version <version>`. It prints the owner-only publication stage for that exact skill version, including whether a retry is already waiting and how to download a stored scan report. A completed publication does not claim the skill is currently visible.
+
+- Package publish: a missing uploaded package tarball is a client error. The message stays "Package tarball upload no longer exists".
+
+- Skill reads: a missing stored skill file is a client error for the readme, skill card, file text, and publish preview text. The message stays "File missing in storage".
+
+- Plugin Inspector: stop storing the `package-json-missing` and `package-openclaw-entry-missing` findings for bundle plugins. A configuration-only Codex, Claude or Cursor bundle has no native package metadata, so a scan no longer shows it a warning that cannot apply (#4754). Nightly findings already stored for a release clear when that release is next scanned; a finding stored at publish time stays.
+
+- Catalog: keep package search versions aligned with the current release when editing metadata on packages with stale version summaries. Package mutations now rely on the shared trigger to refresh search projections.
+
+- Skill publish: a bad upload ticket is a client error. The messages stay "Skill upload ticket is missing, used, or expired", "Uploaded file does not match its skill upload ticket", and "Skill upload ticket does not match this publish".
+
+- Scanning: reuse the shared subprocess runner for legacy pre-publication scanners, bounding captured output to 32 MiB stdout and 1 MiB stderr while preserving scanner verdict exit codes.
+
+- CLI: add `clawhub package audit <name> --version <version>`. It prints the stored A.I.G, SkillSpector, and LLM findings for that exact version, including an A.I.G message that also has a title and the stored LLM explanation. Code plugins also show stored Endor dependency reachability. A missing report is not a clean scan. Source snippets are not printed. It does not change publication or download checks.
+
+## 0.26.0 - 2026-11-12
+
+- Templates: accept native agent settings, including `agent.tools`, and top-level `skills` and `plugins` dependencies in `CLAW.md`. Dependencies can reference exact ClawHub versions or bundled package directories. This fixes the stable CLI rejecting the supported Template format before upload (#4551). Publish an already-built `.tgz`; successful publication does not establish compatibility with a particular OpenClaw consumer release.
+
+- CLI: add `clawhub package publication <name> --version <version>`. It prints whether that exact version is published, still pending, failed, or was never accepted. The public version list hides a pending release, and `package readiness` remains the official-migration check. Older registries that answer the publication URL with a version document or 404 are checked through the version endpoint. A failed attempt says an authorized publisher may recover it with `package recover` and a reason.
+
 - Publishing: run reusable package-publish plugin validation with Node.js 24. The CLI refuses `package validate` under Bun, so the workflow builds the pinned CLI and runs `node packages/clawhub/bin/clawdhub.js package validate`.
+
+- CLI login: denying an expired device code is rejected, the same way approval is. The page then says to run `clawhub login` again and type the new code, including when the browser clock is behind the server. After Authorize or Deny starts, the code field stays on that code and keeps its label. A rejected attempt unlocks the field.
 
 - CLI login: the device page no longer fills the approval code from the link. Type the code from the terminal. The page shows the token label and that approval creates a full API token. A scope other than `read write` is rejected. Authorize and Deny turn off when the code's expiry time passes, including when the page was already open before the code was typed, and the pending query does not read the clock. Expired, used, and mistyped codes say how to continue, and a finished approval no longer shows the code as already used.
 

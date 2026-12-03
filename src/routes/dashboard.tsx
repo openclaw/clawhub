@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { usePaginatedQuery, useQuery } from "convex/react";
-import { ChevronsUpDown, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../../convex/_generated/api";
 import type { Doc } from "../../convex/_generated/dataModel";
@@ -68,9 +68,10 @@ export function Dashboard() {
   const sort: DashboardSortKey = search.sort ?? "updated";
   const view: DashboardView = search.view ?? "list";
 
-  const publishers = useQuery(api.publishers.listMine, me ? {} : "skip") as
-    | DashboardPublisherEntry[]
-    | undefined;
+  const publishers = useQuery(
+    api.publishers.listMine,
+    me ? { includePublishedItems: false } : "skip",
+  ) as DashboardPublisherEntry[] | undefined;
   const [selectedPublisherId, setSelectedPublisherId] = useState<string>("");
   const [loadTimedOut, setLoadTimedOut] = useState(false);
 
@@ -160,6 +161,7 @@ export function Dashboard() {
   const hasQuery = query.trim().length > 0;
   const showLoadMore =
     kindFilter !== "plugin" &&
+    kindFilter !== "template" &&
     kindFilter !== "attention" &&
     skills.length > 0 &&
     skillsStatus === "CanLoadMore";
@@ -207,8 +209,6 @@ export function Dashboard() {
           publishers={resolvedPublishers}
           value={activePublisherId}
           onValueChange={setSelectedPublisherId}
-          triggerClassName="dashboard-welcome-publisher-trigger"
-          triggerIcon={<ChevronsUpDown className="h-4 w-4 opacity-50" />}
         />
       </div>
     ) : null;
@@ -373,7 +373,7 @@ function CatalogEmpty({
         </p>
         <p className="empty-state-body">
           {attentionCount === 0
-            ? "Skills and plugins with security, visibility, or validation issues appear here."
+            ? "Skills, plugins, and templates with security, visibility, or validation issues appear here."
             : "Clear filters or switch tabs to see the full catalog."}
         </p>
         {attentionCount === 0 ? (
@@ -383,6 +383,20 @@ function CatalogEmpty({
             </Link>
           </Button>
         ) : null}
+      </div>
+    );
+  }
+
+  if (kind === "template") {
+    return (
+      <div className="empty-state">
+        <p className="empty-state-title">No templates yet</p>
+        <p className="empty-state-body">
+          Publish an agent template to share it with the community.
+        </p>
+        <Button asChild size="sm" className="mt-4">
+          <a href="/docs/templates#validate-build-and-publish">Publish a template</a>
+        </Button>
       </div>
     );
   }

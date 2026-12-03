@@ -24,8 +24,10 @@ import { TemplateDependencyInventorySchema, TemplateManifestSummarySchema } from
 
 export * from "./packageShared.js";
 
-export const PACKAGE_TRENDING_LEADERBOARD_LIMIT = 200;
-export const PACKAGE_CATEGORY_BATCH_LIMIT = 200;
+export {
+  PACKAGE_CATEGORY_BATCH_LIMIT,
+  PACKAGE_TRENDING_LEADERBOARD_LIMIT,
+} from "./packageLimits.js";
 
 export {
   normalizePackageOwnerHandle,
@@ -192,7 +194,10 @@ export const PluginDiscoveryCategorySchema = type({
 
 export const ApiV1PluginOverviewResponseSchema = type({
   "+": "reject",
-  categories: PluginDiscoveryCategorySchema.array(),
+  categories: PluginDiscoveryCategorySchema.merge({
+    "+": "reject",
+    previewCursor: "string?",
+  }).array(),
   items: PluginOverviewItemSchema.array(),
 });
 export type ApiV1PluginOverviewResponse = (typeof ApiV1PluginOverviewResponseSchema)[inferred];
@@ -279,30 +284,6 @@ export const ApiV1PackageVersionResponseSchema = type({
   }).or("null"),
 });
 export type ApiV1PackageVersionResponse = (typeof ApiV1PackageVersionResponseSchema)[inferred];
-
-export const ApiV1PackageVersionPublicationResponseSchema = type({
-  name: "string",
-  version: "string",
-  state: '"published"|"absent"',
-})
-  .or({ name: "string", version: "string", state: '"pending"', stage: '"staging"' })
-  .or({
-    name: "string",
-    version: "string",
-    state: '"pending"',
-    stage: '"checks"|"finalization"',
-    attemptId: "string",
-  })
-  .or({
-    name: "string",
-    version: "string",
-    state: '"failed"',
-    "attemptId?": "string",
-    recoverable: "boolean",
-  })
-  .onUndeclaredKey("reject");
-export type ApiV1PackageVersionPublicationResponse =
-  (typeof ApiV1PackageVersionPublicationResponseSchema)[inferred];
 
 export const ApiV1PluginDetailResponseSchema = ApiV1PackageResponseSchema.and({
   versions: ApiV1PackageVersionListResponseSchema,

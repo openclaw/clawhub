@@ -1,4 +1,5 @@
 import { createFileRoute, notFound, redirect } from "@tanstack/react-router";
+import { buildLegacyPluginRedirectHref } from "../../../lib/pluginRoutes";
 
 function scopedPluginPath(scope: string, name: string) {
   if (!scope.startsWith("@") || !name) {
@@ -8,9 +9,9 @@ function scopedPluginPath(scope: string, name: string) {
 }
 
 export const Route = createFileRoute("/packages/$scope/$name")({
-  beforeLoad: ({ params }) => {
+  beforeLoad: ({ params, location }) => {
     throw redirect({
-      href: scopedPluginPath(params.scope, params.name),
+      href: buildLegacyPluginRedirectHref(scopedPluginPath(params.scope, params.name), location, 3),
       statusCode: 308,
     });
   },
