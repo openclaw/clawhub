@@ -127,7 +127,7 @@ export function UsersPage({
                 className={removed ? "management-item is-removed" : "management-item"}
               >
                 <div className="management-item-main">
-                  <span className="mono">{label}</span>
+                  <span className="mono break-all">{accountTarget}</span>
                   <div className="management-item-meta">
                     {removed
                       ? user.banReason && user.deletedAt
@@ -160,7 +160,7 @@ export function UsersPage({
                     disabled={user._id === currentUserId}
                     onClick={(event) => {
                       if (user._id === currentUserId) return;
-                      onBanUser(user._id, label, event.currentTarget);
+                      onBanUser(user._id, accountTarget, event.currentTarget);
                     }}
                   >
                     Ban user
@@ -169,7 +169,7 @@ export function UsersPage({
                     <Button
                       type="button"
                       aria-label={`Unban user ${accountTarget}`}
-                      onClick={(event) => onUnbanUser(user._id, label, event.currentTarget)}
+                      onClick={(event) => onUnbanUser(user._id, accountTarget, event.currentTarget)}
                     >
                       Unban user
                     </Button>

@@ -56,6 +56,23 @@ it("mounts the status empty even when the first result count is already availabl
 });
 
 describe("UsersPage ban actions", () => {
+  it("identifies handleless accounts in the row and in ban and unban confirmations", () => {
+    const props = userPageProps();
+    const accounts = [alice, bob].map((user) => ({ ...user, handle: undefined, deletedAt: 4 }));
+    render(<UsersPage {...props} filteredUsers={accounts} />);
+
+    for (const user of accounts) {
+      const target = `@user (account ${user._id})`;
+      const ban = screen.getByRole("button", { name: `Ban user ${target}` });
+      const unban = screen.getByRole("button", { name: `Unban user ${target}` });
+      fireEvent.click(ban);
+      expect(props.onBanUser).toHaveBeenLastCalledWith(user._id, target, ban);
+      fireEvent.click(unban);
+      expect(props.onUnbanUser).toHaveBeenLastCalledWith(user._id, target, unban);
+      expect(screen.getByText(target)).toBeTruthy();
+    }
+  });
+
   it("includes the affected account in each button name without changing the visible labels", () => {
     const bannedAccounts: ManagementUserSummary[] = ["banned-1", "banned-2"].map((id) => ({
       _id: id as ManagementUserSummary["_id"],
