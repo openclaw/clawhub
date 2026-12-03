@@ -50,6 +50,8 @@ vi.mock("../components/PluginListItem", () => ({
     ) : (
       <div>{item.name}</div>
     ),
+  PluginResultItems: ({ items }: { items: Array<{ name: string }> }) =>
+    items.map((item) => <div key={item.name}>{item.name}</div>),
 }));
 
 vi.mock("../components/PublisherListItem", () => ({

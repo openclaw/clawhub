@@ -11,6 +11,7 @@ import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { isOfficialPublisher } from "./officialPublishers";
 import { extractPackageDigestFields } from "./packageSearchDigestProjection";
 import { isPackageBlockedFromPublic } from "./packageSecurity";
+import type { ThemeChip, ThemePreview } from "./pluginThemes";
 import { toPublicPublisher } from "./public";
 import { canAccessPublisherOwnerScope, getOwnerPublisher } from "./publishers";
 import { toPublicPackageFamily, type StoredPackageFamily } from "./templateStorage";
@@ -41,6 +42,8 @@ export type PublicPackageListItem = {
   isOfficial: boolean;
   summary: string | null;
   icon: string | null;
+  themePreview?: ThemePreview;
+  themeChips?: ThemeChip[];
   ownerHandle: string | null;
   ownerImage: string | null;
   ownerOfficial: boolean;
@@ -204,12 +207,14 @@ function defaultPackageStats(): Doc<"packages">["stats"] {
   return { downloads: 0, installs: 0, stars: 0, versions: 0 };
 }
 
-async function resolvePackageListStats(
-  ctx: DbReaderCtx,
-  digest: PackageDigestLike,
-): Promise<Doc<"packages">["stats"]> {
+async function resolvePackageListStats(ctx: DbReaderCtx, digest: PackageDigestLike) {
   const pkg = await ctx.db.get(digest.packageId);
-  return pkg?.stats ?? digest.stats ?? defaultPackageStats();
+  return {
+    stats: pkg?.stats ?? digest.stats ?? defaultPackageStats(),
+    // The package row is already read for stats; it also carries the theme pack card data.
+    themePreview: pkg?.latestVersionSummary?.themePreview,
+    themeChips: pkg?.latestVersionSummary?.themeChips,
+  };
 }
 
 type PackageListReadCache = {
@@ -282,7 +287,7 @@ export async function toPublicPackageListItem(
   const publisher = digest.ownerPublisherId
     ? await readPackagePublisher(ctx, digest.ownerPublisherId, cache)
     : await getOwnerPublisher(ctx, digest);
-  const [stats, ownerOfficial] = await Promise.all([
+  const [{ stats, themePreview, themeChips }, ownerOfficial] = await Promise.all([
     statsPromise,
     readPublisherOfficial(ctx, publisher, cache),
   ]);
@@ -295,6 +300,8 @@ export async function toPublicPackageListItem(
     isOfficial: digest.isOfficial || inheritsOrganizationBadge(digest, publisher, ownerOfficial),
     summary: digest.summary ?? null,
     icon: digest.icon ?? null,
+    ...(themePreview ? { themePreview } : {}),
+    ...(themeChips ? { themeChips } : {}),
     ownerHandle: digest.ownerHandle || null,
     ownerImage: toPublicPublisher(publisher)?.image ?? null,
     ownerOfficial,
@@ -370,6 +377,12 @@ export async function toPublicPackageListItemFromPackage(
     isOfficial: pkg.isOfficial || inheritsOrganizationBadge(pkg, owner, ownerOfficial),
     summary: pkg.summary ?? null,
     icon: pkg.icon ?? null,
+    ...(pkg.latestVersionSummary?.themePreview
+      ? { themePreview: pkg.latestVersionSummary.themePreview }
+      : {}),
+    ...(pkg.latestVersionSummary?.themeChips
+      ? { themeChips: pkg.latestVersionSummary.themeChips }
+      : {}),
     ownerHandle: owner?.handle ?? null,
     ownerImage: owner?.image ?? null,
     ownerOfficial,

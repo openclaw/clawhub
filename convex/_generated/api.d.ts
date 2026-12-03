@@ -190,6 +190,7 @@ import type * as lib_pluginInspectorReleaseScan from "../lib/pluginInspectorRele
 import type * as lib_pluginPortalArchive from "../lib/pluginPortalArchive.js";
 import type * as lib_pluginPortalContract from "../lib/pluginPortalContract.js";
 import type * as lib_pluginScanRouting from "../lib/pluginScanRouting.js";
+import type * as lib_pluginThemes from "../lib/pluginThemes.js";
 import type * as lib_prepublicationReports from "../lib/prepublicationReports.js";
 import type * as lib_public from "../lib/public.js";
 import type * as lib_publicBrowse from "../lib/publicBrowse.js";
@@ -582,6 +583,7 @@ declare const fullApi: ApiFromModules<{
   "lib/pluginPortalArchive": typeof lib_pluginPortalArchive;
   "lib/pluginPortalContract": typeof lib_pluginPortalContract;
   "lib/pluginScanRouting": typeof lib_pluginScanRouting;
+  "lib/pluginThemes": typeof lib_pluginThemes;
   "lib/prepublicationReports": typeof lib_prepublicationReports;
   "lib/public": typeof lib_public;
   "lib/publicBrowse": typeof lib_publicBrowse;

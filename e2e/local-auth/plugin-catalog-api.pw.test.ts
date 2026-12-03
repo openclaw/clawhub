@@ -65,6 +65,7 @@ test("plugin categories API exposes the canonical OpenClaw taxonomy", async ({ r
     "context",
     "voice",
     "web",
+    "themes",
     "computer-use",
     "media",
     "security",
@@ -106,7 +107,7 @@ test("plugin browse exposes product categories and keeps mobile filtering usable
   const categories = page.getByLabel("Plugin categories");
   await expect(categories).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("categories-desktop.png"), fullPage: true });
-  await expect(categories.getByRole("button")).toHaveCount(24);
+  await expect(categories.getByRole("button")).toHaveCount(25);
   await expect(
     categories.getByRole("button", { name: "Documents & files", exact: true }),
   ).toBeVisible();

@@ -13,6 +13,7 @@ import { bundlePluginRuntimeId } from "clawhub-schema/pluginInput";
 import { ConvexError } from "convex/values";
 import semver from "semver";
 import { tryNormalizePackageName } from "./packageReadName";
+import { extractThemePreviews } from "./pluginThemes";
 import {
   formatReservedUnscopedPackageNameMessage,
   isReservedUnscopedPackageName,
@@ -367,6 +368,7 @@ export function derivePluginManifestSummary(params: {
       .filter(([, names]) => names.length > 0),
   );
   const recommendedPrompts = extractRecommendedPrompts(params.pluginManifest.recommendedPrompts);
+  const themes = extractThemePreviews(params.pluginManifest, params.files);
   const providers = declaredCapabilityNames(params.pluginManifest.providers);
   const channels = declaredCapabilityNames(params.pluginManifest.channels);
   const skillManifest = params.skillManifest ?? params.pluginManifest;
@@ -401,6 +403,7 @@ export function derivePluginManifestSummary(params: {
     ...(compatibility ? { compatibility } : {}),
     ...(manifestIdentity ? { manifestIdentity } : {}),
     ...(recommendedPrompts ? { recommendedPrompts } : {}),
+    ...(themes ? { themes } : {}),
     ...(Object.keys(contracts).length ? { contracts } : {}),
     ...(providers.length ? { providers } : {}),
     ...(channels.length ? { channels } : {}),
