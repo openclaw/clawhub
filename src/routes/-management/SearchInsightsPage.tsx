@@ -370,9 +370,11 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
                           {row.change7d >= 0 ? "+" : ""}
                           {row.change7d}
                           <small>
-                            {row.changePercent === null
-                              ? "New"
-                              : `${row.changePercent.toFixed(0)}%`}{" "}
+                            {row.changePercent !== null
+                              ? `${row.changePercent.toFixed(0)}%`
+                              : row.searches7d > 0
+                                ? "New"
+                                : "No change"}{" "}
                             vs previous 7d
                           </small>
                         </td>
