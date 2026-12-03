@@ -198,6 +198,8 @@ export function PromotionsPage({
   const [formError, setFormError] = useState<PromotionFormError | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const now = Date.now();
+  const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const scheduleHint = `Browser time zone: ${browserTimeZone}`;
 
   useEffect(() => {
     const heading = editorHeadingRef.current;
@@ -394,20 +396,22 @@ export function PromotionsPage({
             onChange={(event) => setField("blurb")(event.target.value)}
           />
         </PromotionField>
-        <PromotionField id="promotion-starts" label="Starts *">
+        <PromotionField id="promotion-starts" label="Starts *" hint={scheduleHint}>
           <Input
             id="promotion-starts"
             type="datetime-local"
             step="0.001"
+            aria-describedby="promotion-starts-hint"
             value={form.startsAt}
             onChange={(event) => setField("startsAt")(event.target.value)}
           />
         </PromotionField>
-        <PromotionField id="promotion-ends" label="Ends *">
+        <PromotionField id="promotion-ends" label="Ends *" hint={scheduleHint}>
           <Input
             id="promotion-ends"
             type="datetime-local"
             step="0.001"
+            aria-describedby="promotion-ends-hint"
             value={form.endsAt}
             onChange={(event) => setField("endsAt")(event.target.value)}
           />
@@ -521,7 +525,11 @@ function PromotionField({
     <div className={className ? `promotion-form-field ${className}` : "promotion-form-field"}>
       <Label htmlFor={id}>{label}</Label>
       {children}
-      {hint ? <p className="promotion-form-hint">{hint}</p> : null}
+      {hint ? (
+        <p id={`${id}-hint`} className="promotion-form-hint">
+          {hint}
+        </p>
+      ) : null}
     </div>
   );
 }

@@ -137,6 +137,31 @@ describe("PromotionsPage", () => {
     expect(endsInput.step).toBe("0.001");
   });
 
+  it("describes the browser time zone for both schedule fields in create and edit mode", () => {
+    const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    render(
+      <PromotionsPage
+        promotions={[makePromotion()]}
+        onCreate={vi.fn()}
+        onUpdate={vi.fn()}
+        onSetStatus={vi.fn()}
+      />,
+    );
+
+    const expectScheduleDescriptions = () => {
+      for (const label of ["Starts *", "Ends *"]) {
+        const hintId = screen.getByLabelText(label).getAttribute("aria-describedby");
+        expect(hintId).toBeTruthy();
+        expect(document.getElementById(hintId ?? "")?.textContent).toBe(
+          `Browser time zone: ${browserTimeZone}`,
+        );
+      }
+    };
+    expectScheduleDescriptions();
+    fireEvent.click(screen.getByRole("button", { name: EXAMPLE_EDIT }));
+    expectScheduleDescriptions();
+  });
+
   it("brings the draft validation alert into view on every invalid submission", async () => {
     const onCreate = vi.fn().mockResolvedValue(undefined);
     render(
