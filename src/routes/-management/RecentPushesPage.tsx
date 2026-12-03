@@ -44,7 +44,7 @@ export function RecentPushesPage({
         </div>
         {recentVersions?.map((entry) => (
           <div key={entry.version._id} className="management-item">
-            <div className="management-item-main">
+            <div className="management-item-main wrap-anywhere">
               <strong>{entry.skill?.displayName ?? "Unknown skill"}</strong>
               <div className="section-subtitle m-0">
                 v{entry.version.version} · @{entry.owner?.handle ?? entry.owner?.name ?? "user"} ·{" "}
