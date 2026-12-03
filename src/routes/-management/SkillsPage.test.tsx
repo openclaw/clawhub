@@ -251,7 +251,37 @@ it("sets a trimmed canonical slug and does not offer clearing without a target",
   expect(set.disabled).toBe(false);
   fireEvent.click(set);
   expect(onSetDuplicate.mock.calls).toEqual([[skillId, originalSlug]]);
-  expect((await screen.findByRole("status")).textContent).toBe("Duplicate target set.");
+  expect((await screen.findByRole("status")).textContent).toBe(
+    `Duplicate target set to ${originalSlug}.`,
+  );
+});
+
+it("replaces the previous result with guidance for the managed slug and keeps the saved target", async () => {
+  const { onSetDuplicate } = renderSkill({ withDuplicate: true });
+  const draft = await screen.findByRole<HTMLInputElement>("textbox", {
+    name: "canonical skill slug",
+  });
+  const set = button("Set duplicate");
+  fireEvent.change(draft, { target: { value: "other-skill" } });
+  fireEvent.click(set);
+  await screen.findByRole("status");
+
+  fireEvent.change(draft, { target: { value: `  ${skillId.toUpperCase()}  ` } });
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(
+    screen.getByText("Choose a different skill. A skill cannot be its own duplicate target."),
+  ).toBeTruthy();
+  expect(draft.getAttribute("aria-invalid")).toBe("true");
+  expect(draft.getAttribute("aria-describedby")?.split(" ")).toContain("management-duplicate-hint");
+  expect(set.disabled).toBe(true);
+  fireEvent.click(set);
+  expect(onSetDuplicate.mock.calls).toEqual([[skillId, "other-skill"]]);
+  expect(screen.getByText(`Current duplicate target: ${originalSlug}`)).toBeTruthy();
+  expect(button("Clear duplicate").disabled).toBe(false);
+
+  fireEvent.change(draft, { target: { value: "another-skill" } });
+  expect(draft.hasAttribute("aria-invalid")).toBe(false);
+  expect(set.disabled).toBe(false);
 });
 
 it("explains a real-shaped Featured capacity error inline and in one toast, then allows retry", async () => {
@@ -327,6 +357,14 @@ it("preserves a duplicate draft on failure and serializes set and clear", async 
   expect(toastError.mock.calls).toEqual([["Canonical skill not found"]]);
   expect(draft.value).toBe("  missing-skill  ");
   expect(button("Clear duplicate").disabled).toBe(false);
+
+  fireEvent.change(draft, { target: { value: "replacement-skill" } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(button("Set duplicate"));
+  expect((await screen.findByRole("status")).textContent).toBe(
+    "Duplicate target set to replacement-skill.",
+  );
+  expect(onSetDuplicate.mock.calls.at(-1)).toEqual([skillId, "replacement-skill"]);
 });
 
 it("does not offer admin actions to moderators", async () => {
