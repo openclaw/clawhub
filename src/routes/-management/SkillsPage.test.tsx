@@ -27,6 +27,7 @@ afterEach(() => vi.restoreAllMocks());
 function renderSkill({
   withDuplicate = false,
   admin = false,
+  ownerSummary = "Loading owners…",
   nextOwner = ownerId,
   featured = false,
   official = false,
@@ -34,6 +35,7 @@ function renderSkill({
 }: {
   withDuplicate?: boolean;
   admin?: boolean;
+  ownerSummary?: string;
   nextOwner?: Id<"users">;
   featured?: boolean;
   official?: boolean;
@@ -107,7 +109,7 @@ function renderSkill({
             currentUserId={null}
             ownerOptions={[]}
             ownerSearch=""
-            ownerSummary=""
+            ownerSummary={ownerSummary}
             ownerUsers={[]}
             selectedDuplicate={draft}
             selectedOwner={nextOwner}
@@ -163,6 +165,16 @@ function pendingMutation() {
 function button(name: string) {
   return screen.getByRole<HTMLButtonElement>("button", { name });
 }
+
+it.each(["Loading owners…", "Showing 2 of 2"])(
+  "keeps the owner search name separate from the %s status",
+  async (ownerSummary) => {
+    renderSkill({ admin: true, ownerSummary });
+
+    expect(await screen.findByRole("searchbox", { name: "owner search" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(ownerSummary);
+  },
+);
 
 it("only clears an existing duplicate target through the explicit action", async () => {
   const { onSetDuplicate } = renderSkill({ withDuplicate: true });
@@ -321,7 +333,7 @@ it("awaits owner transfer and leaves the selection available on rejection", asyn
   expect((await screen.findByRole("alert")).textContent).toBe("User not found");
   expect(toastError.mock.calls).toEqual([["User not found"]]);
   fireEvent.click(button("Change owner"));
-  expect((await screen.findByRole("status")).textContent).toBe("Skill owner changed.");
+  expect((await screen.findByText("Skill owner changed.")).getAttribute("role")).toBe("status");
   expect(onChangeOwner.mock.calls).toEqual([
     [skillId, newOwnerId],
     [skillId, newOwnerId],
@@ -358,7 +370,7 @@ it.each([
     const mutate = callbacks[action];
     fireEvent.click(await screen.findByRole("button", { name: label }));
     expect(button(pending).disabled).toBe(true);
-    expect((await screen.findByRole("status")).textContent).toBe(success);
+    expect((await screen.findByText(success)).getAttribute("role")).toBe("status");
     expect(mutate.mock.calls).toEqual([[skillId, value]]);
     expect(callbacks.toastSuccess.mock.calls).toEqual([[success]]);
   },
