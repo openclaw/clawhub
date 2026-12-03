@@ -4,6 +4,9 @@ import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PromotionsPage } from "./PromotionsPage";
 
+const EXAMPLE_EDIT = "Edit Free Example models (example-models-launch)";
+const EXAMPLE_ACTIVATE = "Activate Free Example models (example-models-launch)";
+
 function makePromotion(overrides: Record<string, unknown> = {}) {
   return {
     _id: "promotions:1",
@@ -45,6 +48,46 @@ describe("PromotionsPage", () => {
     }
   });
 
+  it("distinguishes row actions even when promotions share a title", () => {
+    const rows = [
+      { slug: "spring-us", status: "draft", action: "Activate" },
+      { slug: "spring-eu", status: "draft", action: "Activate" },
+      { slug: "spring-au", status: "active", action: "End" },
+      { slug: "spring-ca", status: "active", action: "End" },
+    ] as const;
+    const onSetStatus = vi.fn();
+    render(
+      <PromotionsPage
+        promotions={rows.map(({ slug, status }, index) =>
+          makePromotion({ _id: `promotions:${index + 1}`, slug, status }),
+        )}
+        onCreate={vi.fn()}
+        onUpdate={vi.fn()}
+        onSetStatus={onSetStatus}
+      />,
+    );
+
+    for (const { slug, action } of rows) {
+      expect(
+        screen.getByRole("button", { name: `Edit Free Example models (${slug})` }).textContent,
+      ).toBe("Edit");
+      expect(
+        screen.getByRole("button", { name: `${action} Free Example models (${slug})` }).textContent,
+      ).toBe(action);
+    }
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit Free Example models (spring-eu)" }));
+    expect(screen.getByRole("textbox", { name: "Slug *" })).toHaveProperty("value", "spring-eu");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Activate Free Example models (spring-eu)" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "End Free Example models (spring-ca)" }));
+    expect(onSetStatus.mock.calls).toEqual([
+      ["spring-eu", "active"],
+      ["spring-ca", "ended"],
+    ]);
+  });
+
   it("moves focus to the populated editor every time Edit is chosen", () => {
     const onSetStatus = vi.fn();
     render(
@@ -56,7 +99,7 @@ describe("PromotionsPage", () => {
       />,
     );
 
-    const edit = screen.getByRole("button", { name: "Edit" });
+    const edit = screen.getByRole("button", { name: EXAMPLE_EDIT });
     const heading = screen.getByRole("heading", { name: "Create promotion" });
     const slug = screen.getByRole("textbox", { name: "Slug *" }) as HTMLInputElement;
     const focusedSlugs: string[] = [];
@@ -84,7 +127,7 @@ describe("PromotionsPage", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: EXAMPLE_EDIT }));
 
     const startsInput = screen.getByLabelText("Starts *") as HTMLInputElement;
     const endsInput = screen.getByLabelText("Ends *") as HTMLInputElement;
@@ -145,7 +188,7 @@ describe("PromotionsPage", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: EXAMPLE_EDIT }));
     fireEvent.change(screen.getByLabelText("Models *"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     const alert = screen.getByRole("alert");
@@ -224,10 +267,10 @@ describe("PromotionsPage", () => {
       />,
     );
 
-    const edit = screen.getByRole("button", { name: "Edit" });
+    const edit = screen.getByRole("button", { name: EXAMPLE_EDIT });
     fireEvent.click(edit);
     const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save changes" });
-    const activate = screen.getByRole<HTMLButtonElement>("button", { name: "Activate" });
+    const activate = screen.getByRole<HTMLButtonElement>("button", { name: EXAMPLE_ACTIVATE });
     const slug = screen.getByLabelText("Slug *");
     const title = screen.getByLabelText("Title *");
     fireEvent.change(slug, { target: { value: "spring-launch-revised" } });
@@ -276,7 +319,7 @@ describe("PromotionsPage", () => {
         />,
       );
 
-      fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+      fireEvent.click(screen.getByRole("button", { name: EXAMPLE_EDIT }));
       fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
       unmount();
 
@@ -310,7 +353,7 @@ describe("PromotionsPage", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: EXAMPLE_EDIT }));
     expect((screen.getByLabelText("Models *") as HTMLTextAreaElement).value).toBe(
       String.raw`example-provider/example\\model\|alpha | Turbo \| Pro`,
     );
@@ -358,6 +401,6 @@ describe("PromotionsPage", () => {
       />,
     );
 
-    expect(screen.queryByRole("button", { name: "Activate" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Activate(?: |$)/u })).toBeNull();
   });
 });

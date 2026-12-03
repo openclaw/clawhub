@@ -307,6 +307,7 @@ export function PromotionsPage({
                   className="management-action-btn"
                   type="button"
                   disabled={submitting}
+                  aria-label={`Edit ${promotion.title} (${promotion.slug})`}
                   onClick={() => {
                     setForm(promotionToForm(promotion));
                     // Each click should return to the editor, even for the same draft.
@@ -320,6 +321,7 @@ export function PromotionsPage({
                   <Button
                     className="management-action-btn"
                     type="button"
+                    aria-label={`Activate ${promotion.title} (${promotion.slug})`}
                     onClick={() => onSetStatus(promotion.slug, "active")}
                   >
                     Activate
@@ -329,6 +331,7 @@ export function PromotionsPage({
                   <Button
                     className="management-action-btn"
                     type="button"
+                    aria-label={`End ${promotion.title} (${promotion.slug})`}
                     onClick={() => onSetStatus(promotion.slug, "ended")}
                   >
                     End
