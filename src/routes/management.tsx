@@ -252,12 +252,11 @@ export function Management() {
   );
 
   const userQuery = userSearchDebounced.trim();
-  const userResult = useStableQuery(
-    useQuery(
-      api.users.list,
-      admin && activeView === "users" ? { limit: 200, search: userQuery || undefined } : "skip",
-    ) as ManagementUserListResult | undefined,
-  );
+  const userQueryResult = useQuery(
+    api.users.list,
+    admin && activeView === "users" ? { limit: 200, search: userQuery || undefined } : "skip",
+  ) as ManagementUserListResult | undefined;
+  const userResult = useStableQuery(userQueryResult);
   const ownerQuery = ownerSearchDebounced.trim();
   const ownerResult = useStableQuery(
     useQuery(
@@ -411,9 +410,19 @@ export function Management() {
 
   const filteredUsers = userResult?.items ?? [];
   const userTotal = userResult?.total ?? 0;
-  const userSummary = userResult
-    ? `Showing ${filteredUsers.length} of ${userTotal}`
-    : "Loading users…";
+  // Keep previous rows available while typing, but only announce the current query's results.
+  const userResultsPending = userSearch.trim() !== userQuery || userQueryResult === undefined;
+  const userSummary = userResultsPending
+    ? userResult
+      ? "Updating users…"
+      : "Loading users…"
+    : userQuery
+      ? userTotal === 0
+        ? "No matches found"
+        : filteredUsers.length < userTotal
+          ? `Showing ${filteredUsers.length} of ${userTotal} matches`
+          : `${userTotal} ${userTotal === 1 ? "match" : "matches"} found`
+      : `Showing ${filteredUsers.length} recent ${filteredUsers.length === 1 ? "user" : "users"}`;
   const ownerUsers = ownerResult?.items ?? [];
   const selectedOwnerOption: ManagementOwnerOption | null = selectedSkill?.owner?.linkedUserId
     ? {
@@ -433,13 +442,11 @@ export function Management() {
   const ownerSummary = ownerResult
     ? `Showing ${ownerOptions.length} of ${Math.max(ownerResult.total, ownerOptions.length)}`
     : "Loading owners…";
-  const userEmptyLabel = userResult
-    ? filteredUsers.length === 0
-      ? userQuery
-        ? "No matching users."
-        : "No users yet."
-      : ""
-    : "Loading users…";
+  const userEmptyLabel = userResultsPending
+    ? null
+    : userQuery
+      ? "Try an exact handle to find an older account."
+      : "No users yet.";
 
   const managePlugin = () => {
     const name = pluginSearch.trim();
@@ -868,6 +875,7 @@ export function Management() {
           <UsersPage
             currentUserId={me?._id ?? null}
             filteredUsers={filteredUsers}
+            resultsPending={userResultsPending}
             search={userSearch}
             summary={userSummary}
             userEmptyLabel={userEmptyLabel}

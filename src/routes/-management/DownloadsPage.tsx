@@ -22,8 +22,15 @@ type DownloadSummary = {
 };
 
 const numbers = new Intl.NumberFormat("en-US");
-const timestamp = (value: number) =>
-  new Date(value).toLocaleString(undefined, { timeZone: "UTC", timeZoneName: "short" });
+
+function SummaryTime({ value }: { value: number }) {
+  const date = new Date(value);
+  return (
+    <time dateTime={date.toISOString()}>
+      {date.toLocaleString(undefined, { timeZone: "UTC", timeZoneName: "short" })}
+    </time>
+  );
+}
 
 export function DownloadsPage() {
   const convex = useConvex();
@@ -173,7 +180,7 @@ export function DownloadsPage() {
           <h2 className="text-sm text-muted-foreground">Past 24 hours</h2>
           <p className="text-4xl font-semibold tabular-nums">{count(summary?.downloadsLast24h)}</p>
           <p className="text-sm text-muted-foreground">
-            A rolling 24-hour window, not yesterday’s UTC total.
+            A rolling 24-hour window ending when the report began, not yesterday’s UTC total.
           </p>
         </Card>
         <Card>
@@ -197,16 +204,18 @@ export function DownloadsPage() {
         ) : null}
         {summary?.generatedAt != null ? (
           <p>
-            Generated{" "}
-            <time dateTime={new Date(summary.generatedAt).toISOString()}>
-              {timestamp(summary.generatedAt)}
-            </time>
+            Report completed: <SummaryTime value={summary.generatedAt} />
           </p>
         ) : null}
         {summary?.windowStartAt != null && summary.windowEndAt != null ? (
-          <p className="text-sm text-muted-foreground">
-            Window: {timestamp(summary.windowStartAt)} – {timestamp(summary.windowEndAt)}
-          </p>
+          <div className="text-sm text-muted-foreground">
+            <p>
+              Window start (included): <SummaryTime value={summary.windowStartAt} />
+            </p>
+            <p>
+              Window end (excluded): <SummaryTime value={summary.windowEndAt} />
+            </p>
+          </div>
         ) : null}
         {stale ? (
           <p role="status">
