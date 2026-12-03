@@ -88,6 +88,10 @@ function renderSkill({
     component: function SkillFixture() {
       const [draft, setDraft] = useState(withDuplicate ? originalSlug : "");
       const [isOther, setOther] = useState(false);
+      const [ownerSearch, setOwnerSearch] = useState("");
+      const ownerOptions = [ownerId, newOwnerId]
+        .filter((id) => id === ownerId || id.includes(ownerSearch))
+        .map((userId) => ({ userId, label: `@${userId}` }));
       const selected = isOther
         ? {
             ...selectedSkill,
@@ -109,8 +113,8 @@ function renderSkill({
           <SkillsPage
             admin={admin}
             currentUserId={null}
-            ownerOptions={[]}
-            ownerSearch=""
+            ownerOptions={ownerOptions}
+            ownerSearch={ownerSearch}
             ownerSummary={ownerSummary}
             ownerUsers={[]}
             selectedDuplicate={draft}
@@ -121,7 +125,7 @@ function renderSkill({
             staff
             onBanUser={noop}
             onChangeOwner={onChangeOwner}
-            onChangeOwnerSearch={noop}
+            onChangeOwnerSearch={setOwnerSearch}
             onChangeSelectedDuplicate={setDraft}
             onChangeSelectedOwner={noop}
             onChangeSkillSearch={noop}
@@ -360,6 +364,26 @@ it("disables owner changes when the draft matches the persisted owner", async ()
   expect(change.disabled).toBe(true);
   fireEvent.click(change);
   expect(onChangeOwner).not.toHaveBeenCalled();
+});
+
+it("does not transfer to an owner who is no longer visible in the picker", async () => {
+  const { onChangeOwner } = renderSkill({ admin: true, nextOwner: newOwnerId });
+  const search = await screen.findByRole("searchbox", { name: "owner search" });
+  const picker = screen.getByRole("combobox");
+  expect(picker.textContent).toBe(`@${newOwnerId}`);
+  expect(button("Change owner").disabled).toBe(false);
+
+  fireEvent.change(search, { target: { value: "no-match" } });
+  expect(picker.textContent).toBe("Select an owner");
+  fireEvent.click(button("Change owner"));
+  expect(onChangeOwner).not.toHaveBeenCalled();
+  expect(button("Change owner").disabled).toBe(true);
+
+  fireEvent.change(search, { target: { value: "studio" } });
+  expect(picker.textContent).toBe(`@${newOwnerId}`);
+  fireEvent.click(button("Change owner"));
+  await screen.findByText("Skill owner changed.");
+  expect(onChangeOwner.mock.calls).toEqual([[skillId, newOwnerId]]);
 });
 
 it("awaits owner transfer and leaves the selection available on rejection", async () => {
