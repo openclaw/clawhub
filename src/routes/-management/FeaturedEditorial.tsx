@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "convex/react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import {
   FEATURED_EDITORIAL_SLOTS,
@@ -25,14 +25,22 @@ export function FeaturedEditorial({
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const focusAddedChoiceRef = useRef(false);
-  const focusNewChoice = useCallback((input: HTMLInputElement | null) => {
-    if (!input || !focusAddedChoiceRef.current) return;
-    focusAddedChoiceRef.current = false;
-    input.focus();
-  }, []);
+  const pendingFocusIndex = useRef<number | null>(null);
+  const pluginNameInputs = useRef<Array<HTMLInputElement | null>>([]);
+  const addChoiceRef = useRef<HTMLButtonElement>(null);
   const saveErrorRef = useRef<HTMLDivElement>(null);
   const saveControlsRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const index = pendingFocusIndex.current;
+    if (index === null) return;
+    pendingFocusIndex.current = null;
+    if (!draft) return;
+    // Focus the chosen slot after its input is mounted and its value is committed.
+    const lastIndex = draft.items.length - 1;
+    const target =
+      lastIndex < 0 ? addChoiceRef.current : pluginNameInputs.current[Math.min(index, lastIndex)];
+    target?.focus();
+  }, [draft]);
   useEffect(() => {
     if (!error) return;
     // Reveal the retry controls as well as restoring focus after a rejected save.
@@ -175,7 +183,9 @@ export function FeaturedEditorial({
                   <label>
                     Plugin name
                     <input
-                      ref={index === draft.items.length - 1 ? focusNewChoice : undefined}
+                      ref={(input) => {
+                        pluginNameInputs.current[index] = input;
+                      }}
                       required
                       maxLength={200}
                       value={item.name}
@@ -225,15 +235,16 @@ export function FeaturedEditorial({
                     <Button
                       type="button"
                       variant="outline"
-                      onClick={() =>
+                      onClick={() => {
+                        pendingFocusIndex.current = index;
                         setDraft(
                           (current) =>
                             current && {
                               ...current,
                               items: current.items.filter((_, i) => i !== index),
                             },
-                        )
-                      }
+                        );
+                      }}
                     >
                       Clear slot {index + 1}
                     </Button>
@@ -252,12 +263,13 @@ export function FeaturedEditorial({
             ) : null}
             {draft.items.length < FEATURED_EDITORIAL_SLOTS ? (
               <Button
+                ref={addChoiceRef}
                 type="button"
                 variant="outline"
                 disabled={saving}
                 onClick={() => {
-                  // The new row is before Add in tab order, and Add unmounts at the limit.
-                  focusAddedChoiceRef.current = true;
+                  // The new input is before Add in tab order, and Add disappears at the limit.
+                  pendingFocusIndex.current = draft.items.length;
                   setDraft(
                     (current) =>
                       current && {

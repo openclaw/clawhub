@@ -166,7 +166,9 @@ describe("SearchInsightsPage", () => {
     expect(screen.getByText(/metered ClawHub downloads \/ 30 days/)).toBeTruthy();
     expect(screen.getByText(/1 ready of 16 plugins/)).toBeTruthy();
     expect(screen.getByText(/7 open telemetry places. We do not pad/)).toBeTruthy();
-    expect(screen.getByText(/Slot 9 · Metered ClawHub downloads/)).toBeTruthy();
+    expect(screen.getByText("Slot 9").closest("small")?.textContent).toBe(
+      "Slot 9 · Metered ClawHub downloads",
+    );
     expect(screen.getByText(/do not establish demand for an individual artifact/)).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByRole("region", { name: "Search demand results" })).toBeNull();

@@ -98,16 +98,21 @@ describe("ReportsPage", () => {
       expect(screen.getByText(target).parentElement?.textContent).toBe(`${target} · v— · 1 report`);
     }
 
-    fireEvent.click(screen.getByRole("button", { name: "Hide alice/example-skill" }));
-    fireEvent.click(screen.getByRole("button", { name: "Hard delete bob/example-tool" }));
-    expect(props.onHardDeleteSkill).toHaveBeenCalledExactlyOnceWith(second.skill);
+    const hide = screen.getByRole("button", { name: "Hide alice/example-skill" });
+    const hardDelete = screen.getByRole("button", { name: "Hard delete bob/example-tool" });
+    fireEvent.click(hide);
+    fireEvent.click(hardDelete);
+    expect(props.onHardDeleteSkill).toHaveBeenCalledExactlyOnceWith(second.skill, hardDelete);
 
     const hidden = { ...second, skill: { ...second.skill, softDeletedAt: 2 } };
     rerender(<ReportsPage {...props} admin={false} items={[first, hidden]} />);
     const restore = screen.getByRole("button", { name: "Restore bob/example-tool" });
     expect(restore.textContent).toBe("Restore");
     fireEvent.click(restore);
-    expect(props.onToggleSkillHidden.mock.calls).toEqual([[first.skill], [hidden.skill]]);
+    expect(props.onToggleSkillHidden.mock.calls).toEqual([
+      [first.skill, hide],
+      [hidden.skill, restore],
+    ]);
     expect(screen.queryByRole("button", { name: /^Hard delete/ })).toBeNull();
   });
 });
