@@ -31,10 +31,10 @@ export function UsersPage({
   search: string;
   summary: string;
   userEmptyLabel: string | null;
-  onBanUser: (userId: Id<"users">, label: string) => void;
+  onBanUser: (userId: Id<"users">, label: string, opener: HTMLButtonElement) => void;
   onChangeSearch: (value: string) => void;
   onSetRole: (userId: Id<"users">, role: ManagementRole) => Promise<unknown>;
-  onUnbanUser: (userId: Id<"users">, label: string) => void;
+  onUnbanUser: (userId: Id<"users">, label: string, opener: HTMLButtonElement) => void;
 }) {
   const filterId = useId();
   const filterHintId = `${filterId}-hint`;
@@ -157,15 +157,18 @@ export function UsersPage({
                     type="button"
                     variant="destructive"
                     disabled={user._id === currentUserId}
-                    onClick={() => {
+                    onClick={(event) => {
                       if (user._id === currentUserId) return;
-                      onBanUser(user._id, label);
+                      onBanUser(user._id, label, event.currentTarget);
                     }}
                   >
                     Ban user
                   </Button>
                   {user.deletedAt && !user.deactivatedAt ? (
-                    <Button type="button" onClick={() => onUnbanUser(user._id, label)}>
+                    <Button
+                      type="button"
+                      onClick={(event) => onUnbanUser(user._id, label, event.currentTarget)}
+                    >
                       Unban user
                     </Button>
                   ) : null}

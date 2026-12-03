@@ -20,8 +20,8 @@ export function ReportsPage({
   search: string;
   summary: string;
   onChangeSearch: (value: string) => void;
-  onHardDeleteSkill: (skill: Doc<"skills">) => void;
-  onToggleSkillHidden: (skill: Doc<"skills">) => void;
+  onHardDeleteSkill: (skill: Doc<"skills">, opener: HTMLButtonElement) => void;
+  onToggleSkillHidden: (skill: Doc<"skills">, opener: HTMLButtonElement) => void;
 }) {
   const searchId = useId();
 
@@ -113,7 +113,7 @@ export function ReportsPage({
                   <Button
                     type="button"
                     aria-label={`${visibilityAction} ${skillTarget}`}
-                    onClick={() => onToggleSkillHidden(skill)}
+                    onClick={(event) => onToggleSkillHidden(skill, event.currentTarget)}
                   >
                     {visibilityAction}
                   </Button>
@@ -122,7 +122,7 @@ export function ReportsPage({
                       type="button"
                       variant="destructive"
                       aria-label={`Hard delete ${skillTarget}`}
-                      onClick={() => onHardDeleteSkill(skill)}
+                      onClick={(event) => onHardDeleteSkill(skill, event.currentTarget)}
                     >
                       Hard delete
                     </Button>
