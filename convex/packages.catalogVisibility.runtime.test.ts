@@ -5,6 +5,11 @@ import { register as registerRateLimiter } from "@convex-dev/rate-limiter/test";
 import { convexTest } from "convex-test";
 import { describe, expect, it, vi } from "vitest";
 
+// Registry tests never depend on a live vendor catalog.
+vi.mock("./lib/composioCatalog", () => ({
+  createComposioLookup: () => async () => null,
+}));
+
 // Route behavior assumes verified ingress; trust validation is covered by httpRateLimit.edge.test.ts.
 vi.mock("./lib/verifiedClientIp", () => ({
   getVerifiedClientIp: async () => "203.0.113.1",
