@@ -125,26 +125,72 @@ describe("PluginsPage selected plugin actions", () => {
 });
 
 describe("PluginsPage result card", () => {
+  const reservedPackage = {
+    _id: "packages:weather" as Id<"packages">,
+    _creationTime: 1,
+    name: "@example/weather",
+    normalizedName: "@example/weather",
+    displayName: "Weather",
+    ownerUserId: "users:example" as Id<"users">,
+    family: "code-plugin",
+    templateProfilePolicyVersion: undefined,
+    channel: "private",
+    isOfficial: false,
+    tags: {},
+    stats: { downloads: 0, installs: 0, stars: 0, versions: 0 },
+    createdAt: 1,
+    updatedAt: 1,
+  } satisfies NonNullable<PluginByNameResult>["package"];
+
+  it("shows whether the selected package has a latest release", () => {
+    const selection = {
+      package: reservedPackage,
+      owner: null,
+      latestRelease: null,
+      highlighted: null,
+    };
+    const selectedProps = { ...props, selectedPluginName: reservedPackage.name };
+    const { rerender } = render(<PluginsPage {...selectedProps} selectedPlugin={selection} />);
+    expect(screen.getByText("No latest release", { exact: false })).toBeTruthy();
+
+    const release = {
+      _id: "packageReleases:weather" as Id<"packageReleases">,
+      _creationTime: 2,
+      packageId: reservedPackage._id,
+      version: "1.2.0",
+      changelog: "Initial release",
+      distTags: ["latest"],
+      files: [],
+      integritySha256: "test",
+      createdBy: reservedPackage.ownerUserId,
+      createdAt: 2,
+    };
+    const publishedPackage = {
+      ...reservedPackage,
+      latestReleaseId: release._id,
+      stats: { ...reservedPackage.stats, versions: 1 },
+    };
+    rerender(
+      <PluginsPage
+        {...selectedProps}
+        selectedPlugin={{ ...selection, package: publishedPackage, latestRelease: release }}
+      />,
+    );
+    expect(screen.getByText("v1.2.0", { exact: false })).toBeTruthy();
+    expect(screen.queryByText(/No latest release/)).toBeNull();
+  });
+
   it("wraps complete long metadata without changing the result actions", () => {
     const name = `@example/${"telemetrypipeline".repeat(7)}`;
     const summary = `Pipeline identifier: ${"telemetrypipeline".repeat(10)}`;
     const onSetPackageBatch = vi.fn();
     const plugin = {
-      _id: "packages:telemetry" as Id<"packages">,
-      _creationTime: 1,
+      ...reservedPackage,
       name,
       normalizedName: name,
       displayName: "Telemetry Pipeline",
       summary,
-      ownerUserId: "users:example" as Id<"users">,
-      family: "code-plugin",
-      templateProfilePolicyVersion: undefined,
       channel: "community",
-      isOfficial: false,
-      tags: {},
-      stats: { downloads: 0, installs: 0, stars: 0, versions: 0 },
-      createdAt: 1,
-      updatedAt: 1,
     } satisfies NonNullable<PluginByNameResult>["package"];
 
     render(
