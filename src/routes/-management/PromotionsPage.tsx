@@ -196,8 +196,9 @@ export function PromotionsPage({
   ) => void;
 }) {
   const [form, setForm] = useState<PromotionFormState>(EMPTY_FORM);
-  const [editing, setEditing] = useState<{ slug: string } | null>(null);
+  const [editing, setEditing] = useState<{ slug: string; trigger: HTMLButtonElement } | null>(null);
   const editingSlug = editing?.slug ?? null;
+  const promotionsHeadingRef = useRef<HTMLHeadingElement>(null);
   const editorHeadingRef = useRef<HTMLHeadingElement>(null);
   const formErrorRef = useRef<HTMLDivElement>(null);
   const [formError, setFormError] = useState<PromotionFormError | null>(null);
@@ -231,6 +232,16 @@ export function PromotionsPage({
     setForm(EMPTY_FORM);
     setEditing(null);
     setFormError(null);
+  };
+
+  const cancelEdit = () => {
+    const trigger = editing?.trigger;
+    const target =
+      trigger?.isConnected && !trigger.disabled ? trigger : promotionsHeadingRef.current;
+    // Move focus before resetting the form unmounts the focused Cancel button.
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "center" });
+    resetForm();
   };
 
   const submit = async (submitButton: HTMLButtonElement) => {
@@ -275,7 +286,9 @@ export function PromotionsPage({
 
   return (
     <div className="management-view">
-      <h2 className="section-title text-[1.2rem] m-0">Promotions</h2>
+      <h2 ref={promotionsHeadingRef} tabIndex={-1} className="section-title text-[1.2rem] m-0">
+        Promotions
+      </h2>
       <p className="section-subtitle m-0 mt-1">
         Promotional offers surfaced to the OpenClaw CLI at runtime. New promotions start as drafts;
         only active promotions inside their window are visible publicly.
@@ -313,10 +326,10 @@ export function PromotionsPage({
                   type="button"
                   disabled={submitting}
                   aria-label={`Edit ${promotion.title} (${promotion.slug})`}
-                  onClick={() => {
+                  onClick={(event) => {
                     setForm(promotionToForm(promotion));
                     // Each click should return to the editor, even for the same draft.
-                    setEditing({ slug: promotion.slug });
+                    setEditing({ slug: promotion.slug, trigger: event.currentTarget });
                     setFormError(null);
                   }}
                 >
@@ -500,7 +513,7 @@ export function PromotionsPage({
           {editingSlug ? "Save changes" : "Create draft"}
         </Button>
         {editingSlug ? (
-          <Button type="button" variant="outline" onClick={resetForm} disabled={submitting}>
+          <Button type="button" variant="outline" onClick={cancelEdit} disabled={submitting}>
             Cancel edit
           </Button>
         ) : null}
