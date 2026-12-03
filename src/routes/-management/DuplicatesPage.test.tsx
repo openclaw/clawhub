@@ -49,11 +49,11 @@ function makeEntry(slug = "calendar-digest"): DuplicateCandidateEntry {
 }
 
 function renderQueue(
-  duplicateCandidates: DuplicateCandidateEntry[],
+  duplicateCandidates: DuplicateCandidateEntry[] | undefined,
   onSetDuplicate: ComponentProps<typeof DuplicatesPage>["onSetDuplicate"],
 ) {
   vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
-  let setCandidates: (entries: DuplicateCandidateEntry[]) => void = () => {
+  let setCandidates: (entries: DuplicateCandidateEntry[] | undefined) => void = () => {
     throw new Error("Queue has not mounted");
   };
   const root = createRootRoute({ component: Outlet });
@@ -101,7 +101,7 @@ function renderQueue(
     </ConvexProvider>,
   );
   return {
-    updateCandidates: (entries: DuplicateCandidateEntry[]) => setCandidates(entries),
+    updateCandidates: (entries: DuplicateCandidateEntry[] | undefined) => setCandidates(entries),
     goBack: () => router.history.back(),
   };
 }
@@ -112,6 +112,68 @@ const alternateActionName =
   "Mark duplicate: Calendar Digest (@candidate-owner/calendar-digest) as a duplicate of Calendar Digest (@legacy-owner-id/calendar-digest-legacy)";
 
 afterEach(() => vi.restoreAllMocks());
+
+it.each([
+  [0, "No duplicate candidates."],
+  [1, "1 duplicate candidate loaded."],
+  [2, "2 duplicate candidates loaded."],
+] as const)(
+  "updates the same initial queue status for %i candidates without moving focus",
+  async (count, message) => {
+    const { updateCandidates } = renderQueue(undefined, vi.fn());
+    const loading = await screen.findByText("Loading duplicate candidates…");
+    const status = loading.closest('[role="status"]');
+    expect(status).not.toBeNull();
+
+    const tab = screen.getByRole("button", { name: "Open Duplicate Candidates" });
+    tab.focus();
+    await act(async () =>
+      updateCandidates([makeEntry(), makeEntry("other-candidate")].slice(0, count)),
+    );
+
+    expect(screen.getByText(message).closest('[role="status"]')).toBe(status);
+    expect(screen.queryByText("Loading duplicate candidates…")).toBeNull();
+    expect(screen.queryAllByRole("button", { name: /^Mark duplicate:/ })).toHaveLength(count * 2);
+    expect(document.activeElement).toBe(tab);
+  },
+);
+
+it("leaves a cached empty queue and its subsequent updates silent", async () => {
+  const { updateCandidates } = renderQueue([], vi.fn());
+  expect(
+    (await screen.findByText("No duplicate candidates.")).closest('[role="status"]'),
+  ).toBeNull();
+  await act(async () => updateCandidates([makeEntry()]));
+  expect(screen.getByRole("button", { name: firstActionName })).toBeTruthy();
+  expect(screen.queryByText("1 duplicate candidate loaded.")).toBeNull();
+});
+
+it("leaves later queue updates to the existing mutation feedback", async () => {
+  const entry = makeEntry();
+  let resolve!: () => void;
+  const mutation = new Promise<void>((done) => {
+    resolve = done;
+  });
+  const { updateCandidates } = renderQueue(undefined, vi.fn().mockReturnValue(mutation));
+  const loading = await screen.findByText("Loading duplicate candidates…");
+  const queueStatus = loading.closest('[role="status"]');
+  expect(queueStatus).not.toBeNull();
+  await act(async () => updateCandidates([entry]));
+  expect(queueStatus?.textContent).toBe("1 duplicate candidate loaded.");
+
+  fireEvent.click(screen.getByRole("button", { name: firstActionName }));
+  expect(queueStatus?.textContent).toBe("");
+  expect(screen.getByText(/^Marking @candidate-owner/).closest('[role="status"]')).not.toBeNull();
+  await act(async () => {
+    updateCandidates([]);
+    resolve();
+  });
+  expect(screen.getByText("No duplicate candidates.").closest('[role="status"]')).toBeNull();
+  expect(screen.getByText(/^Marked @candidate-owner/).closest('[role="status"]')).not.toBeNull();
+
+  await act(async () => updateCandidates([entry]));
+  expect(queueStatus?.textContent).toBe("");
+});
 
 it("identifies the candidate and original for each duplicate action without changing its target", async () => {
   const entry = makeEntry();
