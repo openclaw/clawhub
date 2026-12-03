@@ -148,9 +148,10 @@ afterEach(() => vi.restoreAllMocks());
 it("recognizes a legacy duplicate but does not treat an ordinary fork as a saved decision", async () => {
   const entry = makeEntry();
   const forkOf = { kind: "duplicate" as const, skillId: entry.matches[0].skill._id, at: 1 };
+  const onSetDuplicate = vi.fn().mockResolvedValue(undefined);
   const { updateCandidates } = renderQueue(
     [{ ...entry, skill: { ...entry.skill, forkOf } }],
-    vi.fn(),
+    onSetDuplicate,
   );
   expect(
     (await screen.findByRole("button", { name: /^Current original:/ })).getAttribute(
@@ -159,13 +160,40 @@ it("recognizes a legacy duplicate but does not treat an ordinary fork as a saved
   ).toBe("true");
   await act(async () =>
     updateCandidates([
-      { ...entry, skill: { ...entry.skill, forkOf: { ...forkOf, kind: "fork" } } },
+      {
+        ...entry,
+        skill: {
+          ...entry.skill,
+          canonicalSkillId: forkOf.skillId,
+          forkOf: { ...forkOf, kind: "fork" },
+        },
+      },
     ]),
   );
   expect(screen.queryByRole("button", { name: /^Current original:/ })).toBeNull();
-  expect(
-    screen.getByRole("button", { name: firstActionName }).getAttribute("aria-disabled"),
-  ).toBeNull();
+  const upstream = screen.getByRole("button", { name: firstActionName });
+  expect(upstream.getAttribute("aria-disabled")).toBeNull();
+  await act(async () => fireEvent.click(upstream));
+  expect(onSetDuplicate.mock.calls).toEqual([[entry.skill._id, forkOf.skillId]]);
+});
+
+it("stops offering a retry when another moderator saves the failed target", async () => {
+  const entry = makeEntry();
+  const onSetDuplicate = vi.fn().mockRejectedValue(new Error("private diagnostic"));
+  const { updateCandidates } = renderQueue([entry], onSetDuplicate);
+  const action = await screen.findByRole("button", { name: firstActionName });
+  await act(async () => fireEvent.click(action));
+  expect(screen.getByText(/Try again\./).id).toBe(action.getAttribute("aria-describedby"));
+  await act(async () =>
+    updateCandidates([
+      { ...entry, skill: { ...entry.skill, canonicalSkillId: entry.matches[0].skill._id } },
+    ]),
+  );
+  expect(screen.getByRole("button", { name: /^Current original:/ })).toBe(action);
+  expect(screen.queryByText(/Try again\./)).toBeNull();
+  expect(action.getAttribute("aria-describedby")).toBeNull();
+  fireEvent.click(action);
+  expect(onSetDuplicate).toHaveBeenCalledTimes(1);
 });
 
 it.each([

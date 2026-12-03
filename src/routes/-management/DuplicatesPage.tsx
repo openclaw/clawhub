@@ -314,10 +314,16 @@ export function DuplicatesPage({
         {duplicateCandidates
           ? duplicateCandidates.map((entry) => {
               const candidate = getSkillReference(entry);
+              // Publishing an ordinary fork also sets canonicalSkillId; it is not a duplicate decision.
+              const { canonicalSkillId, forkOf } = entry.skill;
               const savedOriginalId =
-                entry.skill.canonicalSkillId ??
-                (entry.skill.forkOf?.kind === "duplicate" ? entry.skill.forkOf.skillId : undefined);
-              const result = feedback.get(entry.skill._id);
+                forkOf?.kind === "fork" ? undefined : (canonicalSkillId ?? forkOf?.skillId);
+              const attempt = feedback.get(entry.skill._id);
+              // The live queue may confirm a different moderator saved the target of a failed attempt.
+              const result =
+                attempt?.state === "failed" && attempt.originalId === savedOriginalId
+                  ? undefined
+                  : attempt;
               const pending = result?.state === "pending";
               const statusId = `${feedbackPrefix}-${entry.skill._id}-status`;
               const errorId = `${feedbackPrefix}-${entry.skill._id}-error`;
