@@ -4,7 +4,7 @@
 import { register as registerRateLimiter } from "@convex-dev/rate-limiter/test";
 import { ApiV1PluginOverviewResponseSchema, parseArk } from "clawhub-schema";
 import { convexTest } from "convex-test";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 vi.mock("./lib/verifiedClientIp", () => ({ getVerifiedClientIp: async () => "203.0.113.1" }));
 import { internal } from "./_generated/api";
 import { upsertPackageSearchDigest } from "./lib/packageSearchDigest";
@@ -12,6 +12,17 @@ import { extractPackageDigestFields } from "./lib/packageSearchDigestProjection"
 import { isEnglishPluginListing } from "./lib/pluginDiscovery";
 import { hashToken } from "./lib/tokens";
 import schema from "./schema";
+
+const scanLimit = vi.hoisted(() => ({ rows: null as number | null }));
+vi.mock("./lib/packageCatalogRead", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./lib/packageCatalogRead")>();
+  return {
+    ...actual,
+    get MAX_PUBLIC_LIST_FILTER_SCAN_DOCUMENTS() {
+      return scanLimit.rows ?? actual.MAX_PUBLIC_LIST_FILTER_SCAN_DOCUMENTS;
+    },
+  };
+});
 
 const modules = import.meta.glob("./**/*.ts");
 type Fixture = {
@@ -552,8 +563,13 @@ describe("curated plugin discovery", () => {
   });
 
   it("preserves other shelves and the preview cursor when a sparse shelf reaches the overview budget", async () => {
+    // Exercise all four real HTTP-to-query continuations without publishing 2,001 fixtures.
+    scanLimit.rows = 2;
+    onTestFinished(() => {
+      scanLimit.rows = null;
+    });
     const t = await setup([
-      ...Array.from({ length: 2001 }, (_, index) => ({
+      ...Array.from({ length: 9 }, (_, index) => ({
         name: `ineligible-${index}`,
         downloads: 1,
         title: "社媒数据助手",
@@ -564,9 +580,11 @@ describe("curated plugin discovery", () => {
     expect(response.status).toBe(200);
     const shelf = parseArk(ApiV1PluginOverviewResponseSchema, await response.json(), "overview");
     expect(shelf.items.map((item) => item.name)).toEqual(["visible-research"]);
-    expect(shelf.categories.find((category) => category.slug === "memory")?.previewCursor).toEqual(
-      expect.any(String),
-    );
+    const cursor = shelf.categories.find((category) => category.slug === "memory")?.previewCursor;
+    expect(JSON.parse(decodeURIComponent(atob(cursor!)))).toMatchObject({
+      tier: "official",
+      name: "ineligible-7",
+    });
   });
 
   it("continues a public English overview shelf without changing multilingual category browse", async () => {
