@@ -1,11 +1,46 @@
 /* @vitest-environment jsdom */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { getFunctionName } from "convex/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DownloadsPage } from "./DownloadsPage";
 
-const { query, refresh, client } = vi.hoisted(() => {
+const { query, refresh, client, unsubscribe } = vi.hoisted(() => {
   const queryMock = vi.fn();
-  return { query: queryMock, refresh: vi.fn(), client: { query: queryMock } };
+  const unsubscribeMock = vi.fn();
+  return {
+    query: queryMock,
+    refresh: vi.fn(),
+    unsubscribe: unsubscribeMock,
+    client: {
+      watchQuery: (...args: unknown[]) => {
+        let value: unknown;
+        let error: Error | undefined;
+        return {
+          localQueryResult: () => {
+            if (error) throw error;
+            return value;
+          },
+          onUpdate: (callback: () => void) => {
+            let active = true;
+            void Promise.resolve(queryMock(...args)).then(
+              (result) => {
+                value = result;
+                if (active) callback();
+              },
+              (failure) => {
+                error = failure;
+                if (active) callback();
+              },
+            );
+            return () => {
+              active = false;
+              unsubscribeMock();
+            };
+          },
+        };
+      },
+    },
+  };
 });
 vi.mock("convex/react", () => ({
   useConvex: () => client,
@@ -114,6 +149,133 @@ describe("admin download dashboard", () => {
     render(<DownloadsPage />);
     expect((await screen.findByRole("alert")).textContent).toMatch(/could not load/i);
     expect(screen.queryByText("0")).toBeNull();
+  });
+
+  it("retries the initial summary read without starting a refresh", async () => {
+    let resolveRead!: (value: typeof summary) => void;
+    query.mockRejectedValueOnce(new Error("Read failed")).mockReturnValueOnce(
+      new Promise<typeof summary>((resolve) => {
+        resolveRead = resolve;
+      }),
+    );
+    render(<DownloadsPage />);
+    const retry = await screen.findByRole("button", { name: "Retry loading summary" });
+    retry.focus();
+    fireEvent.click(retry);
+    expect(retry.textContent).toBe("Retrying summary…");
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(retry);
+    fireEvent.click(retry);
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(getFunctionName(query.mock.calls[1][0])).toBe("downloadAnalytics:getSummary");
+    expect(query.mock.calls[1][1]).toEqual({});
+    expect(refresh).not.toHaveBeenCalled();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByText("—")).toHaveLength(2);
+
+    await act(async () => resolveRead(summary));
+    expect(unsubscribe).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("12,345")).toBeTruthy();
+    expect(screen.queryByText(/could not load/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry loading summary" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Summary freshness" }));
+  });
+
+  it("unsubscribes if the page is left while waiting for a retry result", async () => {
+    let resolveRead!: (value: typeof summary) => void;
+    query.mockRejectedValueOnce(new Error("Read failed")).mockReturnValueOnce(
+      new Promise<typeof summary>((resolve) => {
+        resolveRead = resolve;
+      }),
+    );
+    const page = render(<DownloadsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Retry loading summary" }));
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    page.unmount();
+    expect(unsubscribe).toHaveBeenCalledTimes(2);
+    await act(async () => resolveRead(summary));
+    expect(unsubscribe).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps stale counts and the manual refresh error through unsuccessful and successful read retries", async () => {
+    vi.useFakeTimers();
+    let page: ReturnType<typeof render> | undefined;
+    try {
+      const oldSummary = { ...summary, staleAfterAt: Date.now() - 1 };
+      query.mockResolvedValueOnce(oldSummary);
+      refresh.mockRejectedValueOnce(new Error("Refresh failed"));
+      await act(async () => {
+        page = render(<DownloadsPage />);
+      });
+      await act(async () =>
+        fireEvent.click(screen.getByRole("button", { name: "Refresh summary" })),
+      );
+
+      query.mockRejectedValueOnce(new Error("Poll failed"));
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      const retry = screen.getByRole("button", { name: "Retry loading summary" });
+      query.mockRejectedValueOnce(new Error("Retry failed"));
+      await act(async () => fireEvent.click(retry));
+      expect(retry.getAttribute("aria-disabled")).toBeNull();
+      expect(screen.getByText(/showing the last loaded summary/i)).toBeTruthy();
+      expect(screen.getByText(/older than 30 minutes/i)).toBeTruthy();
+      expect(screen.getByText("12,345")).toBeTruthy();
+
+      query.mockResolvedValueOnce({ ...oldSummary, downloadsAllTime: 12346 });
+      await act(async () => fireEvent.click(retry));
+      expect(screen.getByText("12,346")).toBeTruthy();
+      expect(screen.queryByText(/could not load/i)).toBeNull();
+      expect(screen.getByText(/could not refresh/i)).toBeTruthy();
+      expect(refresh).toHaveBeenCalledOnce();
+    } finally {
+      page?.unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it("joins an in-flight poll and cannot replace a newer manual refresh result", async () => {
+    vi.useFakeTimers();
+    let page: ReturnType<typeof render> | undefined;
+    try {
+      let resolvePoll!: (value: typeof summary) => void;
+      query.mockRejectedValueOnce(new Error("Initial read failed")).mockReturnValueOnce(
+        new Promise<typeof summary>((resolve) => {
+          resolvePoll = resolve;
+        }),
+      );
+      refresh.mockResolvedValueOnce({
+        ...summary,
+        downloadsAllTime: 12346,
+        refreshInProgress: true,
+      });
+      await act(async () => {
+        page = render(<DownloadsPage />);
+      });
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      fireEvent.click(screen.getByRole("button", { name: "Retry loading summary" }));
+      expect(query).toHaveBeenCalledTimes(2);
+      expect(refresh).not.toHaveBeenCalled();
+      await act(async () =>
+        fireEvent.click(screen.getByRole("button", { name: "Refresh summary" })),
+      );
+      await act(async () => resolvePoll(summary));
+      expect(screen.queryByText("12,345")).toBeNull();
+      expect(screen.getByText("12,346")).toBeTruthy();
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: "Refresh in progress…" }).disabled,
+      ).toBe(true);
+
+      query.mockResolvedValueOnce({ ...summary, downloadsAllTime: 12347 });
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(query).toHaveBeenCalledTimes(3);
+      expect(screen.getByText("12,347")).toBeTruthy();
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: "Refresh summary" }).disabled,
+      ).toBe(false);
+    } finally {
+      page?.unmount();
+      vi.useRealTimers();
+    }
   });
 
   it("marks an old summary stale without hiding its counts", async () => {
