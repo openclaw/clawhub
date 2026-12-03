@@ -29,7 +29,7 @@ describe("skills.sh production synchronization workflow", () => {
       permissions?: Record<string, string>;
     };
 
-    expect(workflow.on?.schedule).toEqual([{ cron: "0 3 * * *", timezone: "America/Los_Angeles" }]);
+    expect(workflow.on?.schedule).toEqual([{ cron: "0 3 * * 0", timezone: "America/Los_Angeles" }]);
     expect(workflow.on?.workflow_dispatch).toBeDefined();
     const deploy = parseYaml(await readFile(".github/workflows/deploy.yml", "utf8")) as {
       concurrency?: { group?: string; queue?: string; "cancel-in-progress"?: boolean };

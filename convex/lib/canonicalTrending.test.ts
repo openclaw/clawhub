@@ -66,7 +66,7 @@ describe("canonical Trending ordering", () => {
     );
   });
 
-  it("keeps the daily skills.sh Trending run fresh across one missed sync", () => {
+  it("expires skills.sh Trending observations at the 50-hour boundary", () => {
     const hour = 60 * 60 * 1_000;
     const now = 1_000 * hour;
     const fresh = (ageMs: number) =>
@@ -75,7 +75,6 @@ describe("canonical Trending ordering", () => {
         now,
         SKILLS_SH_TRENDING_RUN_MAX_AGE_MS,
       );
-    // Next daily run lands 23-25h later across DST; one missed run plus a late schedule stays in.
     expect(fresh(25 * hour)).toBe(true);
     expect(fresh(49 * hour)).toBe(true);
     expect(fresh(50 * hour)).toBe(false);
