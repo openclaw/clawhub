@@ -1,9 +1,12 @@
 /* @vitest-environment jsdom */
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import type { ReportedSkillEntry } from "./managementShared";
 import { ReportsPage } from "./ReportsPage";
+
+vi.hoisted(() => vi.stubEnv("TZ", "America/New_York"));
+afterAll(() => vi.unstubAllEnvs());
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children, "aria-label": label }: PropsWithChildren<{ "aria-label"?: string }>) => (
@@ -60,6 +63,46 @@ describe("ReportsPage", () => {
     expect(status.textContent).toBe("Showing 0 of 2");
     expect(screen.getByText("No matching reports.")).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Example Skill" })).toBeNull();
+  });
+
+  it("shows the summary and report history on the same explicit UTC clock", () => {
+    // The first two instants are both 01:30 in New York when daylight saving ends.
+    const dates = [
+      "2025-11-02T06:30:12.345Z",
+      "2025-11-02T05:30:12.345Z",
+      "2024-11-02T05:30:12.345Z",
+    ];
+    const entry = {
+      ...reportedSkill,
+      skill: { ...reportedSkill.skill, lastReportedAt: Date.parse(dates[0]), reportCount: 3 },
+      reports: dates.map((iso, index) => ({
+        createdAt: Date.parse(iso),
+        reporterId: `reporter-${index}` as ReportedSkillEntry["skill"]["ownerUserId"],
+        reporterHandle: null,
+        reason: "Unexpected download",
+      })),
+    };
+    render(
+      <ReportsPage
+        admin={false}
+        items={[entry]}
+        reportCountLabel=""
+        search=""
+        summary="Showing 1 of 1"
+        onChangeSearch={vi.fn()}
+        onHardDeleteSkill={vi.fn()}
+        onToggleSkillHidden={vi.fn()}
+      />,
+    );
+
+    const times = screen.getAllByRole("time");
+    expect(times.map((time) => time.getAttribute("datetime"))).toEqual([dates[0], ...dates]);
+    expect(times.map((time) => time.textContent)).toEqual([
+      "Nov 2, 2025, 06:30:12 UTC",
+      "Nov 2, 2025, 06:30:12 UTC",
+      "Nov 2, 2025, 05:30:12 UTC",
+      "Nov 2, 2024, 05:30:12 UTC",
+    ]);
   });
 
   it("names actions by owner and slug even when display names match", () => {

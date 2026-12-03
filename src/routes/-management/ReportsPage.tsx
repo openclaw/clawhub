@@ -2,7 +2,19 @@ import { Link } from "@tanstack/react-router";
 import { useId } from "react";
 import type { Doc } from "../../../convex/_generated/dataModel";
 import { Button } from "../../components/ui/button";
-import { formatTimestamp, resolveOwnerParam, type ReportedSkillEntry } from "./managementShared";
+import { resolveOwnerParam, type ReportedSkillEntry } from "./managementShared";
+
+const reportTime = new Intl.DateTimeFormat("en-US", {
+  timeZone: "UTC",
+  dateStyle: "medium",
+  timeStyle: "long",
+  hourCycle: "h23",
+});
+
+function ReportTimestamp({ value }: { value: number }) {
+  const date = new Date(value);
+  return <time dateTime={date.toISOString()}>{reportTime.format(date)}</time>;
+}
 
 export function ReportsPage({
   admin,
@@ -75,7 +87,12 @@ export function ReportsPage({
                     {" · "}
                     {skill.reportCount ?? 0} report
                     {(skill.reportCount ?? 0) === 1 ? "" : "s"}
-                    {skill.lastReportedAt ? ` · last ${formatTimestamp(skill.lastReportedAt)}` : ""}
+                    {skill.lastReportedAt != null && (
+                      <>
+                        {" · last "}
+                        <ReportTimestamp value={skill.lastReportedAt} />
+                      </>
+                    )}
                   </div>
                   {reportEntries.length > 0 ? (
                     <div className="management-sublist">
@@ -85,7 +102,7 @@ export function ReportsPage({
                           className="management-report-item"
                         >
                           <span className="management-report-meta">
-                            {formatTimestamp(report.createdAt)}
+                            <ReportTimestamp value={report.createdAt} />
                             {report.reporterHandle ? ` · @${report.reporterHandle}` : ""}
                           </span>
                           <span className="wrap-anywhere">{report.reason}</span>
