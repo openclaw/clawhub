@@ -679,27 +679,15 @@ export function Management() {
     });
   };
 
-  const handleCreatePromotion = (input: PromotionInput) =>
-    createPromotion(input)
-      .then(() => {
-        toast.success("Promotion created as draft.");
-        return true;
-      })
-      .catch((error) => {
-        toast.error(formatMutationError(error));
-        return false;
-      });
+  const handleCreatePromotion = async (input: PromotionInput) => {
+    await createPromotion(input);
+    toast.success("Promotion created as draft.");
+  };
 
-  const handleUpdatePromotion = (targetSlug: string, input: PromotionInput) =>
-    updatePromotion({ targetSlug, ...input })
-      .then(() => {
-        toast.success("Promotion updated.");
-        return true;
-      })
-      .catch((error) => {
-        toast.error(formatMutationError(error));
-        return false;
-      });
+  const handleUpdatePromotion = async (targetSlug: string, input: PromotionInput) => {
+    await updatePromotion({ targetSlug, ...input });
+    toast.success("Promotion updated.");
+  };
 
   const handleSetPromotionStatus = (slug: string, status: PromotionStatus) => {
     const apply = () => {
