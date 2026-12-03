@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { Doc, Id } from "../../../convex/_generated/dataModel";
 import { Badge } from "../../components/ui/badge";
@@ -158,6 +158,7 @@ export function SkillsPage({
   onSetOfficialBadge: (skillId: Id<"skills">, official: boolean) => Promise<unknown>;
   onToggleSkillHidden: (skill: Doc<"skills">, opener: HTMLButtonElement) => void;
 }) {
+  const ownerSearchId = useId();
   const skillId = selectedSkill?.skill?._id;
   const selection = useMemo(() => ({ slug: selectedSlug, skillId }), [selectedSlug, skillId]);
   const activeSelection = useRef<typeof selection | null>(null);
@@ -435,17 +436,22 @@ export function SkillsPage({
                     </div>
                     {admin ? (
                       <>
-                        <label className="management-control management-control-stack">
-                          <span className="mono">owner search</span>
+                        <div className="management-control management-control-stack">
+                          <label className="mono" htmlFor={ownerSearchId}>
+                            owner search
+                          </label>
                           <input
+                            id={ownerSearchId}
                             className="management-field"
                             type="search"
                             placeholder="Search users by handle"
                             value={ownerSearch}
                             onChange={(event) => onChangeOwnerSearch(event.target.value)}
                           />
-                          <span className="management-count">{ownerSummary}</span>
-                        </label>
+                          <span className="management-count" role="status">
+                            {ownerSummary}
+                          </span>
+                        </div>
                         <label className="management-control management-control-stack">
                           <span className="mono">owner</span>
                           <Select
