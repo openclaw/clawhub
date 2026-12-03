@@ -76,6 +76,55 @@ const report: SearchInsightReport = {
 };
 
 describe("SearchInsightsPage", () => {
+  it("distinguishes older demand from new searches when the previous week is empty", async () => {
+    const quiet = {
+      artifactKind: "plugin",
+      scope: "catalog",
+      query: "archive sync",
+      searchUrl: "/plugins?q=archive+sync",
+      searches7d: 0,
+      searchesPrevious7d: 0,
+      searches30d: 5,
+      change7d: 0,
+      changePercent: null,
+      sources7d: { "clawhub-web": 0, "openclaw-control-ui": 0 },
+      officialGaps7d: 0,
+      officialGaps30d: 0,
+      zeroResults7d: 0,
+      classification: null,
+      companyOpportunity: false,
+      currentResults: [],
+      featuredCandidate: null,
+    } satisfies SearchInsightReport["rows"][number];
+    const fresh = {
+      ...quiet,
+      query: "atlas",
+      searchUrl: "/plugins?q=atlas",
+      searches7d: 4,
+      searches30d: 4,
+      change7d: 4,
+      sources7d: { "clawhub-web": 4, "openclaw-control-ui": 0 },
+    };
+    getReport.mockImplementation(({ window }) => ({
+      ...report,
+      window: { ...report.window, days: window },
+      totalQueries: window === 30 ? 2 : 1,
+      totalSearches7d: 4,
+      sources7d: fresh.sources7d,
+      rows: window === 30 ? [quiet, fresh] : [fresh],
+    }));
+    render(<SearchInsightsPage />);
+    await screen.findByRole("link", { name: "atlas" });
+    fireEvent.change(screen.getByRole("combobox", { name: "Search evidence period" }), {
+      target: { value: "30" },
+    });
+
+    const olderRow = await screen.findByRole("row", { name: /archive sync/ });
+    expect(within(olderRow).getByText("No change vs previous 7d")).toBeTruthy();
+    const newRow = screen.getByRole("row", { name: /atlas/ });
+    expect(within(newRow).getByText("New vs previous 7d")).toBeTruthy();
+  });
+
   it("puts the search demand table in a named keyboard scroll region", async () => {
     getReport.mockResolvedValue(report);
     render(<SearchInsightsPage />);
