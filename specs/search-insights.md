@@ -56,6 +56,9 @@ independent membership/version/timestamp baseline. Current metadata and public
 installability/security gates remain authoritative. Recent publication with positive
 ranking evidence may be labeled emerging, without inventing a growth estimate. Missing
 search evidence is unknown rather than zero demand.
+In Management, each candidate’s evidence disclosure includes the candidate heading and slot
+in its accessible name, so duplicate display names are distinguishable without changing the
+visible disclosure label.
 
 Daily facts retain their producer semantics and import provenance. Plugin downloads
 measure broader metered ClawHub activity, not unique users or successful installs,

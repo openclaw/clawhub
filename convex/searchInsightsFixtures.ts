@@ -240,7 +240,11 @@ export const seedFeaturedLineupInternal = internalMutation({
       const packageId = await ctx.db.insert("packages", {
         name,
         normalizedName: name,
-        displayName: `Local monthly tool ${index + 1}`,
+        // Two distinct ranked plugins deliberately share a title in the browser fixture.
+        displayName:
+          index === 5 || index === 6
+            ? "Local shared workspace tool"
+            : `Local monthly tool ${index + 1}`,
         summary: "Disposable monthly download evidence fixture.",
         ownerUserId: ownerId,
         family: "code-plugin",
