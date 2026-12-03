@@ -133,6 +133,10 @@ Lifetime sums packages.stats.downloads over every eligible package, with no
 leaderboard limit. It is not reconstructed from the seven-day retained event
 window and does not rewrite existing counters or invent historical events.
 
+The management summary labels the report completion separately from the rolling
+window’s included start and excluded end. All three times are shown in UTC; the
+rolling window ends when the report starts, not when it completes.
+
 A single replaceable downloadAnalyticsReports document holds the last completed
 result and a bounded in-flight cursor. A 15-minute cron or authorized refresh
 starts one build; concurrent refreshes coalesce, successful builds have a

@@ -1,3 +1,4 @@
+import { useId } from "react";
 import type { FeaturedIntelligenceReportSchema } from "../../../packages/clawhub/src/schema/searchInsights";
 import { insightTime as date } from "./insightTime";
 
@@ -19,23 +20,28 @@ function reasons(values: string[]) {
 }
 
 function CandidateCard({ candidate }: { candidate: Candidate }) {
+  const id = useId();
+  const slot = candidate.slot + 1;
+  const slotId = `${id}-slot`;
+  const headingId = `${id}-heading`;
+  const evidenceId = `${id}-evidence`;
   const evidence = candidate.adoption;
   const downloads = evidence?.source === "package-daily-downloads";
   const metricLabel = downloads ? "metered ClawHub downloads" : "recorded installs";
   const count30d = downloads ? evidence.downloads30d : evidence?.installs30d;
   const count7d = downloads ? evidence.downloads7d : evidence?.installs7d;
   return (
-    <article className="featured-recommendation-card" data-slot={candidate.slot + 1}>
+    <article className="featured-recommendation-card" data-slot={slot}>
       <div>
         <small>
-          Slot {candidate.slot + 1} ·{" "}
+          <span id={slotId}>Slot {slot}</span> ·{" "}
           {candidate.selectionBasis === "editorial"
             ? "Editorial"
             : downloads
               ? "Metered ClawHub downloads"
               : "Recorded installs"}
         </small>
-        <h3>
+        <h3 id={headingId}>
           <a href={candidate.url}>{candidate.displayName}</a>
         </h3>
         <span>
@@ -56,7 +62,9 @@ function CandidateCard({ candidate }: { candidate: Candidate }) {
             rank #{candidate.adoption.rank}
           </p>
           <details>
-            <summary>Counts, periods and source</summary>
+            <summary id={evidenceId} aria-labelledby={`${evidenceId} ${headingId} ${slotId}`}>
+              Counts, periods and source
+            </summary>
             <p>
               30 days: {date(candidate.adoption.periodStart)} inclusive to{" "}
               {date(candidate.adoption.periodEnd)} exclusive.

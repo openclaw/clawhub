@@ -68,9 +68,28 @@ test("staff reviews Featured slots, pending reservations and the empty catalog w
       (index) => `/${seed.ownerHandle}/plugins/${seed.pluginIds[index].slice("plugin:".length)}`,
     ),
   );
-  await expect(
-    page.locator('[data-slot="9"]').getByText("metered ClawHub downloads / 30 days"),
-  ).toBeVisible();
+  const slot9 = page.locator('[data-slot="9"]');
+  const slot10 = page.locator('[data-slot="10"]');
+  await expect(slot9.getByText("metered ClawHub downloads / 30 days")).toBeVisible();
+  for (const [card, slot] of [
+    [slot9, 9],
+    [slot10, 10],
+  ] as const) {
+    await expect(card.getByRole("heading")).toHaveText("Local shared workspace tool");
+    const disclosure = card.locator("details > summary");
+    await expect(disclosure).toHaveText("Counts, periods and source");
+    await expect(disclosure).toHaveAccessibleName(
+      `Counts, periods and source Local shared workspace tool Slot ${slot}`,
+    );
+  }
+  const slot9Disclosure = slot9.locator("details > summary");
+  const slot9Period = slot9.getByText(/^30 days:/);
+  await expect(slot9Period).toBeHidden();
+  await slot9Disclosure.press("Enter");
+  await expect(slot9Period).toBeVisible();
+  await expect(slot10.getByText(/^30 days:/)).toBeHidden();
+  await slot9Disclosure.press("Enter");
+  await expect(slot9Period).toBeHidden();
   await page.getByText("Proposed removals (1)", { exact: true }).click();
   await expect(page.getByText("Local monthly tool 17", { exact: true })).toBeVisible();
   for (const [label, width, height] of [

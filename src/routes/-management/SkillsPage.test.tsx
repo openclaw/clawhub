@@ -25,6 +25,7 @@ const capMessage = "Featured is limited to 16 skills. Remove a selection before 
 afterEach(() => vi.restoreAllMocks());
 
 function renderSkill({
+  auditLogs = [],
   withDuplicate = false,
   admin = false,
   ownerSummary = "Loading owners…",
@@ -33,6 +34,7 @@ function renderSkill({
   official = false,
   deprecated = false,
 }: {
+  auditLogs?: NonNullable<SkillBySlugResult>["auditLogs"];
   withDuplicate?: boolean;
   admin?: boolean;
   ownerSummary?: string;
@@ -73,7 +75,7 @@ function renderSkill({
     latestVersion: null,
     owner: null,
     publicationProgress: null,
-    auditLogs: [],
+    auditLogs,
     forkOf: null,
     canonical: withDuplicate
       ? {
@@ -175,6 +177,41 @@ it.each(["Loading owners…", "Showing 2 of 2"])(
     expect(screen.getByRole("status").textContent).toBe(ownerSummary);
   },
 );
+
+it("wraps long audit notes and keeps the expanded JSON intact", async () => {
+  const metadata = {
+    note: 'Reviewed "calendar sync".\n' + "reference".repeat(90),
+    verdict: "clean",
+  };
+  renderSkill({
+    auditLogs: [
+      {
+        _id: "audit-1" as Id<"auditLogs">,
+        _creationTime: 0,
+        action: "skill.manual_override.set",
+        targetType: "skill",
+        targetId: skillId,
+        metadata,
+        createdAt: 0,
+        actor: null,
+      },
+    ],
+  });
+
+  expect(await screen.findByText("Override set to okay")).toBeTruthy();
+  const note = screen.getByText((_, element) => element?.textContent === metadata.note);
+  expect(note.classList.contains("wrap-anywhere")).toBe(true);
+  const summary = screen.getByText("metadata");
+  const details = summary.closest("details");
+  expect(details?.open).toBe(false);
+
+  fireEvent.click(summary);
+  expect(details?.open).toBe(true);
+  expect(details?.querySelector("pre")?.textContent).toBe(JSON.stringify(metadata, null, 2));
+
+  fireEvent.click(summary);
+  expect(details?.open).toBe(false);
+});
 
 it("only clears an existing duplicate target through the explicit action", async () => {
   const { onSetDuplicate } = renderSkill({ withDuplicate: true });

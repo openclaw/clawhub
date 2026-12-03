@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "convex/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import {
   FEATURED_EDITORIAL_SLOTS,
@@ -25,8 +25,22 @@ export function FeaturedEditorial({
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const pendingClearIndex = useRef<number | null>(null);
+  const pluginNameInputs = useRef<Array<HTMLInputElement | null>>([]);
+  const addChoiceRef = useRef<HTMLButtonElement>(null);
   const saveErrorRef = useRef<HTMLDivElement>(null);
   const saveControlsRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const index = pendingClearIndex.current;
+    if (index === null) return;
+    pendingClearIndex.current = null;
+    if (!draft) return;
+    // The next choice slides into the cleared position; focus it after its value is committed.
+    const lastIndex = draft.items.length - 1;
+    const target =
+      lastIndex < 0 ? addChoiceRef.current : pluginNameInputs.current[Math.min(index, lastIndex)];
+    target?.focus();
+  }, [draft]);
   useEffect(() => {
     if (!error) return;
     // Reveal the retry controls as well as restoring focus after a rejected save.
@@ -169,6 +183,9 @@ export function FeaturedEditorial({
                   <label>
                     Plugin name
                     <input
+                      ref={(input) => {
+                        pluginNameInputs.current[index] = input;
+                      }}
                       required
                       maxLength={200}
                       value={item.name}
@@ -218,15 +235,16 @@ export function FeaturedEditorial({
                     <Button
                       type="button"
                       variant="outline"
-                      onClick={() =>
+                      onClick={() => {
+                        pendingClearIndex.current = index;
                         setDraft(
                           (current) =>
                             current && {
                               ...current,
                               items: current.items.filter((_, i) => i !== index),
                             },
-                        )
-                      }
+                        );
+                      }}
                     >
                       Clear slot {index + 1}
                     </Button>
@@ -245,6 +263,7 @@ export function FeaturedEditorial({
             ) : null}
             {draft.items.length < FEATURED_EDITORIAL_SLOTS ? (
               <Button
+                ref={addChoiceRef}
                 type="button"
                 variant="outline"
                 disabled={saving}

@@ -1,5 +1,5 @@
 /* @vitest-environment jsdom */
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
 import type { ComponentProps, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +9,7 @@ const useQueryMock = vi.fn();
 const usePaginatedQueryMock = vi.fn();
 const useMutationMock = vi.fn();
 const useActionMock = vi.fn();
-const convexClientMock = { query: vi.fn() };
+const convexClientMock = { query: vi.fn(), watchQuery: vi.fn() };
 const navigateMock = vi.fn();
 const useAuthStatusMock = vi.fn();
 const signInMock = vi.fn();
@@ -1464,6 +1464,94 @@ describe("Management", () => {
     expect(screen.queryByText("Loading management console…")).toBeNull();
   });
 
+  it("labels the Users filter and announces only settled results without moving focus", () => {
+    searchState = { view: "users" };
+    const alice = { _id: "users:alice", _creationTime: 1, handle: "alice", role: "user" };
+    const bob = { _id: "users:bob", _creationTime: 2, handle: "bob", role: "user" };
+    const results = new Map<string | undefined, { items: (typeof alice)[]; total: number }>();
+    useQueryMock.mockImplementation((query, args) => {
+      if (args !== "skip" && getFunctionName(query) === "users:list") {
+        return results.get(args.search);
+      }
+      return undefined;
+    });
+    vi.useFakeTimers();
+    try {
+      const finishDebounce = () => {
+        act(() => {
+          vi.advanceTimersByTime(250);
+        });
+      };
+      const finishAnnouncement = () => {
+        act(() => {
+          vi.advanceTimersByTime(100);
+        });
+      };
+      const { rerender } = render(<Management />);
+      const filter = screen.getByRole("searchbox", { name: "Filter users" });
+      expect(screen.getByLabelText("Filter users", { selector: "input" })).toBe(filter);
+      const description = screen.getByText(/enter an exact handle for older accounts/);
+      expect(filter.getAttribute("aria-describedby")).toBe(description.id);
+      const emptyHint = "Try an exact handle to find an older account.";
+      const status = screen.getByRole("status");
+      expect(status.textContent).toBe("");
+      expect(screen.getByText("Loading users…")).toBeTruthy();
+
+      results.set(undefined, { items: [alice, bob], total: 2 });
+      rerender(<Management />);
+      finishAnnouncement();
+      expect(status.textContent).toBe("Showing 2 recent users");
+      filter.focus();
+      fireEvent.change(filter, { target: { value: "alice" } });
+      expect(status.textContent).toBe("");
+      expect(screen.getByText("Updating users…")).toBeTruthy();
+      expect(screen.getByText("@bob")).toBeTruthy();
+      finishDebounce();
+      expect(status.textContent).toBe("");
+      expect(screen.getByText("@bob")).toBeTruthy();
+      expect(screen.queryByText(emptyHint)).toBeNull();
+
+      results.set("alice", { items: [alice], total: 1 });
+      rerender(<Management />);
+      finishAnnouncement();
+      expect(status.textContent).toBe("1 match found");
+      expect(screen.queryByText("@bob")).toBeNull();
+      expect(document.activeElement).toBe(filter);
+
+      results.set("bob", { items: [bob], total: 1 });
+      fireEvent.change(filter, { target: { value: "bob" } });
+      expect(status.textContent).toBe("");
+      finishDebounce();
+      finishAnnouncement();
+      expect(screen.getByRole("status")).toBe(status);
+      expect(status.textContent).toBe("1 match found");
+      expect(screen.getByText("@bob")).toBeTruthy();
+      expect(screen.queryByText("@alice")).toBeNull();
+      expect(document.activeElement).toBe(filter);
+
+      results.set("missing", { items: [], total: 0 });
+      fireEvent.change(filter, { target: { value: "missing" } });
+      expect(status.textContent).toBe("");
+      expect(screen.queryByText(emptyHint)).toBeNull();
+      finishDebounce();
+      finishAnnouncement();
+      expect(status.textContent).toBe("No matches found");
+      expect(screen.getByText(emptyHint)).toBeTruthy();
+
+      fireEvent.change(filter, { target: { value: "" } });
+      expect(status.textContent).toBe("");
+      expect(screen.queryByText(emptyHint)).toBeNull();
+      finishDebounce();
+      finishAnnouncement();
+      expect(screen.getByRole("status")).toBe(status);
+      expect(status.textContent).toBe("Showing 2 recent users");
+      expect(screen.getByText("@bob")).toBeTruthy();
+      expect(document.activeElement).toBe(filter);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("routes sidebar links to separate management views", () => {
     render(<Management />);
 
@@ -1501,7 +1589,9 @@ describe("Management", () => {
     ["system", "System"],
     ["settings", "Settings"],
   ])("preserves the %s URL and breadcrumb label", async (view, label) => {
-    if (view === "downloads") convexClientMock.query.mockResolvedValue(null);
+    if (view === "downloads") {
+      convexClientMock.watchQuery.mockReturnValueOnce({ onUpdate: () => () => {} });
+    }
     if (view === "search-insights") {
       useMutationMock.mockReturnValue(
         vi.fn().mockResolvedValue({ reportId: "report:1", status: "pending" }),
@@ -1513,6 +1603,11 @@ describe("Management", () => {
 
     const { container } = render(<Management />);
 
+    if (view === "downloads") {
+      expect(getFunctionName(convexClientMock.watchQuery.mock.lastCall?.[0])).toBe(
+        "downloadAnalytics:getSummary",
+      );
+    }
     await waitFor(() =>
       expect(container.querySelector(".management-breadcrumb strong")?.textContent).toBe(label),
     );
@@ -1829,7 +1924,9 @@ describe("Management", () => {
     expect(screen.getByText(featured ? /^Featured \d/ : "Not featured")).toBeTruthy();
     expect(screen.getByText("Official", { exact: true })).toBeTruthy();
     expect(screen.getByText("community", { exact: true })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: featured ? "Unfeature" : "Feature" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: `${featured ? "Unfeature" : "Feature"} example-plugin` }),
+    );
     expect(setBatch).toHaveBeenCalledWith({
       packageId: "packages:example",
       batch: featured ? undefined : "highlighted",
