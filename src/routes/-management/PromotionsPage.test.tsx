@@ -448,14 +448,45 @@ describe("PromotionsPage", () => {
     fireEvent.click(button);
     rerender(view("LoadingMore", [initial, olderDraft]));
 
+    const summary = screen.getByRole("status");
     rerender(view("LoadingFirstPage"));
     expect(screen.getByText("Loading promotions…")).toBeTruthy();
+    expect(screen.getByRole("status")).toBe(summary);
+    expect(summary.textContent).toBe("Reloading promotions…");
     rerender(view("CanLoadMore", [initial]));
+    expect(screen.getByRole("status")).toBe(summary);
+    expect(summary.textContent).toBe("1 promotion shown.");
     const nextButton = screen.getByRole("button", { name: "Load more" });
     expect(nextButton.getAttribute("aria-disabled")).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Promotions" }));
     fireEvent.click(nextButton);
     expect(onLoadMore).toHaveBeenCalledTimes(2);
+  });
+
+  it("recovers focus when a cursor reset removes the row action that owns it", () => {
+    const { requestPage, rerender, view } = renderPaginatedPromotions();
+    requestPage();
+    screen.getByRole("button", { name: /^Activate Free Example models/ }).focus();
+    const summary = screen.getByRole("status");
+
+    rerender(view("LoadingFirstPage"));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Promotions" }));
+    rerender(view("Exhausted"));
+    expect(screen.getByRole("status")).toBe(summary);
+    expect(summary.textContent).toBe("1 promotion shown. No more promotions.");
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  });
+
+  it("keeps focus on a surviving editor control when pagination restarts", () => {
+    const { requestPage, rerender, view } = renderPaginatedPromotions();
+    requestPage();
+    const input = screen.getByRole("textbox", { name: "Slug *" });
+    input.focus();
+
+    rerender(view("LoadingFirstPage"));
+    rerender(view("CanLoadMore"));
+    expect(document.activeElement).toBe(input);
+    expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
   it("focuses the pagination summary if the last request adds no rows", () => {

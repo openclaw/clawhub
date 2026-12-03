@@ -200,9 +200,10 @@ export function PromotionsPage({
   const [formError, setFormError] = useState<PromotionFormError | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [pageRequest, setPageRequest] = useState<
-    { after: PromotionEntry["_id"] | null } | "complete" | null
+    { after: PromotionEntry["_id"] | null; rows: PromotionEntry[] } | "complete" | null
   >(null);
   const promotionsHeadingRef = useRef<HTMLHeadingElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const loadMoreRef = useRef<HTMLButtonElement>(null);
   const paginationStatusRef = useRef<HTMLParagraphElement>(null);
   const nextPromotionRef = useRef<HTMLHeadingElement>(null);
@@ -223,27 +224,49 @@ export function PromotionsPage({
   const canLoadMore = pageStatus === "CanLoadMore" && !pendingRequest;
   const loadingMore =
     pageStatus === "LoadingMore" || (!!pendingRequest && pageStatus !== "Exhausted");
+  // Keep the prior rows mounted for the reset layout effect, which hands off focus before paint.
+  const displayedPromotions = promotions ?? pendingRequest?.rows;
+  const showPager = canLoadMore || loadingMore || pendingRequest;
+  const countText = `${promotionCount} ${promotionCount === 1 ? "promotion" : "promotions"} shown.`;
+  let paginationStatus = "";
+  if (pageStatus === "LoadingFirstPage") {
+    if (pageRequest) paginationStatus = "Reloading promotions…";
+  } else if (showPager || pageRequest) {
+    const pendingText = loadingMore ? "Loading more promotions… " : "";
+    const exhaustedText = pageStatus === "Exhausted" ? " No more promotions." : "";
+    paginationStatus = pendingText + countText + exhaustedText;
+  }
   const now = Date.now();
 
   useLayoutEffect(() => {
     const wasLoadingMore = previousPageStatus.current === "LoadingMore";
     previousPageStatus.current = pageStatus;
-    if (!pendingRequest || pageStatus === "LoadingMore") return;
+    if (!pendingRequest) return;
+    if (pageStatus === "LoadingMore") {
+      if (promotions && promotions !== pendingRequest.rows) {
+        setPageRequest({ ...pendingRequest, rows: promotions });
+      }
+      return;
+    }
     if (pageStatus === "CanLoadMore" && !wasLoadingMore && !nextPromotionId) return;
 
     // A Convex cursor reset invalidates the old list boundary, not just the next page.
     const restarted = pageStatus === "LoadingFirstPage";
     const button = loadMoreRef.current;
-    // The pager stays mounted for this handoff, so do not reclaim focus if the user moved on.
-    if (button && button.ownerDocument.activeElement === button) {
+    const activeElement = button?.ownerDocument.activeElement;
+    // Preserve focus on surviving controls; only the pager and, on a reset, the rows go away.
+    if (
+      button &&
+      (activeElement === button || (restarted && listRef.current?.contains(activeElement ?? null)))
+    ) {
       const target = restarted
         ? promotionsHeadingRef.current
         : (nextPromotionRef.current ?? paginationStatusRef.current);
       target?.focus({ preventScroll: true });
       target?.scrollIntoView({ block: "nearest" });
     }
-    setPageRequest(restarted ? null : "complete");
-  }, [nextPromotionId, pendingRequest, pageStatus]);
+    setPageRequest("complete");
+  }, [nextPromotionId, pendingRequest, pageStatus, promotions]);
 
   useEffect(() => {
     const heading = editorHeadingRef.current;
@@ -328,13 +351,13 @@ export function PromotionsPage({
         only active promotions inside their window are visible publicly.
       </p>
 
-      <div className="management-list">
-        {promotions === undefined ? (
+      <div ref={listRef} className="management-list">
+        {displayedPromotions === undefined ? (
           <div className="management-empty">Loading promotions…</div>
-        ) : promotions.length === 0 ? (
+        ) : displayedPromotions.length === 0 ? (
           <div className="management-empty">No promotions yet. Create the first one below.</div>
         ) : (
-          promotions.map((promotion) => (
+          displayedPromotions.map((promotion) => (
             <div key={promotion._id} className="management-item">
               <div className="management-item-main">
                 <h3
@@ -400,20 +423,21 @@ export function PromotionsPage({
           ))
         )}
       </div>
-      {onLoadMore &&
-      (pendingRequest || (promotions && (canLoadMore || loadingMore || pageRequest))) ? (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+      {onLoadMore ? (
+        <div
+          className={
+            paginationStatus ? "mt-3 flex flex-wrap items-center justify-between gap-2" : undefined
+          }
+        >
           <p
             ref={paginationStatusRef}
             role="status"
             tabIndex={-1}
             className={`section-subtitle m-0 ${paginationFocusClass}`}
           >
-            {loadingMore ? "Loading more promotions… " : ""}
-            {promotionCount} {promotionCount === 1 ? "promotion" : "promotions"} shown.
-            {pageStatus === "Exhausted" ? " No more promotions." : ""}
+            {paginationStatus}
           </p>
-          {canLoadMore || loadingMore || pendingRequest ? (
+          {showPager ? (
             <Button
               ref={loadMoreRef}
               type="button"
@@ -422,7 +446,7 @@ export function PromotionsPage({
               className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
               onClick={() => {
                 if (!canLoadMore || !promotions) return;
-                setPageRequest({ after: promotions.at(-1)?._id ?? null });
+                setPageRequest({ after: promotions.at(-1)?._id ?? null, rows: promotions });
                 onLoadMore();
               }}
             >
