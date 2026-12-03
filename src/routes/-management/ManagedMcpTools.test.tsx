@@ -122,6 +122,84 @@ describe("ManagedMcpTools", () => {
     expect(status.textContent).toBe("");
   });
 
+  it.each(["Escape", "Close"])(
+    "keeps an edited draft until discard is confirmed after %s",
+    async (dismiss) => {
+      getDefinition.mockResolvedValue(definition);
+      render(<ManagedMcpTools packageName="@openclaw/deepwiki" />);
+      const editButton = await screen.findByRole("button", { name: "Edit MCP integration" });
+      fireEvent.click(editButton);
+      const editor = await screen.findByRole("dialog");
+      const name = within(editor).getByLabelText("Display name");
+      fireEvent.change(name, { target: { value: "Revised documentation" } });
+      name.focus();
+      if (dismiss === "Escape") fireEvent.keyDown(name, { key: "Escape" });
+      else {
+        const close = within(editor).getByRole("button", { name: "Close" });
+        // A real pointer click focuses Close before its click handler dismisses the editor.
+        close.focus();
+        fireEvent.click(close);
+      }
+
+      const prompt = screen.getByRole("dialog", { name: "Discard unpublished changes?" });
+      const keepEditing = within(prompt).getByRole("button", { name: "Keep editing" });
+      expect(document.activeElement).toBe(keepEditing);
+      fireEvent.click(keepEditing);
+      expect(document.activeElement).toBe(name);
+      expect(screen.getByLabelText("Display name")).toHaveProperty(
+        "value",
+        "Revised documentation",
+      );
+      fireEvent.keyDown(name, { key: "Escape" });
+      fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      fireEvent.click(editButton);
+      const freshEditor = await screen.findByRole("dialog");
+      expect(within(freshEditor).getByLabelText("Display name")).toHaveProperty(
+        "value",
+        definition.name,
+      );
+      expect(publish).not.toHaveBeenCalled();
+    },
+  );
+
+  it("closes a reverted draft without asking to discard unchanged fields", () => {
+    render(<ManagedMcpTools />);
+    fireEvent.click(screen.getByRole("button", { name: "Add MCP integration" }));
+    const name = screen.getByLabelText("Display name");
+    fireEvent.change(name, { target: { value: "Temporary name" } });
+    fireEvent.change(name, { target: { value: "" } });
+    fireEvent.keyDown(name, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("keeps the form when Escape dismisses the discard question", () => {
+    render(<ManagedMcpTools />);
+    fireEvent.click(screen.getByRole("button", { name: "Add MCP integration" }));
+    const rights = screen.getByRole("checkbox");
+    fireEvent.click(rights);
+    fireEvent.keyDown(rights, { key: "Escape" });
+    const keep = screen.getByRole("button", { name: "Keep editing" });
+    fireEvent.keyDown(keep, { key: "Escape" });
+    expect(screen.getByRole("checkbox")).toHaveProperty("checked", true);
+    expect(publish).not.toHaveBeenCalled();
+  });
+
+  it("does not discard a draft while waiting for its submission result", async () => {
+    const request = deferred();
+    publish.mockReturnValueOnce(request.promise);
+    render(<ManagedMcpTools />);
+    fireEvent.click(screen.getByRole("button", { name: "Add MCP integration" }));
+    const id = screen.getByLabelText("Integration id");
+    fireEvent.change(id, { target: { value: "local-docs" } });
+    submitForm();
+    fireEvent.keyDown(id, { key: "Escape" });
+    expect(screen.getByRole("dialog", { name: "Add MCP integration" })).toBeTruthy();
+    await act(async () => request.reject(new Error("Not published")));
+    expect(screen.getByRole("alert").textContent).toContain("Not published");
+    expect(id).toHaveProperty("value", "local-docs");
+  });
+
   it("clears opening feedback and permits retry after the definition read fails", async () => {
     const read = deferred<ManagedMcpDefinition>();
     getDefinition

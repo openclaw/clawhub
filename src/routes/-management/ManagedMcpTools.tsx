@@ -2,7 +2,15 @@ import type { ManagedMcpDefinition } from "clawhub-schema";
 import { PLUGIN_CATEGORY_DEFINITIONS } from "clawhub-schema/catalogMetadata";
 import { useAction } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type Ref,
+} from "react";
 import { api } from "../../../convex/_generated/api";
 import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
@@ -42,6 +50,11 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
     opener: HTMLButtonElement;
     definition?: ManagedMcpDefinition;
   } | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const formHandle = useRef<EditorFormHandle>(null);
+  const keepEditingRef = useRef<HTMLButtonElement>(null);
+  const resumeEditingRef = useRef<HTMLElement>(null);
+  const lastEditorControlRef = useRef<HTMLElement>(null);
   const [unpublishTarget, setUnpublishTarget] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [openingEditor, setOpeningEditor] = useState(false);
@@ -102,6 +115,22 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
     if (dialog && (active === dialog || !dialog.contains(active)))
       unpublishErrorRef.current?.focus();
   }, [confirmUnpublish, error]);
+
+  useLayoutEffect(() => {
+    if (confirmDiscard) keepEditingRef.current?.focus();
+    else if (resumeEditingRef.current) {
+      resumeEditingRef.current.focus();
+      resumeEditingRef.current = null;
+    }
+  }, [confirmDiscard]);
+
+  function closeEditor(restoreLauncher: boolean) {
+    editorDismissalTargetRef.current = restoreLauncher ? (editor?.opener ?? null) : null;
+    resumeEditingRef.current = null;
+    lastEditorControlRef.current = null;
+    setConfirmDiscard(false);
+    setEditor(null);
+  }
 
   async function edit(opener: HTMLButtonElement) {
     // Keep the launcher focusable with aria-disabled; guard the action itself as well.
@@ -259,10 +288,19 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
         open={editor !== null}
         onOpenChange={(open) => {
           if (open) return;
-          editorDismissalTargetRef.current = editorPointerDismissRef.current
-            ? null
-            : (editor?.opener ?? null);
-          setEditor(null);
+          if (confirmDiscard) {
+            setConfirmDiscard(false);
+            return;
+          }
+          const state = formHandle.current?.dismissalState();
+          if (state === "submitting") return;
+          if (state === "changed") {
+            // Close takes focus before dismissal; remember the field the person was editing.
+            resumeEditingRef.current = lastEditorControlRef.current;
+            setConfirmDiscard(true);
+            return;
+          }
+          closeEditor(!editorPointerDismissRef.current);
         }}
       >
         <DialogContent
@@ -288,25 +326,57 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
         >
           <DialogHeader>
             <DialogTitle>
-              {editor?.definition ? "Publish an updated MCP integration" : "Add MCP integration"}
+              {confirmDiscard
+                ? "Discard unpublished changes?"
+                : editor?.definition
+                  ? "Publish an updated MCP integration"
+                  : "Add MCP integration"}
             </DialogTitle>
             <DialogDescription>
-              Publish a remote service connection under OpenClaw. Changes create a new version;
-              installed connections keep their existing settings until updated.
+              {confirmDiscard
+                ? "Closing the editor will discard your changes."
+                : "Publish a remote service connection under OpenClaw. Changes create a new version; installed connections keep their existing settings until updated."}
             </DialogDescription>
           </DialogHeader>
+          {confirmDiscard ? (
+            <div className="flex justify-end gap-2">
+              <Button
+                ref={keepEditingRef}
+                variant="outline"
+                onClick={() => setConfirmDiscard(false)}
+              >
+                Keep editing
+              </Button>
+              <Button variant="destructive" onClick={() => closeEditor(true)}>
+                Discard changes
+              </Button>
+            </div>
+          ) : null}
           {editor ? (
-            <ManagedMcpForm
-              initial={editor.definition}
-              onPublished={(receipt) => {
-                editorDismissalTargetRef.current = null;
-                setEditor(null);
-                setPublication(receipt);
-                setStatus(
-                  `${receipt.name}@${receipt.version} ${receipt.publicationStatus === "published" ? "published." : "submitted for security checks. It was pending publication at submission and is not yet confirmed available for installation."}`,
-                );
+            <div
+              hidden={confirmDiscard}
+              onFocusCapture={(event) => {
+                if (
+                  event.target instanceof HTMLElement &&
+                  event.currentTarget.contains(event.target)
+                )
+                  lastEditorControlRef.current = event.target;
               }}
-            />
+            >
+              <ManagedMcpForm
+                ref={formHandle}
+                initial={editor.definition}
+                onPublished={(receipt) => {
+                  editorDismissalTargetRef.current = null;
+                  lastEditorControlRef.current = null;
+                  setEditor(null);
+                  setPublication(receipt);
+                  setStatus(
+                    `${receipt.name}@${receipt.version} ${receipt.publicationStatus === "published" ? "published." : "submitted for security checks. It was pending publication at submission and is not yet confirmed available for installation."}`,
+                  );
+                }}
+              />
+            </div>
           ) : null}
         </DialogContent>
       </Dialog>
@@ -314,16 +384,55 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
   );
 }
 
+type EditorFormHandle = { dismissalState: () => "unchanged" | "changed" | "submitting" };
+
+function draftSnapshot(form: HTMLFormElement, initialSelects?: Record<string, string>) {
+  const fields = new FormData(form);
+  // Radix registers its native select options after mount. Use their declared initial values
+  // for the opening snapshot; the closing snapshot reads the user's actual selections.
+  for (const [name, value] of Object.entries(initialSelects ?? {})) fields.set(name, value);
+  return JSON.stringify(
+    Array.from(fields, ([name, value]) => [
+      name,
+      typeof value === "string" ? value : value.name,
+    ]).sort(([a], [b]) => a.localeCompare(b)),
+  );
+}
+
 function ManagedMcpForm({
+  ref,
   initial,
   onPublished,
 }: {
+  ref: Ref<EditorFormHandle>;
   initial?: ManagedMcpDefinition;
   onPublished: (receipt: PublicationReceipt) => void;
 }) {
   const publish = useAction(api.managedMcp.publish);
   const [auth, setAuth] = useState<string>(initial?.connection.auth.kind ?? "oauth");
   const [busy, setBusy] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const initialDraft = useRef("");
+  useLayoutEffect(() => {
+    if (formRef.current)
+      initialDraft.current = draftSnapshot(formRef.current, {
+        auth: initial?.connection.auth.kind ?? "oauth",
+        category: initial?.category ?? "integrations",
+        transport: initial?.connection.transport ?? "streamable-http",
+      });
+  }, [initial]);
+  useImperativeHandle(
+    ref,
+    () => ({
+      dismissalState() {
+        if (busy) return "submitting";
+        return formRef.current && draftSnapshot(formRef.current) !== initialDraft.current
+          ? "changed"
+          : "unchanged";
+      },
+    }),
+    [busy],
+  );
   const [publishError, setPublishError] = useState<{ message: string } | null>(null);
   const [iconPreview, setIconPreview] = useState(initial?.icon.pngBase64 ?? "");
   const [iconReading, setIconReading] = useState(false);
@@ -446,7 +555,7 @@ function ManagedMcpForm({
   }
 
   return (
-    <form onSubmit={(event) => void submit(event)} className="grid gap-4">
+    <form ref={formRef} onSubmit={(event) => void submit(event)} className="grid gap-4">
       <fieldset disabled={busy} className="grid gap-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <Field
@@ -603,8 +712,8 @@ function ManagedMcpForm({
           license the logo.
         </p>
         <label className="flex items-start gap-2 text-sm">
-          <input className="mt-1" type="checkbox" required />I have the rights to publish this
-          wrapper and icon under their stated licenses.
+          <input className="mt-1" type="checkbox" name="rights" required />I have the rights to
+          publish this wrapper and icon under their stated licenses.
         </label>
       </fieldset>
       <p className="section-subtitle m-0">
