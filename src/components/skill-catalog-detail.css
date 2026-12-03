@@ -278,10 +278,6 @@
     margin-block: -7px;
     padding-block: 7px;
   }
-  .skill-catalog-detail .catalog-detail__hero {
-    flex-wrap: nowrap;
-    align-items: center;
-  }
   .skill-catalog-detail .catalog-detail__actions .skill-catalog-add {
     width: auto;
     height: 38px;

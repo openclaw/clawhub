@@ -1,4 +1,4 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useAction, useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import {
   AlertTriangle,
@@ -213,6 +213,9 @@ export const Route = createFileRoute("/management")({
 export function Management() {
   const { isAuthenticated, isLoading: isAuthLoading, me } = useAuthStatus();
   const search = Route.useSearch();
+  const lookupHistoryEntry = useLocation({
+    select: ({ searchStr, state }) => `${state.__TSR_index}:${searchStr}`,
+  });
   const navigate = useNavigate();
   const staff = isModerator(me);
   const admin = isAdmin(me);
@@ -382,13 +385,14 @@ export function Management() {
     [publisherAbuseSignalItems, publisherAbuseSearch],
   );
 
+  // Back/Forward can restore a different entry with the same selected identifier.
   useEffect(() => {
     setPluginSearch(selectedPluginName ?? "");
-  }, [selectedPluginName]);
+  }, [lookupHistoryEntry, selectedPluginName]);
 
   useEffect(() => {
     setSkillSearch(selectedSlug ?? "");
-  }, [selectedSlug]);
+  }, [lookupHistoryEntry, selectedSlug]);
 
   useEffect(() => {
     if (!abuseViewActive) return;
@@ -679,27 +683,15 @@ export function Management() {
     });
   };
 
-  const handleCreatePromotion = (input: PromotionInput) =>
-    createPromotion(input)
-      .then(() => {
-        toast.success("Promotion created as draft.");
-        return true;
-      })
-      .catch((error) => {
-        toast.error(formatMutationError(error));
-        return false;
-      });
+  const handleCreatePromotion = async (input: PromotionInput) => {
+    await createPromotion(input);
+    toast.success("Promotion created as draft.");
+  };
 
-  const handleUpdatePromotion = (targetSlug: string, input: PromotionInput) =>
-    updatePromotion({ targetSlug, ...input })
-      .then(() => {
-        toast.success("Promotion updated.");
-        return true;
-      })
-      .catch((error) => {
-        toast.error(formatMutationError(error));
-        return false;
-      });
+  const handleUpdatePromotion = async (targetSlug: string, input: PromotionInput) => {
+    await updatePromotion({ targetSlug, ...input });
+    toast.success("Promotion updated.");
+  };
 
   const handleSetPromotionStatus = (slug: string, status: PromotionStatus) => {
     const apply = () => {
@@ -779,6 +771,9 @@ export function Management() {
             items={filteredPublisherAbuseItems}
             pageStatus={publisherAbusePageStatus}
             notes={publisherAbuseNotes}
+            resolvedLoadedCount={
+              publisherAbuseTab === "resolved" ? publisherAbuseItemsForTab.length : 0
+            }
             search={publisherAbuseSearch}
             selectedItem={selectedPublisherAbuseItem}
             selectedNominationId={selectedPublisherAbuseNominationId}
@@ -919,12 +914,14 @@ export function Management() {
           />
         ) : null}
 
-        {activeView === "duplicates" ? (
+        {activeView === "duplicates" && me ? (
           <DuplicatesPage
+            key={me._id}
+            staffId={me._id}
             duplicateCandidates={duplicateCandidates}
-            onSetDuplicate={(skillId, canonicalSkillId) => {
-              void setDuplicate({ skillId, canonicalSkillId });
-            }}
+            onSetDuplicate={(skillId, canonicalSkillId) =>
+              setDuplicate({ skillId, canonicalSkillId })
+            }
           />
         ) : null}
 

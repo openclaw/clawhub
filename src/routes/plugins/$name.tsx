@@ -2,6 +2,7 @@ import { createFileRoute, Outlet, useRouter, useRouterState } from "@tanstack/re
 import { useMutation, useQueries, useQuery, type RequestForQueries } from "convex/react";
 import {
   AlertTriangle,
+  ArrowRight,
   Braces,
   ChevronRight,
   FileArchive,
@@ -16,9 +17,10 @@ import {
   Upload,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { api } from "../../../convex/_generated/api";
+import { sha256Hex } from "../../../convex/lib/hash";
 import {
   pluginApiRetirement,
   type PluginApiRetirement,
@@ -33,7 +35,7 @@ import { Container } from "../../components/layout/Container";
 import "./-plugin-catalog-detail.css";
 import { MarketplaceIcon } from "../../components/MarketplaceIcon";
 import { OfficialBadge } from "../../components/OfficialBadge";
-import { OpenClawInstall } from "../../components/OpenClawInstall";
+import { buildOpenClawInstallHref, OpenClawInstall } from "../../components/OpenClawInstall";
 import { PluginCatalogOverview } from "../../components/PluginCatalogOverview";
 import { PluginCatalogRail } from "../../components/PluginCatalogRail";
 import {
@@ -123,7 +125,32 @@ export type PluginDetailLoaderData = {
   versions: Awaited<ReturnType<typeof fetchPackageVersions>> | null | undefined;
   readme: string | null;
   rateLimited: PluginDetailRateLimitState;
+  promptTryLinks?: Array<{ prompt: string; href: string }>;
 };
+
+function isDesktopPluginName(name: string) {
+  // The desktop app accepts unscoped names and @scope/name, not legacy owner/name.
+  return name.length <= 214 && /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name);
+}
+
+async function buildPromptTryLinks(name: string, prompts: readonly string[] | undefined) {
+  // The release can opt back into listing links for older desktop or Gateway versions.
+  if (
+    import.meta.env.VITE_ENABLE_PLUGIN_PROMPT_DEEP_LINKS === "0" ||
+    !prompts?.length ||
+    !isDesktopPluginName(name)
+  ) {
+    return undefined;
+  }
+  const encoder = new TextEncoder();
+  // These strings were already normalized at publish. Don't hash labels or re-normalize here.
+  return Promise.all(
+    [...new Set(prompts)].map(async (prompt) => {
+      const example = await sha256Hex(encoder.encode(prompt));
+      return { prompt, href: `openclaw://plugins/try?${new URLSearchParams({ name, example })}` };
+    }),
+  ).catch(() => undefined); // Keep the listing links if Web Crypto is unavailable.
+}
 
 export async function loadPluginDetail(
   requestedName: string,
@@ -180,7 +207,18 @@ export async function loadPluginDetail(
         : Promise.resolve(null),
     ]);
 
-    return { detail, version, versions: undefined, readme, rateLimited: null };
+    const promptTryLinks = await buildPromptTryLinks(
+      detail.package.name,
+      version?.version?.pluginManifestSummary?.recommendedPrompts,
+    );
+    return {
+      detail,
+      version,
+      versions: undefined,
+      readme,
+      rateLimited: null,
+      ...(promptTryLinks ? { promptTryLinks } : {}),
+    };
   } catch (error) {
     if (isRateLimitedPackageApiError(error)) {
       return {
@@ -276,6 +314,51 @@ function compatibilityFieldIcon(key: string): LucideIcon | undefined {
 
 function formatCompatibilityLabel(key: string): string {
   return key.replace(/([A-Z])/g, " $1").replace(/^./, (s) => s.toUpperCase());
+}
+
+function PluginRecommendedPrompts({
+  prompts,
+  title,
+  icon,
+  href,
+  tryLinks,
+}: {
+  prompts: readonly string[];
+  title: string;
+  icon: ReactNode;
+  href?: string;
+  tryLinks?: PluginDetailLoaderData["promptTryLinks"];
+}) {
+  const hintId = useId();
+  const Row = href ? "a" : "div";
+  return (
+    <section className="plugin-recommended-prompts" aria-label="Example prompts">
+      {[...new Set(prompts)].map((prompt) => (
+        <Row
+          key={prompt}
+          className="plugin-prompt-row"
+          href={href ? (tryLinks?.find((link) => link.prompt === prompt)?.href ?? href) : undefined}
+          aria-describedby={href ? hintId : undefined}
+        >
+          <span>
+            <strong>
+              <span aria-hidden="true">{icon}</span>
+              {title}
+            </strong>{" "}
+            {prompt}
+          </span>
+          {href ? <ArrowRight size={16} aria-hidden="true" /> : null}
+        </Row>
+      ))}
+      {href ? (
+        <small id={hintId}>
+          {tryLinks?.length
+            ? "Opens this example in OpenClaw. Approve installation if needed, then review the draft."
+            : "Opens the plugin in OpenClaw. Choose a prompt there to try it."}
+        </small>
+      ) : null}
+    </section>
+  );
 }
 
 function PluginManifestConfigurationPanel({ fields }: { fields: PluginConfigField[] }) {
@@ -861,6 +944,12 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
 
   const compatibility = latestRelease?.compatibility ?? pkg.compatibility;
   const pluginManifestSummary = latestRelease?.pluginManifestSummary ?? null;
+  const recommendedPrompts =
+    isPlugin && !isDownloadBlocked ? pluginManifestSummary?.recommendedPrompts : undefined;
+  const promptHref =
+    canInstallInDesktop && isDesktopPluginName(pkg.name)
+      ? buildOpenClawInstallHref("plugins", pkg.name)
+      : undefined;
   const verification = latestRelease?.verification ?? pkg.verification;
   const readmeAssetBaseUrl = buildReadmeAssetBaseUrl(
     verification?.sourceRepo,
@@ -1218,6 +1307,23 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
         ) : null}
         {validationAvailabilityAlert}
         {validationPanel}
+        {recommendedPrompts?.length ? (
+          <PluginRecommendedPrompts
+            prompts={recommendedPrompts}
+            title={title}
+            icon={
+              <MarketplaceIcon
+                kind="plugin"
+                label={title}
+                imageUrl={pkg.icon}
+                publisherFallback={owner}
+                size="xs"
+              />
+            }
+            href={promptHref}
+            tryLinks={loaderData.promptTryLinks}
+          />
+        ) : null}
         <PluginCatalogOverview
           manifest={pluginManifestSummary}
           publisherHandle={publisherHandle}

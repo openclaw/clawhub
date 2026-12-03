@@ -12,6 +12,10 @@ import {
 
 type InstallFamily = "plugins" | "skills" | "templates";
 
+export function buildOpenClawInstallHref(family: InstallFamily, name: string) {
+  return `openclaw://${family}/install?${new URLSearchParams({ name })}`;
+}
+
 function InstallCommandMenu({ command }: { command: string }) {
   const commandId = useId();
   return (
@@ -66,7 +70,7 @@ export function OpenClawInstall({
   cliCommand?: string;
 }) {
   const captionId = useId();
-  const href = `openclaw://${family}/install?${new URLSearchParams({ name })}`;
+  const href = buildOpenClawInstallHref(family, name);
   const desktopLink = (
     <Button asChild variant="primary" className="openclaw-install-button">
       <a href={href} aria-describedby={captionId}>

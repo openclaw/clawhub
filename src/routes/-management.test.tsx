@@ -14,6 +14,7 @@ const navigateMock = vi.fn();
 const useAuthStatusMock = vi.fn();
 const signInMock = vi.fn();
 let searchState: Record<string, unknown> = {};
+let historyIndex = 0;
 let authUser: { _id: string; handle: string; role: "admin" | "moderator" | "user" } = {
   _id: "users:admin",
   handle: "admin",
@@ -274,6 +275,15 @@ vi.mock("@tanstack/react-router", () => ({
       {children}
     </a>
   ),
+  useLocation: ({
+    select,
+  }: {
+    select: (location: { searchStr: string; state: { __TSR_index: number } }) => unknown;
+  }) =>
+    select({
+      searchStr: linkHref("/management", searchState).slice("/management".length),
+      state: { __TSR_index: historyIndex },
+    }),
   useNavigate: () => navigateMock,
 }));
 
@@ -299,6 +309,7 @@ describe("Management", () => {
     }));
     signInMock.mockReset().mockResolvedValue({ signingIn: true });
     searchState = {};
+    historyIndex = 0;
     authUser = {
       _id: "users:admin",
       handle: "admin",
@@ -449,6 +460,45 @@ describe("Management", () => {
 
     expect(screen.getByText("Showing 1 of 1 nominations")).toBeTruthy();
     expect(screen.queryByText("Showing 1 of 25+ nominations")).toBeNull();
+  });
+
+  it("announces a search miss in the recent resolved nominations without moving focus", () => {
+    searchState = { view: "abuse", tab: "resolved" };
+    const item = makePublisherAbuseItem({ handle: "recently-cleared", status: "false_positive" });
+    usePaginatedQueryMock.mockImplementation((query, args) => ({
+      results:
+        getFunctionName(query) === "publisherAbuse:listReviewItemsPage" && args?.tab === "resolved"
+          ? [item]
+          : [],
+      status: "Exhausted",
+      loadMore: vi.fn(),
+    }));
+
+    render(<Management />);
+
+    const queue = within(screen.getByRole("tabpanel", { name: /^Resolved/ }));
+    const filter = queue.getByRole("searchbox", { name: "Filter nominations" });
+    expect(queue.getByRole("button", { name: "Open details for recently-cleared" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Resolved 1" })).toBeTruthy();
+    expect(queue.getByText("Showing 1 of 1 nominations")).toBeTruthy();
+    const status = queue.getByRole("status");
+    expect(status.textContent).toBe("");
+    filter.focus();
+
+    fireEvent.change(filter, { target: { value: "missing-publisher" } });
+
+    expect(queue.getByRole("status")).toBe(status);
+    expect(within(status).getByText("No matches in recent resolved nominations")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Resolved 1" })).toBeTruthy();
+    expect(queue.getByText("Showing 0 of 1 nominations")).toBeTruthy();
+    expect(queue.queryByRole("button", { name: "Load more" })).toBeNull();
+    expect(document.activeElement).toBe(filter);
+
+    fireEvent.change(filter, { target: { value: "" } });
+
+    expect(status.textContent).toBe("");
+    expect(queue.getByRole("button", { name: "Open details for recently-cleared" })).toBeTruthy();
+    expect(queue.getByText("Showing 1 of 1 nominations")).toBeTruthy();
   });
 
   it("shows only the active publisher abuse tab rows", () => {
@@ -1792,6 +1842,57 @@ describe("Management", () => {
       batch: featured ? undefined : "highlighted",
     });
   });
+
+  it.each([
+    { view: "skills", key: "skill", label: "Skill" },
+    { view: "plugins", key: "plugin", label: "Package" },
+  ])("restores the $view lookup when navigating to the same selection", ({ view, key, label }) => {
+    searchState = { [key]: "selected-item" };
+    const { rerender } = render(<Management />);
+    const lookup = screen.getByRole("searchbox", { name: label });
+    expect(lookup).toHaveProperty("value", "selected-item");
+
+    historyIndex = 1;
+    searchState = { view, [key]: "selected-item" };
+    rerender(<Management />);
+    fireEvent.change(lookup, { target: { value: "unsubmitted-draft" } });
+    rerender(<Management />);
+    expect(lookup).toHaveProperty("value", "unsubmitted-draft");
+
+    historyIndex = 0;
+    searchState = { [key]: "selected-item" };
+    rerender(<Management />);
+    expect(lookup).toHaveProperty("value", "selected-item");
+
+    // Consecutive history entries can even share a URL.
+    fireEvent.change(lookup, { target: { value: "another-draft" } });
+    historyIndex = 1;
+    rerender(<Management />);
+    expect(lookup).toHaveProperty("value", "selected-item");
+  });
+
+  it.each([
+    { view: "skills", otherView: "plugins", label: "Skill" },
+    { view: "plugins", otherView: "skills", label: "Package" },
+  ])(
+    "restores the empty $view lookup when returning from another view",
+    ({ view, otherView, label }) => {
+      searchState = { view };
+      const { rerender } = render(<Management />);
+      fireEvent.change(screen.getByRole("searchbox", { name: label }), {
+        target: { value: "unsubmitted-draft" },
+      });
+
+      historyIndex = 1;
+      searchState = { view: otherView };
+      rerender(<Management />);
+
+      historyIndex = 0;
+      searchState = { view };
+      rerender(<Management />);
+      expect(screen.getByRole("searchbox", { name: label })).toHaveProperty("value", "");
+    },
+  );
 
   it("labels the skill lookup and submits a trimmed slug from Manage", () => {
     searchState = { view: "skills" };

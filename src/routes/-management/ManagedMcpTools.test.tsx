@@ -96,26 +96,133 @@ describe("ManagedMcpTools", () => {
     expect(getDefinition).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps an unpublish rejection visible inside its confirmation dialog", async () => {
+  it.each(["Cancel", "Escape", "Close"])(
+    "starts unpublish on Cancel and returns to the launcher after %s",
+    async (dismiss) => {
+      getDefinition.mockResolvedValue(definition);
+      render(<ManagedMcpTools packageName="@openclaw/deepwiki" />);
+      const trigger = await screen.findByRole("button", { name: "Unpublish MCP integration" });
+      trigger.focus();
+      fireEvent.click(trigger);
+
+      const dialog = screen.getByRole("dialog", { name: "Unpublish @openclaw/deepwiki?" });
+      const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+      expect(document.activeElement).toBe(cancel);
+      if (dismiss === "Escape") fireEvent.keyDown(cancel, { key: "Escape" });
+      else fireEvent.click(within(dialog).getByRole("button", { name: dismiss }));
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await waitFor(() => expect(document.activeElement).toBe(trigger));
+      expect(unpublish).not.toHaveBeenCalled();
+    },
+  );
+
+  it("dismisses the confirmation when selection changes and requires a fresh open", async () => {
+    const replacement = deferred<ManagedMcpDefinition>();
+    const other = { ...definition, id: "other-managed" };
+    getDefinition
+      .mockResolvedValueOnce(definition)
+      .mockReturnValueOnce(replacement.promise)
+      .mockResolvedValueOnce(definition)
+      .mockResolvedValueOnce(other);
+    const page = render(<ManagedMcpTools packageName="@openclaw/deepwiki" />);
+    const original = await screen.findByRole("button", { name: "Unpublish MCP integration" });
+    fireEvent.click(original);
+    const originalDialog = screen.getByRole("dialog", { name: "Unpublish @openclaw/deepwiki?" });
+    expect(document.activeElement).toBe(
+      within(originalDialog).getByRole("button", { name: "Cancel" }),
+    );
+
+    page.rerender(<ManagedMcpTools packageName="@openclaw/other-managed" />);
+    expect(original.isConnected).toBe(false);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Unpublish" })).toBeNull();
+    await act(async () => replacement.resolve(other));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "Unpublish MCP integration" })).not.toBe(original);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Add MCP integration" }),
+      );
+    });
+
+    // Returning to the original package without reopening in between must not revive the prompt.
+    page.rerender(<ManagedMcpTools packageName="@openclaw/deepwiki" />);
+    await screen.findByRole("button", { name: "Unpublish MCP integration" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    page.rerender(<ManagedMcpTools packageName="@openclaw/other-managed" />);
+    const nextLauncher = await screen.findByRole("button", { name: "Unpublish MCP integration" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(nextLauncher);
+    const newDialog = screen.getByRole("dialog", { name: "Unpublish @openclaw/other-managed?" });
+    const cancel = within(newDialog).getByRole("button", { name: "Cancel" });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.click(cancel);
+    await waitFor(() => expect(document.activeElement).toBe(nextLauncher));
+    expect(unpublish).not.toHaveBeenCalled();
+  });
+
+  it("recovers lost focus inside an unpublish rejection and returns to the launcher on retry success", async () => {
+    const { promise, reject } = deferred<{ ok: true }>();
     getDefinition.mockResolvedValue(definition);
-    unpublish.mockRejectedValueOnce(new Error("Publication is still pending."));
+    unpublish.mockReturnValueOnce(promise).mockResolvedValueOnce({ ok: true });
+    render(<ManagedMcpTools packageName="@openclaw/deepwiki" />);
+    const trigger = await screen.findByRole("button", { name: "Unpublish MCP integration" });
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog", { name: "Unpublish @openclaw/deepwiki?" });
+    const confirm = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Unpublish" });
+    confirm.focus();
+    fireEvent.click(confirm);
+    expect(confirm.disabled).toBe(true);
+    // Simulate Chromium dropping focus when the confirm button is disabled.
+    confirm.blur();
+    await act(async () => reject(new Error("Publication is still pending.")));
+
+    const alert = within(dialog).getByRole("alert");
+    expect(alert.textContent).toBe("Publication is still pending.");
+    expect(document.activeElement).toBe(alert);
+    expect(unpublish).toHaveBeenCalledExactlyOnceWith({ id: "deepwiki" });
+    expect(confirm.disabled).toBe(false);
+
+    fireEvent.click(confirm);
+    expect((await screen.findByRole("status")).textContent).toContain("Unpublished.");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(unpublish.mock.calls).toEqual([[{ id: "deepwiki" }], [{ id: "deepwiki" }]]);
+  });
+
+  it("preserves chosen in-dialog focus on failure and uses the add button if dismissed while busy", async () => {
+    const first = deferred<{ ok: true }>();
+    const second = deferred<{ ok: true }>();
+    getDefinition.mockResolvedValue(definition);
+    unpublish.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
     render(<ManagedMcpTools packageName="@openclaw/deepwiki" />);
     fireEvent.click(await screen.findByRole("button", { name: "Unpublish MCP integration" }));
     const dialog = screen.getByRole("dialog", { name: "Unpublish @openclaw/deepwiki?" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Unpublish" }));
+    const close = within(dialog).getByRole("button", { name: "Close" });
+    const confirm = within(dialog).getByRole("button", { name: "Unpublish" });
+    fireEvent.click(confirm);
+    close.focus();
+    await act(async () => first.reject(new Error("Try again.")));
+    expect(within(dialog).getByRole("alert").textContent).toBe("Try again.");
+    expect(document.activeElement).toBe(close);
 
-    expect((await within(dialog).findByRole("alert")).textContent).toBe(
-      "Publication is still pending.",
-    );
-    expect(unpublish).toHaveBeenCalledExactlyOnceWith({ id: "deepwiki" });
-    expect(
-      (within(dialog).getByRole("button", { name: "Unpublish" }) as HTMLButtonElement).disabled,
-    ).toBe(false);
+    fireEvent.click(confirm);
+    fireEvent.keyDown(close, { key: "Escape" });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Add MCP integration" }),
+      );
+    });
+    await act(async () => second.resolve({ ok: true }));
   });
 
   it("focuses each publish rejection next to the retry button without discarding the draft", async () => {
+    const attempts = [deferred(), deferred()];
+    const errorMessage = "Version must be a stable semantic version";
     getDefinition.mockResolvedValue(definition);
-    publish.mockRejectedValue(new Error("Version must be a stable semantic version"));
+    for (const { promise } of attempts) publish.mockReturnValueOnce(promise);
     render(<ManagedMcpTools packageName="@openclaw/deepwiki" />);
     fireEvent.click(await screen.findByRole("button", { name: "Edit MCP integration" }));
     const dialog = await screen.findByRole("dialog", {
@@ -127,15 +234,30 @@ describe("ManagedMcpTools", () => {
       name: "Publish version",
     }) as HTMLButtonElement;
 
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    let previousAlert: HTMLElement | null = null;
+    for (const [index, { reject }] of attempts.entries()) {
       button.focus();
+      expect(document.activeElement).toBe(button);
       submitForm();
-      const alert = await within(dialog).findByRole("alert");
-      expect(alert.textContent).toContain("Version must be a stable semantic version");
+      expect(publish).toHaveBeenCalledTimes(index + 1);
+      expect(publish).toHaveBeenNthCalledWith(index + 1, {
+        definition: { ...definition, version: "1.1" },
+      });
+      expect(button.disabled).toBe(true);
+      // While the request is pending, the identical error from the previous attempt must be gone.
+      expect(within(dialog).queryByRole("alert")).toBeNull();
+      if (previousAlert) expect(previousAlert.isConnected).toBe(false);
+
+      await act(async () => reject(new Error(errorMessage)));
+
+      const alert = within(dialog).getByRole("alert");
+      expect(alert).not.toBe(previousAlert);
+      expect(alert.textContent).toContain(errorMessage);
       expect(alert.nextElementSibling).toBe(button);
-      expect(document.activeElement).toBe(alert);
+      await waitFor(() => expect(document.activeElement).toBe(alert));
       expect(button.disabled).toBe(false);
       expect(version.value).toBe("1.1");
+      previousAlert = alert;
     }
     expect(publish).toHaveBeenCalledTimes(2);
   });

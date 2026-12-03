@@ -134,6 +134,20 @@ It changes presentation metadata only, without changing release artifacts,
 versions, moderation, or download statistics. Keep it as maintenance tooling for
 imports created before portable icon support.
 
+### Recommended prompts
+
+Publication copies a manifest's `recommendedPrompts` into the release's
+`pluginManifestSummary` with OpenClaw's rules (max 3, 128 code points each); an
+invalid list is dropped whole and never blocks publication. OpenClaw's Gateway
+already reads this summary field for catalog plugins, so keep it the only copy.
+Existing releases gain prompts through the plugin manifest summary backfill.
+ClawHub example rows default to linking to the exact example. For older macOS
+desktop or Gateway versions, builds can opt out with
+`VITE_ENABLE_PLUGIN_PROMPT_DEEP_LINKS=0` and retain package-only links. Only the example rows change. The new
+link identifies the example by lowercase SHA-256 of the UTF-8 bytes of the
+normalized published prompt, never a row index or the prompt text. OpenClaw
+resolves the example and owns installation consent and the unsent draft.
+
 ### ClawHub today
 
 ClawHub is currently a text-bundle registry for skills.

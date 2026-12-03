@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GenericNotFoundPage } from "../components/GenericNotFoundPage";
 import { PackageApiError } from "../lib/packageApi";
 import { routeTree } from "../routeTree.gen";
+import { expectHeaderInstall } from "./helpers/headerInstall";
 
 const mocks = vi.hoisted(() => ({
   auth: { isLoading: false, isAuthenticated: true },
@@ -427,24 +428,11 @@ describe.each(["plugin", "template"] as const)("canonical pending %s listing", (
           notice!.compareDocumentPosition(publicInstructions) & Node.DOCUMENT_POSITION_FOLLOWING,
         ).toBeTruthy();
       } else expect(notice).toBeNull();
-      const rail = within(screen.getByRole("complementary"));
-      if (kind === "plugin") {
-        const header = within(
-          screen.getByRole("heading", { name: "Public brief" }).closest("header")!,
-        );
-        expect(header.getByRole("link", { name: "Install in OpenClaw" }).getAttribute("href")).toBe(
-          "openclaw://plugins/install?name=brief",
-        );
-        expect(header.getByRole("button", { name: "More install options" })).toBeTruthy();
-        expect(rail.queryByRole("article", { name: "Install" })).toBeNull();
-      } else {
-        const install = within(rail.getByRole("article", { name: "Install" }));
-        expect(install.getByRole("button", { name: "Desktop", pressed: true })).toBeTruthy();
-        expect(install.getByRole("link", { name: "Install in OpenClaw" })).toBeTruthy();
-        expect(screen.queryByRole("button", { name: "More install options" })).toBeNull();
-        fireEvent.click(install.getByRole("button", { name: "CLI" }));
-        expect(install.getByRole("button", { name: "Copy template install command" })).toBeTruthy();
-      }
+      expectHeaderInstall(
+        kind === "plugin"
+          ? "openclaw://plugins/install?name=brief"
+          : "openclaw://templates/install?name=%40maker%2Fbrief",
+      );
       expect(screen.queryByRole("dialog")).toBeNull();
       for (const call of [...mocks.version.mock.calls, ...mocks.file.mock.calls]) {
         expect(call).toContain("0.9.0");
