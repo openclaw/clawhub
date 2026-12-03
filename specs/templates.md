@@ -92,15 +92,14 @@ character count. Route metadata and registry descriptions remain untruncated.
 
 ## Website catalog
 
-`/templates` is a direct link, not an entry in the global header or navigation. It uses
+The desktop header, mobile menu, and Browse footer link to `/templates` alongside Skills and Plugins. It uses
 the Plugins browse layout and reads the public package list and search APIs anonymously,
 with `family=template`. The URL keeps the search text (`q`) and category filter so a
 filtered view can be shared. Results show download counts and link to the existing
 publisher-scoped Template detail pages. Browse lists load more entries by cursor; text
 search returns up to 25 results without pagination.
 
-Global search includes Templates even though the header navigation does not link to the
-directory. The header suggestions and `/search` list Templates as their own group, after
+Global search also includes Templates. The header suggestions and `/search` list Templates as their own group, after
 Skills and before Creators, and read the same ranked Template catalog query as
 `/templates?q=`. Templates follow the conventions of the other result types: a row opens
 the publisher-scoped detail page, the group footer and the Templates tab open

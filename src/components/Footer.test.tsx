@@ -55,6 +55,16 @@ describe("Footer", () => {
         .getByRole("link", { name: "Plugins" })
         .getAttribute("href"),
     ).toBe("/plugins");
+    for (const [name, href] of [
+      ["Templates", "/templates"],
+      ["Official", "/official"],
+    ]) {
+      expect(
+        within(browse as HTMLElement)
+          .getByRole("link", { name })
+          .getAttribute("href"),
+      ).toBe(href);
+    }
     expect(
       within(publish as HTMLElement)
         .getByRole("link", { name: "Publish Skill" })

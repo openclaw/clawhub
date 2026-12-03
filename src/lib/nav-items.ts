@@ -44,7 +44,7 @@ const SKILLS_SEARCH = {
 
 // ---------------------------------------------------------------------------
 // Primary nav items (desktop tabs row + mobile dropdown top section)
-// These map to the content-type tabs: Skills | Plugins | Official
+// These map to the content-type tabs: Skills | Plugins | Templates
 // ---------------------------------------------------------------------------
 
 export const PRIMARY_NAV_ITEMS: NavItem[] = [
@@ -60,8 +60,8 @@ export const PRIMARY_NAV_ITEMS: NavItem[] = [
     activePathPrefixes: ["/plugin/"],
   },
   {
-    label: "Official",
-    to: PublicRegistryPaths.official,
+    label: "Templates",
+    to: PublicRegistryPaths.templates,
   },
 ];
 
@@ -122,6 +122,7 @@ export const FOOTER_NAV_SECTIONS: FooterNavSection[] = [
     items: [
       { kind: "link", label: "Skills", to: PublicRegistryPaths.skills, search: SKILLS_SEARCH },
       { kind: "link", label: "Plugins", to: PublicRegistryPaths.plugins },
+      { kind: "link", label: "Templates", to: PublicRegistryPaths.templates },
       { kind: "link", label: "Official", to: PublicRegistryPaths.official },
       {
         kind: "link",
