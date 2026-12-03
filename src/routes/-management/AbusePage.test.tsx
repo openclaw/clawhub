@@ -14,6 +14,7 @@ const props = {
   items: [],
   pageStatus: "LoadingFirstPage",
   notes: "",
+  resolvedLoadedCount: 0,
   search: "kept search",
   selectedItem: null,
   selectedNominationId: null,
@@ -32,6 +33,102 @@ const props = {
   onSelect: vi.fn(),
   onToggleAutoban: vi.fn(),
 } satisfies Omit<ComponentProps<typeof AbusePage>, "tab" | "onChangeTab">;
+
+const emptyDashboard = {
+  latestRun: null,
+  latestSignalRun: null,
+  latestSignalRunIsCurrentModel: false,
+  pendingItems: [],
+  pendingPotentialBanCandidateItems: [],
+  pendingReviewItems: [],
+  recentResolvedItems: [],
+  pendingPotentialBanCandidateCount: 0,
+  pendingReviewCount: 0,
+  pendingCount: 0,
+  recentResolvedCount: 0,
+  pendingPotentialBanCandidateCountHasMore: false,
+  pendingReviewCountHasMore: false,
+  pendingCountHasMore: false,
+  recentResolvedCountHasMore: false,
+  signalCount: 0,
+  signalCountHasMore: false,
+} satisfies NonNullable<ComponentProps<typeof AbusePage>["dashboard"]>;
+
+describe("publisher abuse nomination empty states", () => {
+  it.each(["CanLoadMore", "LoadingMore", "Exhausted"] as const)(
+    "distinguishes a nomination search miss from a clear queue (%s)",
+    (pageStatus) => {
+      const onLoadMore = vi.fn();
+      render(
+        <AbusePage
+          {...props}
+          dashboard={{
+            ...emptyDashboard,
+            pendingPotentialBanCandidateCount: 1,
+            pendingCount: 1,
+          }}
+          pageStatus={pageStatus}
+          search="  missing-publisher  "
+          tab="potential_ban_candidate"
+          onChangeTab={vi.fn()}
+          onLoadMore={onLoadMore}
+        />,
+      );
+
+      const queue = within(screen.getByRole("tabpanel", { name: /^Potential ban/ }));
+      expect(queue.getByText("No matching nominations")).toBeTruthy();
+      expect(queue.queryByText("Queue clear")).toBeNull();
+      if (pageStatus === "CanLoadMore") {
+        expect(queue.getByText("Load more to search additional nominations.")).toBeTruthy();
+        fireEvent.click(queue.getByRole("button", { name: "Load more" }));
+        expect(onLoadMore).toHaveBeenCalledTimes(1);
+      } else if (pageStatus === "LoadingMore") {
+        expect(queue.getByText("Loading more nominations…")).toBeTruthy();
+        expect(queue.getByRole<HTMLButtonElement>("button", { name: "Loading..." }).disabled).toBe(
+          true,
+        );
+      } else {
+        expect(queue.getByText("Try a different search or clear the filter.")).toBeTruthy();
+        expect(queue.queryByRole("button", { name: "Load more" })).toBeNull();
+      }
+    },
+  );
+
+  it("keeps the clear-queue message for an exhausted queue with only whitespace in the filter", () => {
+    render(
+      <AbusePage
+        {...props}
+        dashboard={emptyDashboard}
+        pageStatus="Exhausted"
+        search="  "
+        tab="resolved"
+        onChangeTab={vi.fn()}
+      />,
+    );
+
+    const queue = within(screen.getByRole("tabpanel", { name: /^Resolved/ }));
+    expect(queue.getByText("Queue clear")).toBeTruthy();
+    expect(queue.queryByText("No matching nominations")).toBeNull();
+  });
+
+  it("does not call an unfiltered empty page clear while more rows can be loaded", () => {
+    render(
+      <AbusePage
+        {...props}
+        dashboard={emptyDashboard}
+        pageStatus="CanLoadMore"
+        search=""
+        tab="all_pending"
+        onChangeTab={vi.fn()}
+      />,
+    );
+
+    const queue = within(screen.getByRole("tabpanel", { name: /^All flagged/ }));
+    expect(queue.getByText("No nominations loaded yet")).toBeTruthy();
+    expect(queue.queryByText("Queue clear")).toBeNull();
+    expect(queue.getByRole("button", { name: "Load more" })).toBeTruthy();
+  });
+});
 
 function queueTabs() {
   return within(screen.getByRole("tablist", { name: "Publisher abuse queue" }));

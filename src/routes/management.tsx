@@ -771,6 +771,9 @@ export function Management() {
             items={filteredPublisherAbuseItems}
             pageStatus={publisherAbusePageStatus}
             notes={publisherAbuseNotes}
+            resolvedLoadedCount={
+              publisherAbuseTab === "resolved" ? publisherAbuseItemsForTab.length : 0
+            }
             search={publisherAbuseSearch}
             selectedItem={selectedPublisherAbuseItem}
             selectedNominationId={selectedPublisherAbuseNominationId}
