@@ -3,8 +3,8 @@ run-name: ${{ inputs.deploy_experiment_sha != '' && '2026-10-05 single skills.sh
 
 on:
   schedule:
-    # Daily at 03:00 Pacific; GitHub applies the DST offset for the named timezone.
-    - cron: "0 3 * * *"
+    # Sundays at 03:00 Pacific; GitHub applies the DST offset for the named timezone.
+    - cron: "0 3 * * 0"
       timezone: "America/Los_Angeles"
   workflow_dispatch:
     inputs:
