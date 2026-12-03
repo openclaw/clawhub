@@ -1829,7 +1829,9 @@ describe("Management", () => {
     expect(screen.getByText(featured ? /^Featured \d/ : "Not featured")).toBeTruthy();
     expect(screen.getByText("Official", { exact: true })).toBeTruthy();
     expect(screen.getByText("community", { exact: true })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: featured ? "Unfeature" : "Feature" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: `${featured ? "Unfeature" : "Feature"} example-plugin` }),
+    );
     expect(setBatch).toHaveBeenCalledWith({
       packageId: "packages:example",
       batch: featured ? undefined : "highlighted",

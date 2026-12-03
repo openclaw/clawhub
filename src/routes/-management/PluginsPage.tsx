@@ -88,6 +88,7 @@ export function PluginsPage({
             const owner = selectedPlugin.owner;
             const latestRelease = selectedPlugin.latestRelease;
             const isFeatured = Boolean(selectedPlugin.highlighted);
+            const featureAction = isFeatured ? "Unfeature" : "Feature";
             const pluginHref = buildPluginDetailHref(plugin.name, { ownerHandle: owner?.handle });
 
             return (
@@ -132,16 +133,19 @@ export function PluginsPage({
                 </div>
                 <div className="management-actions management-action-grid">
                   <Button asChild className="management-action-btn">
-                    <Link to={pluginHref}>View</Link>
+                    <Link to={pluginHref} aria-label={`View ${plugin.name}`}>
+                      View
+                    </Link>
                   </Button>
                   <Button
                     className="management-action-btn"
                     type="button"
+                    aria-label={`${featureAction} ${plugin.name}`}
                     onClick={() =>
                       onSetPackageBatch(plugin._id, isFeatured ? undefined : "highlighted")
                     }
                   >
-                    {isFeatured ? "Unfeature" : "Feature"}
+                    {featureAction}
                   </Button>
                 </div>
               </div>
