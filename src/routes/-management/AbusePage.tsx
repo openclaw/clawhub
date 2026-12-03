@@ -53,6 +53,7 @@ export function AbusePage({
   items,
   pageStatus,
   notes,
+  resolvedLoadedCount,
   search,
   selectedItem,
   selectedNominationId,
@@ -87,6 +88,7 @@ export function AbusePage({
   items: PublisherAbuseReviewItem[];
   pageStatus: string;
   notes: string;
+  resolvedLoadedCount: number;
   search: string;
   selectedItem: PublisherAbuseReviewItem | null;
   selectedNominationId: Id<"publisherAbuseReviewNominations"> | null;
@@ -153,9 +155,8 @@ export function AbusePage({
     Math.max(dashboard?.latestRun?.reviewCount ?? 0, visibleReview);
   const totalPending =
     dashboard?.pendingCount ?? Math.max(potentialBan + review, visiblePending.length);
-  const resolvedVisibleCount = dashboard?.recentResolvedItems.length ?? 0;
   const resolved =
-    tab === "resolved" ? Math.max(items.length, resolvedVisibleCount) : resolvedVisibleCount;
+    tab === "resolved" ? resolvedLoadedCount : (dashboard?.recentResolvedItems.length ?? 0);
   const dashboardLoaded = dashboard !== undefined;
   const nominationPageLoaded = pageStatus !== "LoadingFirstPage";
   const loaded = dashboardLoaded && nominationPageLoaded;
@@ -176,6 +177,11 @@ export function AbusePage({
   const canLoadMore = pageStatus === "CanLoadMore";
   const loadingMore = pageStatus === "LoadingMore";
   const nominationPageHasMore = canLoadMore || loadingMore;
+  const searchActive = search.trim().length > 0;
+  const nominationEmptyState =
+    tab !== "signals" && loaded && items.length === 0
+      ? publisherAbuseNominationEmptyState(searchActive, pageStatus, tab)
+      : null;
   const potentialBanTabCount = Math.max(
     potentialBan,
     tab === "potential_ban_candidate" ? currentPageTotalForTab : 0,
@@ -532,21 +538,27 @@ export function AbusePage({
             />
           </span>
         </label>
+        {tab !== "signals" ? (
+          // Keep the status mounted before the filter changes so the update can be announced.
+          <div className={nominationEmptyState ? "pa-nomination-empty" : "sr-only"} role="status">
+            {nominationEmptyState ? (
+              <>
+                <strong>{nominationEmptyState.title}</strong>
+                {nominationEmptyState.body}
+              </>
+            ) : null}
+          </div>
+        ) : null}
         {tab === "signals" ? (
           <PublisherAbuseSignalsTable
             canLoadMore={signalsCanLoadMore || signalsLoadingMore}
             items={signalItems}
             loaded={signalsLoaded}
             selectedSignalId={selectedSignalItem?.signal._id ?? null}
-            searchActive={search.trim().length > 0}
+            searchActive={searchActive}
             onSelectSignal={setSelectedSignalItem}
           />
-        ) : loaded && items.length === 0 ? (
-          <div className="pa-nomination-empty">
-            <strong>Queue clear</strong>
-            No publishers in this view from the latest scoring run.
-          </div>
-        ) : (
+        ) : nominationEmptyState ? null : (
           <div className="pa-table-wrap">
             <table className="pa-table">
               <thead>
@@ -1311,6 +1323,38 @@ function PublisherAbuseSignalEvidenceMetric({
       </small>
     </div>
   );
+}
+
+function publisherAbuseNominationEmptyState(
+  searchActive: boolean,
+  pageStatus: string,
+  tab: PublisherAbuseTab,
+) {
+  if (pageStatus === "CanLoadMore" || pageStatus === "LoadingMore") {
+    return {
+      title: searchActive ? "No matching nominations" : "No nominations loaded yet",
+      body:
+        pageStatus === "LoadingMore"
+          ? "Loading more nominations…"
+          : searchActive
+            ? "Load more to search additional nominations."
+            : "Load more to check for additional nominations.",
+    };
+  }
+  if (searchActive) {
+    return {
+      // The Resolved view only returns recent rows, even when its page is exhausted.
+      title:
+        tab === "resolved"
+          ? "No matches in recent resolved nominations"
+          : "No matching nominations",
+      body: "Try a different search or clear the filter.",
+    };
+  }
+  return {
+    title: "Queue clear",
+    body: "No publishers in this view from the latest scoring run.",
+  };
 }
 
 function publisherAbuseSignalEmptyState(searchActive: boolean, canLoadMore: boolean) {

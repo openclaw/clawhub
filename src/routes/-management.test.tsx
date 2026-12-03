@@ -451,6 +451,45 @@ describe("Management", () => {
     expect(screen.queryByText("Showing 1 of 25+ nominations")).toBeNull();
   });
 
+  it("announces a search miss in the recent resolved nominations without moving focus", () => {
+    searchState = { view: "abuse", tab: "resolved" };
+    const item = makePublisherAbuseItem({ handle: "recently-cleared", status: "false_positive" });
+    usePaginatedQueryMock.mockImplementation((query, args) => ({
+      results:
+        getFunctionName(query) === "publisherAbuse:listReviewItemsPage" && args?.tab === "resolved"
+          ? [item]
+          : [],
+      status: "Exhausted",
+      loadMore: vi.fn(),
+    }));
+
+    render(<Management />);
+
+    const queue = within(screen.getByRole("tabpanel", { name: /^Resolved/ }));
+    const filter = queue.getByRole("searchbox", { name: "Filter nominations" });
+    expect(queue.getByRole("button", { name: "Open details for recently-cleared" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Resolved 1" })).toBeTruthy();
+    expect(queue.getByText("Showing 1 of 1 nominations")).toBeTruthy();
+    const status = queue.getByRole("status");
+    expect(status.textContent).toBe("");
+    filter.focus();
+
+    fireEvent.change(filter, { target: { value: "missing-publisher" } });
+
+    expect(queue.getByRole("status")).toBe(status);
+    expect(within(status).getByText("No matches in recent resolved nominations")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Resolved 1" })).toBeTruthy();
+    expect(queue.getByText("Showing 0 of 1 nominations")).toBeTruthy();
+    expect(queue.queryByRole("button", { name: "Load more" })).toBeNull();
+    expect(document.activeElement).toBe(filter);
+
+    fireEvent.change(filter, { target: { value: "" } });
+
+    expect(status.textContent).toBe("");
+    expect(queue.getByRole("button", { name: "Open details for recently-cleared" })).toBeTruthy();
+    expect(queue.getByText("Showing 1 of 1 nominations")).toBeTruthy();
+  });
+
   it("shows only the active publisher abuse tab rows", () => {
     const potentialBanItem = makePublisherAbuseItem();
     const reviewItem = makePublisherAbuseItem({
