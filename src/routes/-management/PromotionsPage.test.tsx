@@ -383,8 +383,8 @@ describe("PromotionsPage", () => {
       onSetStatus: vi.fn(),
     };
     const view = (
-      pageStatus: "CanLoadMore" | "LoadingMore" | "Exhausted",
-      promotions = [initial],
+      pageStatus: "LoadingFirstPage" | "CanLoadMore" | "LoadingMore" | "Exhausted",
+      promotions = pageStatus === "LoadingFirstPage" ? undefined : [initial],
     ) => <PromotionsPage {...callbacks} promotions={promotions} pageStatus={pageStatus} />;
     const { rerender } = render(view("CanLoadMore"));
     const requestPage = () => {
@@ -407,6 +407,7 @@ describe("PromotionsPage", () => {
     expect(document.activeElement).toBe(button);
     expect(button.getAttribute("aria-disabled")).toBe("true");
     expect((button as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByRole("status").textContent).toContain("Loading more promotions…");
     fireEvent.click(button);
     expect(onLoadMore).toHaveBeenCalledOnce();
 
@@ -436,6 +437,25 @@ describe("PromotionsPage", () => {
     expect(document.activeElement).toBe(input);
     expect(scrollIntoView).not.toHaveBeenCalled();
     expect(screen.getByRole("status").textContent).toBe("2 promotions shown. No more promotions.");
+  });
+
+  it("clears a pending request when Convex restarts pagination from the first page", () => {
+    const { initial, onLoadMore, rerender, view } = renderPaginatedPromotions();
+    const olderDraft = makePromotion({ _id: "promotions:2", title: "Older draft" });
+    rerender(view("CanLoadMore", [initial, olderDraft]));
+    const button = screen.getByRole("button", { name: "Load more" });
+    button.focus();
+    fireEvent.click(button);
+    rerender(view("LoadingMore", [initial, olderDraft]));
+
+    rerender(view("LoadingFirstPage"));
+    expect(screen.getByText("Loading promotions…")).toBeTruthy();
+    rerender(view("CanLoadMore", [initial]));
+    const nextButton = screen.getByRole("button", { name: "Load more" });
+    expect(nextButton.getAttribute("aria-disabled")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Promotions" }));
+    fireEvent.click(nextButton);
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
   });
 
   it("focuses the pagination summary if the last request adds no rows", () => {

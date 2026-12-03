@@ -32,6 +32,8 @@ type PromotionFormState = {
 };
 
 type PromotionPageStatus = "LoadingFirstPage" | "CanLoadMore" | "LoadingMore" | "Exhausted";
+const paginationFocusClass =
+  "scroll-mt-[calc(var(--site-header-height)+var(--space-2))] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--oc-focus-ring)]";
 type PromotionFormError =
   | { kind: "validation"; message: string }
   | { kind: "save"; message: string; submitButton: HTMLButtonElement };
@@ -200,6 +202,7 @@ export function PromotionsPage({
   const [pageRequest, setPageRequest] = useState<
     { after: PromotionEntry["_id"] | null } | "complete" | null
   >(null);
+  const promotionsHeadingRef = useRef<HTMLHeadingElement>(null);
   const loadMoreRef = useRef<HTMLButtonElement>(null);
   const paginationStatusRef = useRef<HTMLParagraphElement>(null);
   const nextPromotionRef = useRef<HTMLHeadingElement>(null);
@@ -219,23 +222,27 @@ export function PromotionsPage({
         : undefined;
   const canLoadMore = pageStatus === "CanLoadMore" && !pendingRequest;
   const loadingMore =
-    pageStatus === "LoadingMore" || (pageStatus === "CanLoadMore" && !!pendingRequest);
+    pageStatus === "LoadingMore" || (!!pendingRequest && pageStatus !== "Exhausted");
   const now = Date.now();
 
   useLayoutEffect(() => {
     const wasLoadingMore = previousPageStatus.current === "LoadingMore";
     previousPageStatus.current = pageStatus;
-    if (!pendingRequest || (pageStatus !== "Exhausted" && pageStatus !== "CanLoadMore")) return;
+    if (!pendingRequest || pageStatus === "LoadingMore") return;
     if (pageStatus === "CanLoadMore" && !wasLoadingMore && !nextPromotionId) return;
 
+    // A Convex cursor reset invalidates the old list boundary, not just the next page.
+    const restarted = pageStatus === "LoadingFirstPage";
     const button = loadMoreRef.current;
     // The pager stays mounted for this handoff, so do not reclaim focus if the user moved on.
     if (button && button.ownerDocument.activeElement === button) {
-      const target = nextPromotionRef.current ?? paginationStatusRef.current;
+      const target = restarted
+        ? promotionsHeadingRef.current
+        : (nextPromotionRef.current ?? paginationStatusRef.current);
       target?.focus({ preventScroll: true });
       target?.scrollIntoView({ block: "nearest" });
     }
-    setPageRequest("complete");
+    setPageRequest(restarted ? null : "complete");
   }, [nextPromotionId, pendingRequest, pageStatus]);
 
   useEffect(() => {
@@ -309,7 +316,13 @@ export function PromotionsPage({
 
   return (
     <div className="management-view">
-      <h2 className="section-title text-[1.2rem] m-0">Promotions</h2>
+      <h2
+        ref={promotionsHeadingRef}
+        tabIndex={-1}
+        className={`section-title text-[1.2rem] m-0 ${paginationFocusClass}`}
+      >
+        Promotions
+      </h2>
       <p className="section-subtitle m-0 mt-1">
         Promotional offers surfaced to the OpenClaw CLI at runtime. New promotions start as drafts;
         only active promotions inside their window are visible publicly.
@@ -327,7 +340,7 @@ export function PromotionsPage({
                 <h3
                   ref={promotion._id === nextPromotionId ? nextPromotionRef : undefined}
                   tabIndex={-1}
-                  className="m-0 w-fit text-inherit font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--oc-focus-ring)]"
+                  className={`m-0 w-fit text-inherit font-bold ${paginationFocusClass}`}
                 >
                   {promotion.title}
                 </h3>
@@ -387,14 +400,16 @@ export function PromotionsPage({
           ))
         )}
       </div>
-      {onLoadMore && promotions && (canLoadMore || loadingMore || pageRequest) ? (
+      {onLoadMore &&
+      (pendingRequest || (promotions && (canLoadMore || loadingMore || pageRequest))) ? (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <p
             ref={paginationStatusRef}
             role="status"
             tabIndex={-1}
-            className="section-subtitle m-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--oc-focus-ring)]"
+            className={`section-subtitle m-0 ${paginationFocusClass}`}
           >
+            {loadingMore ? "Loading more promotions… " : ""}
             {promotionCount} {promotionCount === 1 ? "promotion" : "promotions"} shown.
             {pageStatus === "Exhausted" ? " No more promotions." : ""}
           </p>
@@ -406,7 +421,7 @@ export function PromotionsPage({
               aria-disabled={!canLoadMore || undefined}
               className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
               onClick={() => {
-                if (!canLoadMore) return;
+                if (!canLoadMore || !promotions) return;
                 setPageRequest({ after: promotions.at(-1)?._id ?? null });
                 onLoadMore();
               }}
