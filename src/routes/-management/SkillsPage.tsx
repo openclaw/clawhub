@@ -180,6 +180,13 @@ export function SkillsPage({
   const pendingLabel = (action: SkillAction) => pending.get(`${skillId}:${action}`);
   const describedBy = (action: SkillAction) => feedback[action] && actionFeedbackId(action);
 
+  function setFeedback(action: SkillAction, result: ActionFeedback | undefined) {
+    setResults((current) => ({
+      selection,
+      actions: { ...(current?.selection === selection ? current.actions : {}), [action]: result },
+    }));
+  }
+
   async function runAction(
     action: SkillAction,
     workingLabel: string,
@@ -193,22 +200,16 @@ export function SkillsPage({
     inFlight.current.set(key, workingLabel);
     setPending(new Map(inFlight.current));
 
-    function setFeedback(result: ActionFeedback | undefined) {
-      setResults((current) => ({
-        selection,
-        actions: { ...(current?.selection === selection ? current.actions : {}), [action]: result },
-      }));
-    }
-    setFeedback(undefined);
+    setFeedback(action, undefined);
     try {
       await mutate();
       if (activeSelection.current !== selection) return;
-      setFeedback({ type: "success", message: success });
+      setFeedback(action, { type: "success", message: success });
       toast.success(success);
     } catch (error) {
       if (activeSelection.current !== selection) return;
       const message = formatMutationError(error);
-      setFeedback({ type: "error", message });
+      setFeedback(action, { type: "error", message });
       toast.error(message);
     } finally {
       inFlight.current.delete(key);
@@ -291,7 +292,11 @@ export function SkillsPage({
             const featuredBusy = pendingLabel("featured");
             const officialBusy = pendingLabel("official");
             const deprecatedBusy = pendingLabel("deprecated");
+            // Only the slug used for this lookup is known to resolve to this skill; other aliases
+            // and same-name skills across publishers still need the server's identity check.
+            const isSelfTarget = canonicalSlug.toLowerCase() === selectedSkill.requestedSlug;
             const canSetDuplicate =
+              !isSelfTarget &&
               canonicalSlug !== "" &&
               canonicalSlug.toLowerCase() !== currentDuplicateSlug?.toLowerCase();
             const ownerUserId = skill.ownerUserId ?? null;
@@ -384,11 +389,19 @@ export function SkillsPage({
                       <label className="management-control management-control-stack flex-1 basis-48">
                         <span className="mono">canonical skill slug</span>
                         <input
-                          aria-describedby="management-duplicate-target"
+                          aria-invalid={isSelfTarget || undefined}
+                          aria-describedby={
+                            isSelfTarget
+                              ? "management-duplicate-target management-duplicate-hint"
+                              : "management-duplicate-target"
+                          }
                           className="management-field"
                           disabled={Boolean(setDuplicateBusy)}
                           value={selectedDuplicate}
-                          onChange={(event) => onChangeSelectedDuplicate(event.target.value)}
+                          onChange={(event) => {
+                            if (feedback.duplicate) setFeedback("duplicate", undefined);
+                            onChangeSelectedDuplicate(event.target.value);
+                          }}
                           placeholder="canonical-slug"
                         />
                       </label>
@@ -403,7 +416,7 @@ export function SkillsPage({
                           void runAction(
                             "duplicate",
                             "Setting duplicate…",
-                            "Duplicate target set.",
+                            `Duplicate target set to ${canonicalSlug.toLowerCase()}.`,
                             () => onSetDuplicate(skill._id, canonicalSlug),
                           );
                         }}
@@ -432,6 +445,11 @@ export function SkillsPage({
                             ? setDuplicateBusy
                             : "Clear duplicate"}
                         </Button>
+                      ) : null}
+                      {isSelfTarget ? (
+                        <p id="management-duplicate-hint" className="section-subtitle m-0 w-full">
+                          Choose a different skill. A skill cannot be its own duplicate target.
+                        </p>
                       ) : null}
                       {feedback.duplicate ? (
                         <div className="w-full">
