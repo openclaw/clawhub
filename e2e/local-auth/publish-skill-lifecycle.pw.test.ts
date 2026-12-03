@@ -470,6 +470,8 @@ test("owner sees failed publication checks while the version stays private", asy
   await expect(page.getByText("Publication checks failed", { exact: true })).toBeVisible();
   await expect(page.getByText(/not yet public or installable/i)).toBeVisible();
   await expect(page.getByRole("article", { name: "Install" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Install in OpenClaw" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "More install options" })).toHaveCount(0);
 });
 
 test.describe("owner publication progress after a clean public release", () => {
@@ -775,6 +777,8 @@ test("clean skill publish stays private until TruffleHog and ClawScan pass", asy
   await expect(page.getByText("Pending publication", { exact: true })).toBeVisible();
   await expect(page.getByText(/not yet public or installable/i)).toBeVisible();
   await expect(page.getByRole("article", { name: "Install" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Install in OpenClaw" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "More install options" })).toHaveCount(0);
   await expect(page.getByRole("tabpanel", { name: "SKILL.md" })).toContainText(
     "The SKILL.md preview will be available when publication completes.",
   );

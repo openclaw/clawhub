@@ -133,7 +133,7 @@ describe("ManagedMcpTools", () => {
       const alert = await within(dialog).findByRole("alert");
       expect(alert.textContent).toContain("Version must be a stable semantic version");
       expect(alert.nextElementSibling).toBe(button);
-      expect(document.activeElement).toBe(alert);
+      await waitFor(() => expect(document.activeElement).toBe(alert));
       expect(button.disabled).toBe(false);
       expect(version.value).toBe("1.1");
     }

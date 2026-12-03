@@ -24,8 +24,9 @@ import { CatalogDetailLayout, CatalogDetailBreadcrumb } from "./CatalogDetailLay
 import { DETAIL_HERO_TOPIC_LIMIT } from "./DetailPageShell";
 import { InlineMarkdownSummary } from "./InlineMarkdownSummary";
 import { OfficialBadge } from "./OfficialBadge";
+import { OpenClawInstall } from "./OpenClawInstall";
 import { SkillCatalogFacts } from "./SkillCatalogFacts";
-import { buildSkillInstallTarget } from "./skillDetailUtils";
+import { buildSkillInstallTarget, formatOpenClawInstallCommand } from "./skillDetailUtils";
 import { SkillCommandLineCard } from "./SkillInstallSurface";
 import { SkillPublicationNotice } from "./SkillPublicationNotice";
 import { Badge } from "./ui/badge";
@@ -264,20 +265,23 @@ export function SkillDetailPageView({
     !modInfo?.isRemoved &&
     modInfo?.verdict !== "malicious",
   );
-  const installCommandCard = !isPendingPublication
-    ? (installContent ?? (
-        <SkillCommandLineCard
-          slug={skill.slug}
-          ownerHandle={ownerHandle}
-          ownerId={installOwnerId}
-          desktopInstall={
-            canOpenInstall && appInstallTarget
-              ? { family: "skills", name: appInstallTarget }
-              : undefined
-          }
-        />
-      ))
-    : null;
+  const headerInstall = canOpenInstall && appInstallTarget && (
+    <OpenClawInstall
+      family="skills"
+      name={appInstallTarget}
+      cliCommand={formatOpenClawInstallCommand(appInstallTarget)}
+    />
+  );
+  const fallbackInstallCard =
+    !headerInstall && !isPendingPublication
+      ? (installContent ?? (
+          <SkillCommandLineCard
+            slug={skill.slug}
+            ownerHandle={ownerHandle}
+            ownerId={installOwnerId}
+          />
+        ))
+      : null;
 
   const renderStarAction = () => (
     <SignedInActionTooltip
@@ -511,6 +515,7 @@ export function SkillDetailPageView({
 
       <CatalogDetailLayout
         className="skill-catalog-detail"
+        headerAction={headerInstall}
         footer={
           renderSidebarContent ? (
             footer
@@ -616,7 +621,7 @@ export function SkillDetailPageView({
         }
         sidebar={
           <>
-            {installCommandCard}
+            {fallbackInstallCard}
             {renderSidebarContent ? (
               renderSidebarContent()
             ) : (
