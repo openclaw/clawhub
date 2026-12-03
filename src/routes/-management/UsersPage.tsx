@@ -117,7 +117,7 @@ export function UsersPage({
             const removedAt = user.deactivatedAt ?? user.deletedAt ?? user._creationTime;
             const label = `@${user.handle ?? user.name ?? "user"}`;
             // Scrubbed accounts can share the same visible fallback label.
-            const roleTarget = user.handle ? label : `${label} (account ${user._id})`;
+            const accountTarget = user.handle ? label : `${label} (account ${user._id})`;
             const role = user.role ?? "user";
             const roleChange = roleChanges.get(user._id);
             const roleStatusId = `${roleStatusPrefix}-role-${user._id}`;
@@ -148,7 +148,7 @@ export function UsersPage({
                 <div className="management-actions">
                   <UserRoleSelect
                     role={role}
-                    label={`Role for ${roleTarget}`}
+                    label={`Role for ${accountTarget}`}
                     describedBy={roleChange ? roleStatusId : undefined}
                     saving={roleChange === "saving"}
                     onChange={(next) => void changeRole(user._id, role, next)}
@@ -156,6 +156,7 @@ export function UsersPage({
                   <Button
                     type="button"
                     variant="destructive"
+                    aria-label={`Ban user ${accountTarget}`}
                     disabled={user._id === currentUserId}
                     onClick={(event) => {
                       if (user._id === currentUserId) return;
@@ -167,6 +168,7 @@ export function UsersPage({
                   {user.deletedAt && !user.deactivatedAt ? (
                     <Button
                       type="button"
+                      aria-label={`Unban user ${accountTarget}`}
                       onClick={(event) => onUnbanUser(user._id, label, event.currentTarget)}
                     >
                       Unban user
