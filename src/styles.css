@@ -21035,6 +21035,9 @@ a[class*="rounded-full"] {
   min-width: 180px;
   max-width: 320px;
 }
+.search-insights-table td:first-child a {
+  overflow-wrap: anywhere;
+}
 .search-insights-table th {
   background: var(--surface-muted);
   color: var(--ink-soft);
