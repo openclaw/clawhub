@@ -112,7 +112,8 @@ export function PluginsPage({
                   <Link to={pluginHref}>{plugin.displayName}</Link>
                   <div className="section-subtitle m-0">
                     {owner?.handle ? `@${owner.handle}` : "unknown owner"} ·{" "}
-                    {familyLabel(plugin.family)} · v{latestRelease?.version ?? "—"} · updated{" "}
+                    {familyLabel(plugin.family)} ·{" "}
+                    {latestRelease ? `v${latestRelease.version}` : "No latest release"} · updated{" "}
                     {formatTimestamp(plugin.updatedAt)}
                     {plugin.softDeletedAt ? " · hidden" : ""}
                     {isFeatured ? " · featured" : ""}
