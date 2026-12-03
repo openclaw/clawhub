@@ -22,8 +22,9 @@ type PromotionFormState = {
   sponsor: string;
   provider: string;
   authChoiceId: string;
-  startsAt: string;
-  endsAt: string;
+  // Keep saved instants as numbers: a local input string cannot distinguish the two autumn hours.
+  startsAt: number | string;
+  endsAt: number | string;
   pluginNames: string;
   models: string;
   signupUrl: string;
@@ -63,6 +64,14 @@ function toDatetimeLocal(value: number) {
   )}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${milliseconds}`;
 }
 
+function scheduleInputValue(value: number | string) {
+  return typeof value === "number" ? toDatetimeLocal(value) : value;
+}
+
+function scheduleTimestamp(value: number | string) {
+  return typeof value === "number" ? value : new Date(value).getTime();
+}
+
 function escapeModelField(value: string) {
   return value.replaceAll("\\", "\\\\").replaceAll("|", "\\|");
 }
@@ -97,8 +106,8 @@ function promotionToForm(promotion: PromotionEntry): PromotionFormState {
     sponsor: promotion.sponsor ?? "",
     provider: promotion.provider ?? "",
     authChoiceId: promotion.authChoiceId ?? "",
-    startsAt: toDatetimeLocal(promotion.startsAt),
-    endsAt: toDatetimeLocal(promotion.endsAt),
+    startsAt: promotion.startsAt,
+    endsAt: promotion.endsAt,
     pluginNames: (promotion.pluginNames ?? []).join(", "),
     models: promotion.models
       .map((model) => {
@@ -117,8 +126,8 @@ function promotionToForm(promotion: PromotionEntry): PromotionFormState {
 }
 
 function parseForm(form: PromotionFormState): { input: PromotionInput } | { error: string } {
-  const startsAt = form.startsAt ? new Date(form.startsAt).getTime() : Number.NaN;
-  const endsAt = form.endsAt ? new Date(form.endsAt).getTime() : Number.NaN;
+  const startsAt = scheduleTimestamp(form.startsAt);
+  const endsAt = scheduleTimestamp(form.endsAt);
   if (!Number.isFinite(startsAt) || !Number.isFinite(endsAt)) {
     return { error: "Start and end times are required." };
   }
@@ -518,7 +527,7 @@ export function PromotionsPage({
             type="datetime-local"
             step="0.001"
             aria-describedby="promotion-starts-hint"
-            value={form.startsAt}
+            value={scheduleInputValue(form.startsAt)}
             onChange={(event) => setField("startsAt")(event.target.value)}
           />
         </PromotionField>
@@ -528,7 +537,7 @@ export function PromotionsPage({
             type="datetime-local"
             step="0.001"
             aria-describedby="promotion-ends-hint"
-            value={form.endsAt}
+            value={scheduleInputValue(form.endsAt)}
             onChange={(event) => setField("endsAt")(event.target.value)}
           />
         </PromotionField>

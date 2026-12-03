@@ -188,6 +188,46 @@ describe("PromotionsPage", () => {
     expect(endsInput.step).toBe("0.001");
   });
 
+  it.each([
+    { label: "title only", change: null },
+    { label: "start and title", change: "Starts *" },
+    { label: "end and title", change: "Ends *" },
+  ])("keeps untouched times in the second autumn hour when editing $label", async ({ change }) => {
+    vi.stubEnv("TZ", "America/New_York");
+    try {
+      const startsAt = Date.parse("2026-11-01T01:10:15.125-05:00");
+      const endsAt = Date.parse("2026-11-01T01:50:25.375-05:00");
+      const onUpdate = vi.fn().mockResolvedValue(undefined);
+      render(
+        <PromotionsPage
+          promotions={[makePromotion({ startsAt, endsAt })]}
+          onCreate={vi.fn()}
+          onUpdate={onUpdate}
+          onSetStatus={vi.fn()}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: EXAMPLE_EDIT }));
+      expect(screen.getByLabelText("Starts *")).toHaveProperty("value", "2026-11-01T01:10:15.125");
+      fireEvent.change(screen.getByLabelText("Title *"), { target: { value: "Revised offer" } });
+      if (change) {
+        const value = change === "Starts *" ? "2026-11-01T00:30" : "2026-11-01T02:30";
+        fireEvent.change(screen.getByLabelText(change), { target: { value } });
+      }
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+      await screen.findByRole("heading", { name: "Create promotion" });
+      expect(onUpdate).toHaveBeenCalledExactlyOnceWith(
+        "example-models-launch",
+        expect.objectContaining({
+          title: "Revised offer",
+          startsAt: change === "Starts *" ? Date.parse("2026-11-01T00:30-04:00") : startsAt,
+          endsAt: change === "Ends *" ? Date.parse("2026-11-01T02:30-05:00") : endsAt,
+        }),
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("describes the browser time zone for both schedule fields in create and edit mode", () => {
     const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     render(
