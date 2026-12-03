@@ -88,6 +88,25 @@ describe("admin download dashboard", () => {
     render(<DownloadsPage />);
     expect(await screen.findByText(/first summary is not ready/i)).toBeTruthy();
     expect(screen.queryByText("0")).toBeNull();
+    expect(screen.queryByText(/^Report completed:/)).toBeNull();
+    expect(screen.queryByText(/^Window start/)).toBeNull();
+    expect(screen.queryByText(/^Window end/)).toBeNull();
+  });
+
+  it("labels report completion separately from the included and excluded window bounds", async () => {
+    query.mockResolvedValue({ ...summary, generatedAt: summary.windowEndAt + 5_000 });
+    render(<DownloadsPage />);
+
+    await screen.findByText("Report completed:");
+    for (const [label, instant] of [
+      ["Report completed:", "2026-11-06T02:00:05.000Z"],
+      ["Window start (included):", "2026-11-05T02:00:00.000Z"],
+      ["Window end (excluded):", "2026-11-06T02:00:00.000Z"],
+    ]) {
+      const time = screen.getByText(label).querySelector("time");
+      expect(time?.dateTime).toBe(instant);
+    }
+    expect(screen.getByText(/window ending when the report began/i)).toBeTruthy();
   });
 
   it("distinguishes a recorded zero from unavailable data", async () => {
