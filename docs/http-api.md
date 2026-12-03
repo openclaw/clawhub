@@ -829,10 +829,14 @@ Query params:
   metadata and links, but do not appear in the active browse list.
 - `curated` (optional): `true` requires `category` and `sort=downloads`, and cannot
   be combined with `featured` or `officialFirst`. Eligible canonical package pins
-  come first, then remaining plugins by downloads descending and canonical name
-  ascending, consistently across pages and both plugin families. Category browse
+  come first in configured order, then unpinned official plugins, then community
+  plugins. Each unpinned tier sorts by downloads descending and canonical name
+  ascending, consistently across pages and both plugin families, before the page
+  limit. Official status uses the public catalog classification, including current
+  official organization badges. Pins appear once even when official. Category browse
   started without an overview `previewCursor` retains all listing languages. The
   response includes category metadata with optional ordered `pinnedPackages`.
+  Follow a non-null `nextCursor` even when a bounded scan returns an empty page.
 
 Legacy v1 filter aliases remain accepted on read endpoints:
 
@@ -857,11 +861,15 @@ Legacy aliases are not accepted as stored or author-declared category values.
 Returns the bounded data needed to render the plugin marketplace home page in
 one cacheable request: the canonical category metadata plus the union of the
 top eight Featured, Trending, and curated plugins for each category. Category
-shelves resolve eligible canonical pins before the eight-card limit, then sort
-by downloads descending and canonical package name ascending. Models pin only
+shelves resolve eligible canonical pins in configured order, then unpinned official
+plugins, then community plugins, before the eight-card limit. Each unpinned tier
+sorts by downloads descending and canonical package name ascending. Models pin only
 OpenAI, Anthropic, and Google. Other is omitted from homepage sections. Homepage
 discovery applies English-listing eligibility before filling its limits; complete
 category browse, search, and direct lookup retain all listing languages.
+Each category shelf may use up to four bounded selection queries. A sparse shelf
+can return fewer than eight cards at that limit. Its preview cursor, when requested,
+continues the selection without delaying other shelves.
 Items may include `featured` and `trending` markers.
 Marked items also include their zero-based `featuredRank` or `trendingRank`, so
 clients preserve each shelf's independent order after deduplicating metadata.
@@ -871,8 +879,12 @@ Request `?previewCursors=true` to include an opaque `previewCursor` on each
 category whose English shelf may have more results. Pass it as `cursor` to
 `GET /api/v1/plugins?curated=true&category=<slug>&sort=downloads&limit=100`.
 Follow any returned `nextCursor` to stay in the same public, English-only order;
-a continuation can be empty if no further eligible packages remain. Omit the
+a bounded scan can return an empty page before reaching further eligible packages.
+Stop when `nextCursor` is null. Omit the
 cursor to start a complete, multilingual category browse instead.
+
+Featured, Trending, and search ordering are unchanged. Cursors issued before the
+tiered ordering continue their original download/name tail without restarting.
 
 The response is public and carries shared-cache headers.
 

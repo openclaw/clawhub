@@ -2028,6 +2028,8 @@ export async function listPluginsV1Handler(ctx: ActionCtx, request: Request) {
 }
 
 const PLUGIN_OVERVIEW_SECTION_SIZE = 8;
+// Bound the overview fanout while letting sparse categories get past a single scan.
+const PLUGIN_OVERVIEW_MAX_CATEGORY_QUERIES = 4;
 const PLUGIN_OVERVIEW_FAMILIES = ["code-plugin", "bundle-plugin"] as const;
 
 function mergePluginOverviewItem(
@@ -2072,16 +2074,35 @@ export async function listPluginOverviewV1Handler(ctx: ActionCtx, request: Reque
     });
 
   const categories = getPluginDiscoveryCategories(true);
-  // One bounded fanout replaces one public HTTP request per home-page shelf.
+  const categoryPage = async (category: string): Promise<CatalogListPage> => {
+    const items: CatalogListItem[] = [];
+    let cursor: string | null = null;
+    for (let attempt = 1; ; attempt++) {
+      const result: CatalogListPage = await runQueryRef<CatalogListPage>(
+        ctx,
+        internalRefs.packages.listPluginOverviewCategoryInternal,
+        {
+          category,
+          numItems: PLUGIN_OVERVIEW_SECTION_SIZE - items.length,
+          cursor,
+        },
+      );
+      items.push(...result.page);
+      if (
+        result.isDone ||
+        items.length >= PLUGIN_OVERVIEW_SECTION_SIZE ||
+        attempt === PLUGIN_OVERVIEW_MAX_CATEGORY_QUERIES
+      ) {
+        return { ...result, page: items };
+      }
+      cursor = result.continueCursor;
+    }
+  };
+  // Bounded fanout and continuation replace one public request per shelf.
   const [featured, trending, ...categoryPages] = await Promise.all([
     page({ highlightedOnly: true }),
     page({ sort: "trending" }),
-    ...categories.map((category) =>
-      runQueryRef<CatalogListPage>(ctx, internalRefs.packages.listPluginOverviewCategoryInternal, {
-        category: category.slug,
-        numItems: PLUGIN_OVERVIEW_SECTION_SIZE,
-      }),
-    ),
+    ...categories.map((category) => categoryPage(category.slug)),
   ]);
   const items = new Map<string, PluginOverviewItem>();
   for (const [featuredRank, item] of featured.page.entries()) {

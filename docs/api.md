@@ -129,11 +129,11 @@ Public read:
 - `GET /api/v1/plugins?limit=&cursor=&sort=`
   - `sort`: `recommended` (default), `downloads`, `updated`, legacy alias `installs`
 - `GET /api/v1/plugins?category=memory&curated=true&sort=downloads`
-  - Complete category browse: curated package pins first, then downloads descending and package name ascending. All listing languages remain available.
+  - Complete category browse: eligible pins in configured order, then unpinned official plugins, then community plugins. Each unpinned tier uses downloads descending and canonical package name ascending before the page limit. Official status follows the public catalog, including official organization badges. All listing languages remain available.
   - Returns cursor pagination and category metadata with ordered `pinnedPackages`; unavailable pins are skipped.
   - Search and ordinary catalog reads retain listings in every language.
 - `GET /api/v1/plugins/overview`
-  - Cacheable bounded marketplace shelves and category metadata with `pinnedPackages`. Other is omitted. With `?previewCursors=true`, an optional category `previewCursor` continues its English-only shelf on the curated category endpoint; starting without that cursor browses all languages.
+  - Cacheable bounded marketplace shelves and category metadata with `pinnedPackages`. Category shelves use the same pins, official, community ordering before their eight-card limit. Other is omitted. With `?previewCursors=true`, an optional category `previewCursor` continues its English-only shelf on the curated category endpoint; starting without that cursor browses all languages.
 - `GET /api/v1/plugins/categories`
   - Complete plugin taxonomy, including Computer use, and the current per-category pin policy.
 - `GET /api/v1/plugins/search?q=...`
