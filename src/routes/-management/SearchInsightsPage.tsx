@@ -119,7 +119,11 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
         } else setReport(value.report);
       })
       .catch(() => {
-        if (active) setFailedReadId(reportId);
+        if (!active) return;
+        // A status update can re-read a displayed result. Don't restore stale data during retry.
+        setReport(null);
+        setIntelligence(null);
+        setFailedReadId(reportId);
       });
     return () => {
       // Changing filters stops this view from consuming a shared generation;

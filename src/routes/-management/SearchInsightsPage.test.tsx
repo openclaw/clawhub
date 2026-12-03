@@ -237,6 +237,47 @@ describe("SearchInsightsPage", () => {
     expect(startReport).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps recovery busy after a failed second read of a displayed report", async () => {
+    const start = startReport.getMockImplementation()!;
+    startReport.mockImplementationOnce(async (input) => ({
+      ...(await start(input)),
+      status: "running",
+    }));
+    let finish = (_result: SearchInsightReport) => {};
+    getReport
+      .mockResolvedValueOnce(report)
+      .mockRejectedValueOnce(new Error("Read failed"))
+      .mockImplementationOnce(
+        () =>
+          new Promise<SearchInsightReport>((resolve) => {
+            finish = resolve;
+          }),
+      );
+    const page = render(<SearchInsightsPage />);
+    await screen.findByRole("table");
+    const ready = statuses.get("report-1")!;
+    statuses.delete("report-1");
+    page.rerender(<SearchInsightsPage />);
+    statuses.set("report-1", ready);
+    page.rerender(<SearchInsightsPage />);
+    const retry = await screen.findByRole("button", { name: "Retry loading report" });
+    retry.focus();
+    fireEvent.click(retry);
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(retry);
+    expect(screen.queryByRole("table")).toBeNull();
+    fireEvent.click(retry);
+    expect(startReport).toHaveBeenCalledTimes(1);
+    expect(getResult.mock.calls.map(([args]) => args.reportId)).toEqual([
+      "report-1",
+      "report-1",
+      "report-1",
+    ]);
+    await act(async () => finish({ ...report, totalSearches7d: 42 }));
+    expect(screen.getByText("42")).toBeTruthy();
+    expect(retry.hasAttribute("aria-disabled")).toBe(false);
+  });
+
   it("offers a new generation if the unread report expires before retry", async () => {
     getReport.mockRejectedValueOnce(new Error("Result unavailable")).mockResolvedValue(report);
     const page = render(<SearchInsightsPage />);
