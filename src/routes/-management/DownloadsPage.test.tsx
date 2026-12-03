@@ -403,6 +403,41 @@ describe("admin download dashboard", () => {
     }
   });
 
+  it("updates freshness and unlocks refresh when the next summary read fails", async () => {
+    vi.useFakeTimers();
+    let page: ReturnType<typeof render> | undefined;
+    try {
+      const startedAt = Date.now();
+      query.mockResolvedValueOnce({
+        ...summary,
+        staleAfterAt: startedAt + 35_000,
+        refreshInProgress: true,
+        refreshExpiresAt: startedAt + 40_000,
+      });
+      query.mockRejectedValueOnce(new Error("Poll failed"));
+      await act(async () => {
+        page = render(<DownloadsPage />);
+      });
+      const button = screen.getByRole("button", { name: "Refresh in progress…" });
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(screen.getByRole("alert").textContent).toMatch(/showing the last loaded summary/i);
+      expect(screen.queryByText(/older than 30 minutes/i)).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(6_000));
+      expect.soft(screen.queryByText(/older than 30 minutes/i)).toBeTruthy();
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+      await act(() => vi.advanceTimersByTimeAsync(4_000));
+      expect(button.textContent).toBe("Refresh summary");
+      expect(button.hasAttribute("aria-disabled")).toBe(false);
+      expect(screen.getByText("12,345")).toBeTruthy();
+      expect(query).toHaveBeenCalledTimes(2);
+      await act(async () => fireEvent.click(button));
+      expect(refresh).toHaveBeenCalledOnce();
+    } finally {
+      page?.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it("does not invent a queued refresh during the server cooldown", async () => {
     refresh.mockResolvedValue({ ...summary, refreshInProgress: false });
     render(<DownloadsPage />);
