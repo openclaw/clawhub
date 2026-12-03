@@ -37,6 +37,36 @@ async function chooseRole(trigger: HTMLElement, name: string) {
   await waitFor(() => expect(document.activeElement).toBe(trigger));
 }
 
+describe("UsersPage ban actions", () => {
+  it("includes the affected account in each button name without changing the visible labels", () => {
+    const bannedAccounts: ManagementUserSummary[] = ["banned-1", "banned-2"].map((id) => ({
+      _id: id as ManagementUserSummary["_id"],
+      _creationTime: 3,
+      deletedAt: 4,
+    }));
+    render(
+      <UsersPage
+        {...userPageProps()}
+        filteredUsers={[alice, { ...bob, deletedAt: 4 }, ...bannedAccounts]}
+        summary="4 users"
+      />,
+    );
+
+    const bannedTargets = ["@bob", ...bannedAccounts.map((user) => `@user (account ${user._id})`)];
+    for (const target of ["@alice", ...bannedTargets]) {
+      expect(screen.getByRole("button", { name: `Ban user ${target}` }).textContent).toBe(
+        "Ban user",
+      );
+    }
+    for (const target of bannedTargets) {
+      expect(screen.getByRole("button", { name: `Unban user ${target}` }).textContent).toBe(
+        "Unban user",
+      );
+    }
+    expect(screen.queryByRole("button", { name: "Unban user @alice" })).toBeNull();
+  });
+});
+
 describe("UsersPage role controls", () => {
   const originalScrollIntoView = Object.getOwnPropertyDescriptor(
     Element.prototype,
