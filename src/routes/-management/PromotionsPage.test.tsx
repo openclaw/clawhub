@@ -78,12 +78,13 @@ describe("PromotionsPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Edit Free Example models (spring-eu)" }));
     expect(screen.getByRole("textbox", { name: "Slug *" })).toHaveProperty("value", "spring-eu");
-    fireEvent.click(
-      screen.getByRole("button", { name: "Activate Free Example models (spring-eu)" }),
-    );
+    const activate = screen.getByRole("button", {
+      name: "Activate Free Example models (spring-eu)",
+    });
+    fireEvent.click(activate);
     fireEvent.click(screen.getByRole("button", { name: "End Free Example models (spring-ca)" }));
     expect(onSetStatus.mock.calls).toEqual([
-      ["spring-eu", "active"],
+      ["spring-eu", "active", activate],
       ["spring-ca", "ended"],
     ]);
   });

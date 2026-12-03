@@ -188,7 +188,12 @@ export function PromotionsPage({
   onCreate: (input: PromotionInput) => Promise<void>;
   onLoadMore?: () => void;
   onUpdate: (targetSlug: string, input: PromotionInput) => Promise<void>;
-  onSetStatus: (slug: string, status: PromotionStatus) => void;
+  onSetStatus: (
+    slug: string,
+    ...change:
+      | [status: "active", opener: HTMLButtonElement]
+      | [status: Exclude<PromotionStatus, "active">]
+  ) => void;
 }) {
   const [form, setForm] = useState<PromotionFormState>(EMPTY_FORM);
   const [editing, setEditing] = useState<{ slug: string } | null>(null);
@@ -322,7 +327,7 @@ export function PromotionsPage({
                     className="management-action-btn"
                     type="button"
                     aria-label={`Activate ${promotion.title} (${promotion.slug})`}
-                    onClick={() => onSetStatus(promotion.slug, "active")}
+                    onClick={(event) => onSetStatus(promotion.slug, "active", event.currentTarget)}
                   >
                     Activate
                   </Button>
