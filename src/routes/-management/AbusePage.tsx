@@ -112,6 +112,8 @@ export function AbusePage({
   const queueId = useId();
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [focusedTab, setFocusedTab] = useState<PublisherAbuseTab | null>(null);
+  const signalOpenerRef = useRef<HTMLButtonElement>(null);
+  const signalSheetContentRef = useRef<HTMLDivElement>(null);
   const [selectedSignalItem, setSelectedSignalItem] = useState<PublisherAbuseSignalEntry | null>(
     null,
   );
@@ -556,7 +558,10 @@ export function AbusePage({
             loaded={signalsLoaded}
             selectedSignalId={selectedSignalItem?.signal._id ?? null}
             searchActive={searchActive}
-            onSelectSignal={setSelectedSignalItem}
+            onSelectSignal={(item, opener) => {
+              signalOpenerRef.current = opener;
+              setSelectedSignalItem(item);
+            }}
           />
         ) : nominationEmptyState ? null : (
           <div className="pa-table-wrap">
@@ -875,7 +880,21 @@ export function AbusePage({
           if (!open) setSelectedSignalItem(null);
         }}
       >
-        <SheetContent side="right" className="pa-sheet w-[600px] max-w-[92vw]">
+        <SheetContent
+          ref={signalSheetContentRef}
+          side="right"
+          className="pa-sheet w-[600px] max-w-[92vw]"
+          onCloseAutoFocus={(event) => {
+            // Radix defers this event until after unmount. A reopened sheet owns the new opener.
+            if (signalSheetContentRef.current) return;
+            // The selected signal drives this sheet; Radix has no SheetTrigger to restore.
+            const opener = signalOpenerRef.current;
+            signalOpenerRef.current = null;
+            if (!opener?.isConnected) return;
+            event.preventDefault();
+            opener.focus({ preventScroll: true });
+          }}
+        >
           {selectedSignalItem ? <PublisherAbuseSignalInspector item={selectedSignalItem} /> : null}
         </SheetContent>
       </Sheet>
@@ -942,8 +961,9 @@ function PublisherAbuseSignalsTable({
   loaded: boolean;
   selectedSignalId: Id<"publisherAbuseSignals"> | null;
   searchActive: boolean;
-  onSelectSignal: (item: PublisherAbuseSignalEntry) => void;
+  onSelectSignal: (item: PublisherAbuseSignalEntry, opener: HTMLButtonElement) => void;
 }) {
+  const signalButtons = useRef(new Map<Id<"publisherAbuseSignals">, HTMLButtonElement>());
   const emptyState = publisherAbuseSignalEmptyState(searchActive, canLoadMore);
   return (
     <div className="pa-table-wrap">
@@ -978,10 +998,18 @@ function PublisherAbuseSignalsTable({
                 <tr
                   key={item.signal._id}
                   className={selected ? "is-selected" : undefined}
-                  onClick={() => onSelectSignal(item)}
+                  onClick={() => {
+                    // The row itself isn't focusable; use its details button as the return target.
+                    const opener = signalButtons.current.get(item.signal._id);
+                    if (opener) onSelectSignal(item, opener);
+                  }}
                 >
                   <td>
                     <button
+                      ref={(button) => {
+                        if (button) signalButtons.current.set(item.signal._id, button);
+                        else signalButtons.current.delete(item.signal._id);
+                      }}
                       type="button"
                       className="pa-signal-summary pa-row-button"
                       aria-label={`Open details for ${
@@ -991,7 +1019,7 @@ function PublisherAbuseSignalsTable({
                       }`}
                       onClick={(event) => {
                         event.stopPropagation();
-                        onSelectSignal(item);
+                        onSelectSignal(item, event.currentTarget);
                       }}
                     >
                       <strong className="pa-signal-name">

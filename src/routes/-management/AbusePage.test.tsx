@@ -1,9 +1,12 @@
 /* @vitest-environment jsdom */
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState, type ComponentProps } from "react";
 import { describe, expect, it, vi } from "vitest";
+import type { Id } from "../../../convex/_generated/dataModel";
 import { AbusePage } from "./AbusePage";
-import type { PublisherAbuseTab } from "./managementShared";
+import type { PublisherAbuseSignalEntry, PublisherAbuseTab } from "./managementShared";
+
+vi.mock("convex/react", () => ({ useQuery: () => null }));
 
 const props = {
   admin: true,
@@ -127,6 +130,105 @@ describe("publisher abuse nomination empty states", () => {
     expect(queue.getByText("No nominations loaded yet")).toBeTruthy();
     expect(queue.queryByText("Queue clear")).toBeNull();
     expect(queue.getByRole("button", { name: "Load more" })).toBeTruthy();
+  });
+});
+
+function signalFixture(slug: string, name: string): PublisherAbuseSignalEntry {
+  return {
+    signal: {
+      _id: ("publisherAbuseSignals:" + slug) as Id<"publisherAbuseSignals">,
+      _creationTime: 0,
+      signalType: "high_install_download_ratio",
+      ownerKey: "user:test-publisher",
+      ownerPublisherId: null,
+      ownerUserId: null,
+      handleSnapshot: "test-publisher",
+      skillId: ("skills:" + slug) as Id<"skills">,
+      skillSlug: slug,
+      skillDisplayName: name,
+      firstSeenAt: 0,
+      lastSeenAt: 0,
+      seenCount: 1,
+      recent7Downloads: 50,
+      recent7Installs: 48,
+      recent7InstallDownloadRatio: 0.96,
+      recent30Downloads: 100,
+      recent30Installs: 94,
+      recent30InstallDownloadRatio: 0.94,
+      allTimeDownloads: 120,
+      allTimeInstalls: 108,
+      allTimeInstallDownloadRatio: 0.9,
+    },
+    publisher: null,
+    ownerUser: null,
+  };
+}
+
+describe("publisher abuse signal inspector", () => {
+  it.each(["Escape", "Close", "row click then Close"])(
+    "returns focus to the matching signal details button after %s",
+    async (interaction) => {
+      const signalItems = [
+        signalFixture("calendar", "Calendar Tool"),
+        signalFixture("mail", "Mail Tool"),
+      ];
+      render(
+        <AbusePage {...props} signalItems={signalItems} tab="signals" onChangeTab={vi.fn()} />,
+      );
+
+      const calendar = screen.getByRole("button", { name: "Open details for Calendar Tool" });
+      const mail = screen.getByRole("button", { name: "Open details for Mail Tool" });
+      if (interaction === "row click then Close") {
+        act(() => calendar.focus());
+        fireEvent.click(screen.getByText("Mail Tool"));
+      } else {
+        act(() => mail.focus());
+        fireEvent.click(mail);
+      }
+
+      const dialog = screen.getByRole("dialog", { name: "Mail Tool" });
+      const close = within(dialog).getByRole("button", { name: "Close" });
+      expect(document.activeElement).toBe(close);
+      if (interaction === "Escape") {
+        fireEvent.keyDown(close, { key: "Escape" });
+      } else {
+        fireEvent.click(close);
+      }
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await waitFor(() => expect(document.activeElement).toBe(mail));
+    },
+  );
+
+  it("keeps the second launcher when the inspector reopens before the first focus return", async () => {
+    vi.useFakeTimers();
+    try {
+      const signalItems = [
+        signalFixture("calendar", "Calendar Tool"),
+        signalFixture("mail", "Mail Tool"),
+      ];
+      render(
+        <AbusePage {...props} signalItems={signalItems} tab="signals" onChangeTab={vi.fn()} />,
+      );
+
+      const calendar = screen.getByRole("button", { name: "Open details for Calendar Tool" });
+      const mail = screen.getByRole("button", { name: "Open details for Mail Tool" });
+      fireEvent.click(calendar);
+      fireEvent.keyDown(screen.getByRole("dialog", { name: "Calendar Tool" }), { key: "Escape" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+
+      fireEvent.click(mail);
+      const nextDialog = screen.getByRole("dialog", { name: "Mail Tool" });
+      const close = within(nextDialog).getByRole("button", { name: "Close" });
+      await act(async () => vi.runOnlyPendingTimersAsync());
+      expect(document.activeElement).toBe(close);
+
+      fireEvent.click(close);
+      await act(async () => vi.runOnlyPendingTimersAsync());
+      expect(document.activeElement).toBe(mail);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
