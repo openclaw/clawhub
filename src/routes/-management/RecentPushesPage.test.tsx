@@ -5,7 +5,8 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
+import { createContext, useContext } from "react";
 import { expect, it } from "vitest";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { createInitialSkillStats } from "../../../convex/lib/skillStats";
@@ -45,25 +46,53 @@ function push(version: string, entrySkill: RecentVersionEntry["skill"]): RecentV
   };
 }
 
-it("names each push action by the skill, row version, and unchanged destination", async () => {
+it("announces when loading resolves to an empty result in the same status region", () => {
+  const { rerender } = render(<RecentPushesPage recentVersions={undefined} />);
+  const status = screen.getByRole("status");
+  expect(status.textContent).toBe("Loading recent pushes…");
+
+  rerender(<RecentPushesPage recentVersions={[]} />);
+
+  expect(screen.getByRole("status")).toBe(status);
+  expect(status.textContent).toBe("No recent versions.");
+  expect(status.className).toBe("management-empty");
+  expect(screen.queryByRole("link")).toBeNull();
+});
+
+it("announces loaded results without including the individual push links in the status", async () => {
+  const RecentVersions = createContext<RecentVersionEntry[] | undefined>(undefined);
   const root = createRootRoute();
   const management = createRoute({
     getParentRoute: () => root,
     path: "/management",
-    component: () => (
-      <RecentPushesPage
-        recentVersions={[push("2.0.0", skill), push("1.0.0", skill), push("0.1.0", null)]}
-      />
-    ),
+    component: function RecentPushesFixture() {
+      return <RecentPushesPage recentVersions={useContext(RecentVersions)} />;
+    },
   });
   const publicSkill = createRoute({ getParentRoute: () => root, path: "/$owner/skills/$slug" });
   const router = createRouter({
     routeTree: root.addChildren([management, publicSkill]),
     history: createMemoryHistory({ initialEntries: ["/management?view=recent"] }),
   });
+  function tree(versions?: RecentVersionEntry[]) {
+    return (
+      <RecentVersions.Provider value={versions}>
+        <RouterProvider router={router} />
+      </RecentVersions.Provider>
+    );
+  }
+  const { rerender } = render(tree());
+  const status = await screen.findByRole("status");
+  expect(status.textContent).toBe("Loading recent pushes…");
+
   await act(async () => {
-    render(<RouterProvider router={router} />);
+    rerender(tree([push("2.0.0", skill), push("1.0.0", skill), push("0.1.0", null)]));
   });
+
+  expect(screen.getByRole("status")).toBe(status);
+  expect(status.textContent).toBe("Recent pushes loaded.");
+  expect(status.className).toBe("sr-only");
+  expect(within(status).queryByRole("link")).toBeNull();
 
   for (const version of ["2.0.0", "1.0.0"]) {
     const context = `Release Notes Helper (release-notes-helper), v${version} push`;
