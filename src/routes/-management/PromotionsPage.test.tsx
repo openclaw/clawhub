@@ -450,21 +450,130 @@ describe("PromotionsPage", () => {
     );
   });
 
-  it("loads additional permanent history pages", () => {
-    const onLoadMore = vi.fn();
-    render(
-      <PromotionsPage
-        promotions={[makePromotion()]}
-        pageStatus="CanLoadMore"
-        onCreate={vi.fn()}
-        onLoadMore={onLoadMore}
-        onUpdate={vi.fn()}
-        onSetStatus={vi.fn()}
-      />,
-    );
+  function renderPaginatedPromotions() {
+    const initial = makePromotion();
+    const callbacks = {
+      onCreate: vi.fn(),
+      onLoadMore: vi.fn(),
+      onUpdate: vi.fn(),
+      onSetStatus: vi.fn(),
+    };
+    const view = (
+      pageStatus: "LoadingFirstPage" | "CanLoadMore" | "LoadingMore" | "Exhausted",
+      promotions = pageStatus === "LoadingFirstPage" ? undefined : [initial],
+    ) => <PromotionsPage {...callbacks} promotions={promotions} pageStatus={pageStatus} />;
+    const { rerender } = render(view("CanLoadMore"));
+    const requestPage = () => {
+      const button = screen.getByRole("button", { name: "Load more" });
+      button.focus();
+      fireEvent.click(button);
+      rerender(view("LoadingMore"));
+      return button;
+    };
+    return { initial, onLoadMore: callbacks.onLoadMore, requestPage, rerender, view };
+  }
 
-    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+  it("keeps focus while loading and continues at the first new result on both pages", () => {
+    const { initial, onLoadMore, requestPage, rerender, view } = renderPaginatedPromotions();
+    const incoming = makePromotion({ _id: "promotions:2", title: "Newly created draft" });
+    const next = makePromotion({ _id: "promotions:3", title: "Next page draft" });
+    const last = makePromotion({ _id: "promotions:4", title: "Last page draft" });
+    const button = requestPage();
+
+    expect(document.activeElement).toBe(button);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByRole("status").textContent).toContain("Loading more promotions…");
+    fireEvent.click(button);
     expect(onLoadMore).toHaveBeenCalledOnce();
+
+    const twoPages = [incoming, initial, next];
+    rerender(view("CanLoadMore", twoPages));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Next page draft" }));
+    expect(screen.getByRole("status").textContent).toBe("3 promotions shown.");
+    expect(screen.getByRole("button", { name: "Load more" })).toBe(button);
+
+    button.focus();
+    fireEvent.click(button);
+    rerender(view("LoadingMore", twoPages));
+    rerender(view("Exhausted", [...twoPages, last]));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Last page draft" }));
+    expect(screen.getByRole("status").textContent).toBe("4 promotions shown. No more promotions.");
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not steal focus if the user moves away while loading", () => {
+    const { initial, requestPage, rerender, view } = renderPaginatedPromotions();
+    requestPage();
+    const input = screen.getByRole("textbox", { name: "Slug *" });
+    input.focus();
+
+    rerender(view("Exhausted", [initial, makePromotion({ _id: "promotions:2" })]));
+    expect(document.activeElement).toBe(input);
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    expect(screen.getByRole("status").textContent).toBe("2 promotions shown. No more promotions.");
+  });
+
+  it("clears a pending request when Convex restarts pagination from the first page", () => {
+    const { initial, onLoadMore, rerender, view } = renderPaginatedPromotions();
+    const olderDraft = makePromotion({ _id: "promotions:2", title: "Older draft" });
+    rerender(view("CanLoadMore", [initial, olderDraft]));
+    const button = screen.getByRole("button", { name: "Load more" });
+    button.focus();
+    fireEvent.click(button);
+    rerender(view("LoadingMore", [initial, olderDraft]));
+
+    const summary = screen.getByRole("status");
+    rerender(view("LoadingFirstPage"));
+    expect(screen.getByText("Loading promotions…")).toBeTruthy();
+    expect(screen.getByRole("status")).toBe(summary);
+    expect(summary.textContent).toBe("Reloading promotions…");
+    rerender(view("CanLoadMore", [initial]));
+    expect(screen.getByRole("status")).toBe(summary);
+    expect(summary.textContent).toBe("1 promotion shown.");
+    const nextButton = screen.getByRole("button", { name: "Load more" });
+    expect(nextButton.getAttribute("aria-disabled")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Promotions" }));
+    fireEvent.click(nextButton);
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
+  });
+
+  it("recovers focus when a cursor reset removes the row action that owns it", () => {
+    const { requestPage, rerender, view } = renderPaginatedPromotions();
+    requestPage();
+    screen.getByRole("button", { name: /^Activate Free Example models/ }).focus();
+    const summary = screen.getByRole("status");
+
+    rerender(view("LoadingFirstPage"));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Promotions" }));
+    rerender(view("Exhausted"));
+    expect(screen.getByRole("status")).toBe(summary);
+    expect(summary.textContent).toBe("1 promotion shown. No more promotions.");
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  });
+
+  it("keeps focus on a surviving editor control when pagination restarts", () => {
+    const { requestPage, rerender, view } = renderPaginatedPromotions();
+    requestPage();
+    const input = screen.getByRole("textbox", { name: "Slug *" });
+    input.focus();
+
+    rerender(view("LoadingFirstPage"));
+    rerender(view("CanLoadMore"));
+    expect(document.activeElement).toBe(input);
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it("focuses the pagination summary if the last request adds no rows", () => {
+    const { requestPage, rerender, view } = renderPaginatedPromotions();
+    requestPage();
+
+    rerender(view("Exhausted"));
+    const summary = screen.getByRole("status");
+    expect(document.activeElement).toBe(summary);
+    expect(summary.textContent).toBe("1 promotion shown. No more promotions.");
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   });
 
   it("does not offer to reactivate ended promotions", () => {
