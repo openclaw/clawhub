@@ -111,7 +111,62 @@ const firstActionName =
 const alternateActionName =
   "Mark duplicate: Calendar Digest (@candidate-owner/calendar-digest) as a duplicate of Calendar Digest (@legacy-owner-id/calendar-digest-legacy)";
 
+it("identifies the saved original and only allows changing to a different match", async () => {
+  const entry = makeEntry();
+  const [original, alternate] = entry.matches;
+  const saved = { ...entry, skill: { ...entry.skill, canonicalSkillId: original.skill._id } };
+  const onSetDuplicate = vi.fn().mockResolvedValue(undefined);
+  const { updateCandidates } = renderQueue([saved], onSetDuplicate);
+  const current = await screen.findByRole("button", {
+    name: /^Current original:.*@original-owner/,
+  });
+  expect(current.textContent).toBe("Current original");
+  expect(current.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(current);
+  expect(onSetDuplicate).not.toHaveBeenCalled();
+
+  const change = screen.getByRole("button", { name: alternateActionName });
+  change.focus();
+  await act(async () => fireEvent.click(change));
+  expect(onSetDuplicate.mock.calls).toEqual([[entry.skill._id, alternate.skill._id]]);
+  await act(async () =>
+    updateCandidates([
+      { ...entry, skill: { ...entry.skill, canonicalSkillId: alternate.skill._id } },
+    ]),
+  );
+  expect(screen.getByRole("button", { name: /^Current original:.*@legacy-owner-id/ })).toBe(change);
+  expect(document.activeElement).toBe(change);
+  fireEvent.click(change);
+  expect(onSetDuplicate).toHaveBeenCalledTimes(1);
+  expect(
+    screen.getByRole("button", { name: firstActionName }).getAttribute("aria-disabled"),
+  ).toBeNull();
+});
+
 afterEach(() => vi.restoreAllMocks());
+
+it("recognizes a legacy duplicate but does not treat an ordinary fork as a saved decision", async () => {
+  const entry = makeEntry();
+  const forkOf = { kind: "duplicate" as const, skillId: entry.matches[0].skill._id, at: 1 };
+  const { updateCandidates } = renderQueue(
+    [{ ...entry, skill: { ...entry.skill, forkOf } }],
+    vi.fn(),
+  );
+  expect(
+    (await screen.findByRole("button", { name: /^Current original:/ })).getAttribute(
+      "aria-disabled",
+    ),
+  ).toBe("true");
+  await act(async () =>
+    updateCandidates([
+      { ...entry, skill: { ...entry.skill, forkOf: { ...forkOf, kind: "fork" } } },
+    ]),
+  );
+  expect(screen.queryByRole("button", { name: /^Current original:/ })).toBeNull();
+  expect(
+    screen.getByRole("button", { name: firstActionName }).getAttribute("aria-disabled"),
+  ).toBeNull();
+});
 
 it.each([
   [0, "No duplicate candidates."],
