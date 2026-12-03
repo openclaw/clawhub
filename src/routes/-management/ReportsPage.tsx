@@ -88,7 +88,7 @@ export function ReportsPage({
                             {formatTimestamp(report.createdAt)}
                             {report.reporterHandle ? ` · @${report.reporterHandle}` : ""}
                           </span>
-                          <span>{report.reason}</span>
+                          <span className="wrap-anywhere">{report.reason}</span>
                         </div>
                       ))}
                     </div>
