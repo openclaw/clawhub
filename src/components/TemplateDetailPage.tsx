@@ -32,6 +32,7 @@ import {
 import { DetailSecuritySummary, DetailSecuritySummaryLabel } from "./DetailSecuritySummary";
 import { MarketplaceIcon } from "./MarketplaceIcon";
 import { OfficialBadge } from "./OfficialBadge";
+import { OpenClawInstall } from "./OpenClawInstall";
 import type { LlmAnalysis } from "./securityAuditModel";
 import { formatOpenClawPrompt } from "./skillDetailUtils";
 import { InstallCommandCard } from "./SkillInstallSurface";
@@ -130,14 +131,14 @@ export function TemplateDetailPage({
     : null;
   const installRef = buildTemplateInstallRef(pkg.name, detail.owner?.handle ?? fallbackOwner);
 
-  const installSurface = (
+  const installCommand = `openclaw templates add ${installRef}`;
+  const fallbackInstallCard = !ready && (
     <section className="template-detail-install" aria-label="Install Template">
       <InstallCommandCard
-        cliCommand={"openclaw templates add " + installRef}
+        cliCommand={installCommand}
         prompt={formatOpenClawPrompt(installRef, "template")}
         cliCopyAriaLabel="Copy template install command"
-        copyEnabled={ready}
-        desktopInstall={ready ? { family: "templates", name: installRef } : undefined}
+        copyEnabled={false}
       />
       {manifestWarning ? (
         <p className="template-detail-install-warning" role="status">
@@ -197,6 +198,11 @@ export function TemplateDetailPage({
         className="template-catalog-detail"
         breadcrumb={<CatalogDetailBreadcrumb href="/templates" label="Templates" current={title} />}
         title={title}
+        headerAction={
+          ready && (
+            <OpenClawInstall family="templates" name={installRef} cliCommand={installCommand} />
+          )
+        }
         icon={<MarketplaceIcon kind="template" label={pkg.name} imageUrl={pkg.icon} />}
         publisher={
           <>
@@ -214,7 +220,7 @@ export function TemplateDetailPage({
         summary={description}
         sidebar={
           <>
-            {installSurface}
+            {fallbackInstallCard}
             <div className="catalog-detail__facts" role="group" aria-label="Template metadata">
               <CatalogDetailFact label={<DetailSecuritySummaryLabel />} wide>
                 <DetailSecuritySummary

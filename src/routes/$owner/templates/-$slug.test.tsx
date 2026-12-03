@@ -1,5 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { expectHeaderInstall, openInstallCommand } from "../../../__tests__/helpers/headerInstall";
 import type { LlmAnalysis } from "../../../components/securityAuditModel";
 import { TemplateDetailPage } from "../../../components/TemplateDetailPage";
 import type { PackageDetailResponse } from "../../../lib/packageApi";
@@ -28,6 +30,12 @@ vi.mock("../../../components/MarkdownPreview", async (importOriginal) => {
 });
 
 import { loadPublisherTemplate, Route } from "./$slug";
+
+function expectNoTemplateInstallAction() {
+  expect(screen.queryByRole("link", { name: "Install in OpenClaw" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "More install options" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Copy template install command" })).toBeNull();
+}
 
 function packageDetail(family: "template" | "code-plugin" = "template"): PackageDetailResponse {
   return {
@@ -586,8 +594,7 @@ describe("Template detail composition and interactions", () => {
         templateContents,
       );
       expect(screen.getByRole("link", { name: "Template migration guide" })).toBeTruthy();
-      expect(screen.queryByRole("link", { name: "Install in OpenClaw" })).toBeNull();
-      expect(screen.queryByRole("button", { name: "Copy template install command" })).toBeNull();
+      expectNoTemplateInstallAction();
       expect(mocks.fetchPackageFile.mock.calls.every(([, , version]) => version === "0.1.0")).toBe(
         true,
       );
@@ -617,11 +624,7 @@ describe("Template detail composition and interactions", () => {
     expect(mocks.fetchPackageFile.mock.calls).toEqual([
       ["@maker/release-brief", "template/CLAW.md", "0.1.0"],
     ]);
-    expect(
-      screen
-        .queryByRole("button", { name: "Copy template install command" })
-        ?.hasAttribute("disabled") ?? true,
-    ).toBe(true);
+    expectNoTemplateInstallAction();
     expect(screen.queryByRole("button", { name: "Browse release files" })).toBeNull();
     const row = within(included).getByRole("button", { name: "review-notes" });
     expect(mocks.fetchPackageFile).toHaveBeenCalledTimes(1);
@@ -634,13 +637,7 @@ describe("Template detail composition and interactions", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await act(async () => finish(templateContents));
-    expect(screen.getByRole("button", { name: "Desktop", pressed: true })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "CLI" }));
-    expect(
-      screen
-        .getByRole("button", { name: "Copy template install command" })
-        .hasAttribute("disabled"),
-    ).toBe(false);
+    expectHeaderInstall("openclaw://templates/install?name=%40maker%2Frelease-brief");
   });
 
   it("keeps an automation's wall-clock time in its declared zone after hydration", () => {
@@ -658,22 +655,17 @@ describe("Template detail composition and interactions", () => {
     }
   });
 
-  it("offers CLI and desktop install directly in the sidebar without an Add or Install proxy", () => {
+  it("offers one split install action in the header, not an additional sidebar or dialog", () => {
     renderTemplate();
-    const sidebar = screen.getByRole("complementary");
-    const card = screen.getByRole("article", { name: "Install" });
-    expect(sidebar.contains(card)).toBe(true);
-    expect(within(card).getByRole("button", { name: "Desktop", pressed: true })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "CLI" }));
+    const trigger = expectHeaderInstall(
+      "openclaw://templates/install?name=%40maker%2Frelease-brief",
+    );
+    expect(screen.queryByRole("region", { name: "Install Template" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^(Add|Install)$/i })).toBeNull();
-    expect(
-      within(card).getByRole("button", { name: "Copy template install command" }),
-    ).toBeTruthy();
-    fireEvent.click(within(card).getByRole("button", { name: "Desktop" }));
-    expect(
-      within(card).getByRole("link", { name: "Install in OpenClaw" }).getAttribute("href"),
-    ).toBe("openclaw://templates/install?name=%40maker%2Frelease-brief");
     expect(screen.queryByRole("dialog")).toBeNull();
+    expect(openInstallCommand(trigger).querySelector("code")?.textContent).toBe(
+      "openclaw templates add @maker/release-brief",
+    );
   });
 
   it.each([
@@ -1058,21 +1050,6 @@ describe("Template detail composition and interactions", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("prefixes an unscoped package with its publisher, like a skill install", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    renderTemplate({ name: "release-brief" });
-    fireEvent.click(screen.getByRole("button", { name: "CLI" }));
-    fireEvent.click(screen.getByRole("button", { name: "Copy template install command" }));
-    await waitFor(() =>
-      expect(writeText).toHaveBeenCalledWith("openclaw templates add @maker/release-brief"),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Desktop" }));
-    expect(screen.getByRole("link", { name: "Install in OpenClaw" }).getAttribute("href")).toBe(
-      "openclaw://templates/install?name=%40maker%2Frelease-brief",
-    );
-  });
-
   it("words the prompt for an unscoped package with its publisher", () => {
     // The prompt tab only remains when the Desktop action is unavailable.
     renderTemplate({ name: "release-brief", version: null });
@@ -1080,28 +1057,23 @@ describe("Template detail composition and interactions", () => {
     expect(screen.getByText("Install the @maker/release-brief template from ClawHub")).toBeTruthy();
   });
 
-  it("copies the real package install command and reports success", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    renderTemplate();
-    fireEvent.click(screen.getByRole("button", { name: "CLI" }));
-    const button = screen.getByRole("button", { name: "Copy template install command" });
-    fireEvent.click(button);
-    await waitFor(() => expect(button.getAttribute("data-copy-state")).toBe("copied"));
-    expect(writeText).toHaveBeenCalledWith("openclaw templates add @maker/release-brief");
-    expect(document.querySelector(".skill-install-command-target")?.textContent).toBe(
-      " @maker/release-brief",
-    );
-    expect(document.querySelector(".skill-install-command-verb")?.textContent).toBe(
-      "openclaw templates add",
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Desktop" }));
-    expect(screen.getByRole("button", { name: "Desktop" }).getAttribute("aria-pressed")).toBe(
-      "true",
-    );
-    expect(screen.getByRole("link", { name: "Install in OpenClaw" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Copy template install command" })).toBeNull();
-  });
+  it.each(["@maker/release-brief", "release-brief"])(
+    "copies the owner-qualified CLI command for %s and reports success",
+    async (name) => {
+      const success = vi.spyOn(toast, "success");
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+      renderTemplate({ name });
+      const trigger = expectHeaderInstall(
+        "openclaw://templates/install?name=%40maker%2Frelease-brief",
+      );
+      fireEvent.click(openInstallCommand(trigger));
+      await waitFor(() => expect(success).toHaveBeenCalledWith("CLI command copied"));
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(
+        "openclaw templates add @maker/release-brief",
+      );
+    },
+  );
 
   it.each([
     [
@@ -1112,7 +1084,7 @@ describe("Template detail composition and interactions", () => {
     ["missing document", null],
   ])("blocks both install-copy actions and explains how to repair %s", (_label, contents) => {
     renderTemplate({ contents });
-    const warning = screen.getByRole("status");
+    const warning = within(screen.getByRole("complementary")).getByRole("status");
     expect(screen.queryByRole("button", { name: /Browse release files|SOUL\.md/ })).toBeNull();
     expect(warning.textContent).toContain("cannot be added");
     expect(warning.textContent).toContain("publish a new version");
@@ -1122,8 +1094,7 @@ describe("Template detail composition and interactions", () => {
     expect(
       screen.getByRole("link", { name: "Download release archive" }).getAttribute("href"),
     ).toBe("/api/v1/packages/%40maker%2Frelease-brief/versions/0.1.0/artifact/download");
-    expect(screen.queryByRole("button", { name: "Copy template install command" })).toBeNull();
-    expect(screen.queryByRole("link", { name: "Install in OpenClaw" })).toBeNull();
+    expectNoTemplateInstallAction();
     fireEvent.click(screen.getByRole("button", { name: "Prompt" }));
     expect(screen.queryByRole("button", { name: "Copy OpenClaw prompt" })).toBeNull();
     if (contents !== null) {
@@ -1147,8 +1118,7 @@ describe("Template detail composition and interactions", () => {
       },
     });
     expect(screen.getByRole("status").textContent).toContain("retired Template profiles");
-    expect(screen.queryByRole("button", { name: "Copy template install command" })).toBeNull();
-    expect(screen.queryByRole("link", { name: "Install in OpenClaw" })).toBeNull();
+    expectNoTemplateInstallAction();
     expect(screen.getByText("View original CLAW.md").closest("details")?.textContent).toContain(
       contents,
     );
@@ -1169,10 +1139,14 @@ describe("Template detail composition and interactions", () => {
       value: { writeText: vi.fn().mockRejectedValue(new Error("Denied")) },
     });
     renderTemplate();
-    fireEvent.click(screen.getByRole("button", { name: "CLI" }));
-    const button = screen.getByRole("button", { name: "Copy template install command" });
-    fireEvent.click(button);
-    await waitFor(() => expect(button.getAttribute("data-copy-state")).toBe("failed"));
+    const failure = vi.spyOn(toast, "error");
+    const success = vi.spyOn(toast, "success");
+    const trigger = expectHeaderInstall(
+      "openclaw://templates/install?name=%40maker%2Frelease-brief",
+    );
+    fireEvent.click(openInstallCommand(trigger));
+    await waitFor(() => expect(failure).toHaveBeenCalledWith("Could not copy CLI command"));
+    expect(success).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -1205,8 +1179,7 @@ describe("Template detail composition and interactions", () => {
         summary,
       );
       expect(link.querySelector(".security-audit-meter")?.getAttribute("data-level")).toBe(level);
-      expect(screen.queryByRole("button", { name: "Copy template install command" })).toBeNull();
-      expect(screen.queryByRole("link", { name: "Install in OpenClaw" })).toBeNull();
+      expectNoTemplateInstallAction();
       expect(document.querySelector(".skill-install-command")?.textContent).toBe(
         "openclaw templates add @maker/release-brief",
       );
@@ -1220,8 +1193,7 @@ describe("Template detail composition and interactions", () => {
     expect(screen.getByText("Not available")).toBeTruthy();
     expect(screen.queryByText(/no current release/)).toBeNull();
     expect(screen.getByRole("region", { name: "Install Template" }).querySelector("p")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Copy template install command" })).toBeNull();
-    expect(screen.queryByRole("link", { name: "Install in OpenClaw" })).toBeNull();
+    expectNoTemplateInstallAction();
     fireEvent.click(screen.getByRole("button", { name: "Prompt" }));
     expect(screen.queryByRole("button", { name: "Copy OpenClaw prompt" })).toBeNull();
   });

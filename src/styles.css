@@ -5872,13 +5872,13 @@ a.skills-sh-security-audit-row:focus-visible {
   --openclaw-install-primary-hover: #c22e2e;
   --openclaw-install-primary-foreground: #ffffff;
   display: grid;
-  gap: var(--install-caption-gap, 6px);
+  gap: 6px;
 }
 
 .openclaw-install-caption {
   color: var(--oc-text-muted);
   font-size: 0.75rem;
-  line-height: var(--install-caption-line, 1rem);
+  line-height: 1rem;
   text-align: center;
 }
 
@@ -5890,16 +5890,6 @@ a.skills-sh-security-audit-row:focus-visible {
 
 .openclaw-install-caption a:is(:hover, :focus-visible) {
   color: var(--ink);
-}
-
-/* Keep the metadata below the card still when switching to CLI. */
-.skill-install-command-card[data-desktop-install] {
-  --install-caption-gap: 6px;
-  --install-caption-line: 1rem;
-}
-
-.skill-install-command-card[data-desktop-install] > .skill-install-command-wrap {
-  margin-bottom: calc(var(--install-caption-gap) + var(--install-caption-line));
 }
 
 /* Match the compact, accent-filled primary action on Control UI plugin details. */
@@ -6035,19 +6025,10 @@ a.skills-sh-security-audit-row:focus-visible {
   font-family: var(--font-mono);
 }
 
-.skill-install-desktop-panel .openclaw-install-button {
-  width: 100%;
-}
-
-/* Desktop and CLI share one row height so switching tabs never moves the page. */
+/* Keep fallback command rows and their loading placeholders compact. */
 .skill-install-command-card {
   --skill-install-panel-height: 36px;
   --skill-install-panel-padding-block: 4px;
-}
-
-.skill-install-desktop-panel .openclaw-install-button[data-slot="button"] {
-  min-height: var(--skill-install-panel-height);
-  padding-block: var(--skill-install-panel-padding-block);
 }
 
 .skill-install-command-card .skill-install-command-wrap .skill-install-command-shell-cli {
@@ -6055,7 +6036,7 @@ a.skills-sh-security-audit-row:focus-visible {
   padding-block: var(--skill-install-panel-padding-block);
 }
 
-/* Reuse the existing flat terminal tabs for CLI | Desktop and legacy sources. */
+/* Flat terminal tabs for CLI and source-specific alternatives. */
 .skill-install-command-card .skill-install-tab-toggle {
   display: inline-flex;
   align-items: center;
