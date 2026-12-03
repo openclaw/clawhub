@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { Button } from "../../components/ui/button";
 import {
@@ -16,6 +16,7 @@ type RoleChangeStatus = "saving" | "failed";
 export function UsersPage({
   currentUserId,
   filteredUsers,
+  resultsPending,
   search,
   summary,
   userEmptyLabel,
@@ -26,18 +27,35 @@ export function UsersPage({
 }: {
   currentUserId: Id<"users"> | null;
   filteredUsers: ManagementUserListResult["items"];
+  resultsPending: boolean;
   search: string;
   summary: string;
-  userEmptyLabel: string;
+  userEmptyLabel: string | null;
   onBanUser: (userId: Id<"users">, label: string) => void;
   onChangeSearch: (value: string) => void;
   onSetRole: (userId: Id<"users">, role: ManagementRole) => Promise<unknown>;
   onUnbanUser: (userId: Id<"users">, label: string) => void;
 }) {
+  const filterId = useId();
+  const filterHintId = `${filterId}-hint`;
+  const resultsStatusRef = useRef<HTMLSpanElement>(null);
   const roleStatusPrefix = useId();
   const [roleChanges, setRoleChanges] = useState(() => new Map<Id<"users">, RoleChangeStatus>());
   // Keep the lock above the rows so filtering out a pending user cannot unlock them.
   const pendingRoleChanges = useRef(new Set<Id<"users">>());
+
+  useEffect(() => {
+    const status = resultsStatusRef.current;
+    if (!status) return undefined;
+    status.textContent = "";
+    if (resultsPending) return undefined;
+
+    // Give assistive technology time to register the empty region, including on cached entry.
+    const timer = setTimeout(() => {
+      status.textContent = summary;
+    }, 100);
+    return () => clearTimeout(timer);
+  }, [resultsPending, summary]);
 
   async function changeRole(
     userId: Id<"users">,
@@ -65,24 +83,34 @@ export function UsersPage({
   return (
     <div className="management-view">
       <h2 className="section-title text-[1.2rem] m-0">Users</h2>
-      <p className="section-subtitle m-0 mt-1">
-        Staff and member accounts. Search by handle, change a role, or ban an account.
+      <p className="section-subtitle m-0 mt-1" id={filterHintId}>
+        Search recent staff and member accounts by handle, or enter an exact handle for older
+        accounts.
       </p>
       <div className="management-controls">
         <div className="management-control management-search">
-          <span className="mono">Filter</span>
+          <label className="mono" htmlFor={filterId}>
+            Filter users
+          </label>
           <input
+            id={filterId}
+            aria-describedby={filterHintId}
             type="search"
             placeholder="Search users"
             value={search}
             onChange={(event) => onChangeSearch(event.target.value)}
           />
         </div>
-        <div className="management-count">{summary}</div>
+        <div className="management-count">
+          <span aria-hidden={!resultsPending}>{summary}</span>
+          <span ref={resultsStatusRef} className="sr-only" role="status" aria-atomic="true" />
+        </div>
       </div>
       <div className="management-list">
         {filteredUsers.length === 0 ? (
-          <div className="management-empty">{userEmptyLabel}</div>
+          userEmptyLabel ? (
+            <div className="management-empty">{userEmptyLabel}</div>
+          ) : null
         ) : (
           filteredUsers.map((user) => {
             const removed = Boolean(user.deletedAt || user.deactivatedAt);
