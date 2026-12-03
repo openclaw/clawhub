@@ -5,6 +5,7 @@ import {
   useId,
   useLayoutEffect,
   useRef,
+  useState,
   useSyncExternalStore,
   type ComponentPropsWithoutRef,
   type RefObject,
@@ -189,6 +190,45 @@ function duplicateMessage({ state, candidateAddress, originalAddress }: Duplicat
   return `Could not mark ${candidateAddress} as a duplicate of ${originalAddress}.`;
 }
 
+function DuplicateQueueStatus({
+  count,
+  hasActionFeedback,
+}: {
+  count: number | undefined;
+  hasActionFeedback: boolean;
+}) {
+  const [initialStatus, setInitialStatus] = useState<"loading" | number | "quiet">(
+    count === undefined ? "loading" : "quiet",
+  );
+  if (initialStatus !== "quiet") {
+    // Announce only the first query result. Later queue changes must not compete with action feedback.
+    const nextStatus =
+      hasActionFeedback || (initialStatus !== "loading" && initialStatus !== count)
+        ? "quiet"
+        : (count ?? "loading");
+    if (nextStatus !== initialStatus) setInitialStatus(nextStatus);
+  }
+
+  const placeholder =
+    count === undefined
+      ? "Loading duplicate candidates…"
+      : count === 0
+        ? "No duplicate candidates."
+        : null;
+  const announce = initialStatus !== "quiet";
+  return (
+    <>
+      <div role="status" className={announce && placeholder ? "management-empty" : "sr-only"}>
+        {announce
+          ? (placeholder ??
+            `${count} duplicate ${count === 1 ? "candidate" : "candidates"} loaded.`)
+          : null}
+      </div>
+      {!announce && placeholder ? <div className="management-empty">{placeholder}</div> : null}
+    </>
+  );
+}
+
 export function DuplicatesPage({
   staffId,
   duplicateCandidates,
@@ -214,6 +254,8 @@ export function DuplicatesPage({
       actions.reconcileQueue(new Set(duplicateCandidates.map(({ skill }) => skill._id)), feedback);
     }
   }, [actions, duplicateCandidates, feedback]);
+  const hasNotices =
+    notices.recent.length > 0 || notices.olderFailed > 0 || notices.olderSucceeded > 0;
 
   return (
     <div className="management-view">
@@ -252,7 +294,7 @@ export function DuplicatesPage({
           </p>
         ) : null}
       </div>
-      {notices.recent.length > 0 || notices.olderFailed > 0 || notices.olderSucceeded > 0 ? (
+      {hasNotices ? (
         <Button
           type="button"
           size="xs"
@@ -265,103 +307,104 @@ export function DuplicatesPage({
         </Button>
       ) : null}
       <div className="management-list">
-        {!duplicateCandidates ? (
-          <div className="management-empty">Loading duplicate candidates…</div>
-        ) : duplicateCandidates.length === 0 ? (
-          <div className="management-empty">No duplicate candidates.</div>
-        ) : (
-          duplicateCandidates.map((entry) => {
-            const candidate = getSkillReference(entry);
-            const result = feedback.get(entry.skill._id);
-            const pending = result?.state === "pending";
-            const statusId = `${feedbackPrefix}-${entry.skill._id}-status`;
-            const errorId = `${feedbackPrefix}-${entry.skill._id}-error`;
-            const statusText = result && result.state !== "failed" ? duplicateMessage(result) : "";
-            return (
-              <div key={entry.skill._id} className="management-item management-dupe">
-                <div className="management-dupe-head">
-                  <div className="management-item-main [overflow-wrap:anywhere]">
-                    <div className="management-dupe-label">Candidate</div>
-                    <DuplicateSkillLink skill={candidate} />
-                    <div className="section-subtitle m-0">
-                      <span>{candidate.address}</span> · v{entry.latestVersion?.version ?? "—"} ·{" "}
-                      <span className="management-fingerprint">
-                        {entry.fingerprint ? entry.fingerprint.slice(0, 8) : "—"}
-                      </span>
+        <DuplicateQueueStatus
+          count={duplicateCandidates?.length}
+          hasActionFeedback={feedback.size > 0 || hasNotices}
+        />
+        {duplicateCandidates
+          ? duplicateCandidates.map((entry) => {
+              const candidate = getSkillReference(entry);
+              const result = feedback.get(entry.skill._id);
+              const pending = result?.state === "pending";
+              const statusId = `${feedbackPrefix}-${entry.skill._id}-status`;
+              const errorId = `${feedbackPrefix}-${entry.skill._id}-error`;
+              const statusText =
+                result && result.state !== "failed" ? duplicateMessage(result) : "";
+              return (
+                <div key={entry.skill._id} className="management-item management-dupe">
+                  <div className="management-dupe-head">
+                    <div className="management-item-main [overflow-wrap:anywhere]">
+                      <div className="management-dupe-label">Candidate</div>
+                      <DuplicateSkillLink skill={candidate} />
+                      <div className="section-subtitle m-0">
+                        <span>{candidate.address}</span> · v{entry.latestVersion?.version ?? "—"} ·{" "}
+                        <span className="management-fingerprint">
+                          {entry.fingerprint ? entry.fingerprint.slice(0, 8) : "—"}
+                        </span>
+                      </div>
                     </div>
                   </div>
-                </div>
-                <div className="management-dupe-matches">
-                  <div className="management-dupe-label">
-                    {entry.matches.length === 1 ? "Possible original" : "Possible originals"}
-                  </div>
-                  {entry.matches.map((match) => {
-                    const original = getSkillReference(match);
-                    const selected = result?.originalId === match.skill._id;
-                    return (
-                      <div key={match.skill._id} className="management-dupe-match">
-                        <div className="management-item-main [overflow-wrap:anywhere]">
-                          <DuplicateSkillLink skill={original} />
-                          <div className="section-subtitle m-0">{original.address}</div>
+                  <div className="management-dupe-matches">
+                    <div className="management-dupe-label">
+                      {entry.matches.length === 1 ? "Possible original" : "Possible originals"}
+                    </div>
+                    {entry.matches.map((match) => {
+                      const original = getSkillReference(match);
+                      const selected = result?.originalId === match.skill._id;
+                      return (
+                        <div key={match.skill._id} className="management-dupe-match">
+                          <div className="management-item-main [overflow-wrap:anywhere]">
+                            <DuplicateSkillLink skill={original} />
+                            <div className="section-subtitle m-0">{original.address}</div>
+                          </div>
+                          <div className="management-actions shrink-0">
+                            <DuplicateActionButton
+                              headingRef={headingRef}
+                              type="button"
+                              className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+                              aria-label={`Mark duplicate: ${candidate.label} as a duplicate of ${original.label}`}
+                              aria-disabled={pending || undefined}
+                              aria-describedby={
+                                pending
+                                  ? statusId
+                                  : selected
+                                    ? result.state === "failed"
+                                      ? errorId
+                                      : statusId
+                                    : undefined
+                              }
+                              onClick={() =>
+                                void actions.mark(
+                                  entry.skill._id,
+                                  {
+                                    candidateAddress: candidate.address,
+                                    originalId: match.skill._id,
+                                    originalAddress: original.address,
+                                  },
+                                  () => onSetDuplicate(entry.skill._id, match.skill._id),
+                                )
+                              }
+                            >
+                              Mark duplicate
+                            </DuplicateActionButton>
+                          </div>
                         </div>
-                        <div className="management-actions shrink-0">
-                          <DuplicateActionButton
-                            headingRef={headingRef}
-                            type="button"
-                            className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
-                            aria-label={`Mark duplicate: ${candidate.label} as a duplicate of ${original.label}`}
-                            aria-disabled={pending || undefined}
-                            aria-describedby={
-                              pending
-                                ? statusId
-                                : selected
-                                  ? result.state === "failed"
-                                    ? errorId
-                                    : statusId
-                                  : undefined
-                            }
-                            onClick={() =>
-                              void actions.mark(
-                                entry.skill._id,
-                                {
-                                  candidateAddress: candidate.address,
-                                  originalId: match.skill._id,
-                                  originalAddress: original.address,
-                                },
-                                () => onSetDuplicate(entry.skill._id, match.skill._id),
-                              )
-                            }
-                          >
-                            Mark duplicate
-                          </DuplicateActionButton>
-                        </div>
-                      </div>
-                    );
-                  })}
-                  <p
-                    id={statusId}
-                    className={statusText ? "m-0 text-sm [overflow-wrap:anywhere]" : "sr-only"}
-                    role="status"
-                  >
-                    {statusText}
-                  </p>
-                  {result?.state === "failed" ? (
+                      );
+                    })}
                     <p
-                      id={errorId}
-                      className="m-0 text-sm text-status-error-fg [overflow-wrap:anywhere]"
-                      role="alert"
+                      id={statusId}
+                      className={statusText ? "m-0 text-sm [overflow-wrap:anywhere]" : "sr-only"}
+                      role="status"
                     >
-                      {duplicateMessage(result)}{" "}
-                      {entry.matches.some(({ skill }) => skill._id === result.originalId)
-                        ? "Try again."
-                        : "That original is no longer listed."}
+                      {statusText}
                     </p>
-                  ) : null}
+                    {result?.state === "failed" ? (
+                      <p
+                        id={errorId}
+                        className="m-0 text-sm text-status-error-fg [overflow-wrap:anywhere]"
+                        role="alert"
+                      >
+                        {duplicateMessage(result)}{" "}
+                        {entry.matches.some(({ skill }) => skill._id === result.originalId)
+                          ? "Try again."
+                          : "That original is no longer listed."}
+                      </p>
+                    ) : null}
+                  </div>
                 </div>
-              </div>
-            );
-          })
-        )}
+              );
+            })
+          : null}
       </div>
     </div>
   );

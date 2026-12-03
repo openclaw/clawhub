@@ -88,6 +88,7 @@ export function PluginsPage({
             const owner = selectedPlugin.owner;
             const latestRelease = selectedPlugin.latestRelease;
             const isFeatured = Boolean(selectedPlugin.highlighted);
+            const featureAction = isFeatured ? "Unfeature" : "Feature";
             const pluginHref = buildPluginDetailHref(plugin.name, { ownerHandle: owner?.handle });
 
             return (
@@ -114,11 +115,13 @@ export function PluginsPage({
                   <div className="management-sublist">
                     <div className="management-report-item">
                       <span className="management-report-meta">Package name</span>
-                      <span className="mono">{plugin.name}</span>
+                      <span className="mono wrap-anywhere">{plugin.name}</span>
                     </div>
                     <div className="management-report-item">
                       <span className="management-report-meta">Summary</span>
-                      <span>{plugin.summary ?? "No summary provided."}</span>
+                      <span className="wrap-anywhere">
+                        {plugin.summary ?? "No summary provided."}
+                      </span>
                     </div>
                     <div className="management-report-item">
                       <span className="management-report-meta">Featured state</span>
@@ -132,16 +135,19 @@ export function PluginsPage({
                 </div>
                 <div className="management-actions management-action-grid">
                   <Button asChild className="management-action-btn">
-                    <Link to={pluginHref}>View</Link>
+                    <Link to={pluginHref} aria-label={`View ${plugin.name}`}>
+                      View
+                    </Link>
                   </Button>
                   <Button
                     className="management-action-btn"
                     type="button"
+                    aria-label={`${featureAction} ${plugin.name}`}
                     onClick={() =>
                       onSetPackageBatch(plugin._id, isFeatured ? undefined : "highlighted")
                     }
                   >
-                    {isFeatured ? "Unfeature" : "Feature"}
+                    {featureAction}
                   </Button>
                 </div>
               </div>

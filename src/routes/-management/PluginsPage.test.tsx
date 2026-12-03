@@ -1,10 +1,19 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import type { ReactNode } from "react";
+import type { AnchorHTMLAttributes } from "react";
 import { describe, expect, it, vi } from "vitest";
+import type { Id } from "../../../convex/_generated/dataModel";
+import type { PluginByNameResult } from "./managementShared";
 import { PluginsPage } from "./PluginsPage";
 
 vi.mock("@tanstack/react-router", () => ({
-  Link: ({ children }: { children: ReactNode }) => <a href="/management">{children}</a>,
+  Link: ({
+    to,
+    search: _search,
+    ...props
+  }: AnchorHTMLAttributes<HTMLAnchorElement> & {
+    to: string;
+    search?: unknown;
+  }) => <a href={to} {...props} />,
 }));
 
 const onChangePluginSearch = vi.fn();
@@ -50,5 +59,89 @@ describe("PluginsPage lookup", () => {
     rerender(<PluginsPage {...props} />);
     expect(screen.getByRole("status")).toBe(status);
     expect(status.textContent).toBe("");
+  });
+});
+
+describe("PluginsPage selected plugin actions", () => {
+  it.each([
+    { name: "@example/runtime-check", isFeatured: false, verb: "Feature" },
+    { name: "@another/runtime-check", isFeatured: true, verb: "Unfeature" },
+  ])("identifies $name in View and $verb without changing visible text", (testCase) => {
+    const { name, isFeatured, verb } = testCase;
+    const ownerUserId = "user-id" as Id<"users">;
+    const selectedPlugin = {
+      package: {
+        _id: "package-id" as Id<"packages">,
+        _creationTime: 0,
+        name,
+        normalizedName: name,
+        displayName: "Runtime Check",
+        ownerUserId,
+        family: "code-plugin",
+        templateProfilePolicyVersion: undefined,
+        channel: "community",
+        isOfficial: false,
+        tags: {},
+        stats: { downloads: 0, installs: 0, stars: 0, versions: 0 },
+        createdAt: 0,
+        updatedAt: 0,
+      },
+      owner: null,
+      latestRelease: null,
+      highlighted: isFeatured ? { byUserId: ownerUserId, at: 0 } : null,
+    } satisfies NonNullable<PluginByNameResult>;
+
+    render(<PluginsPage {...props} selectedPluginName={name} selectedPlugin={selectedPlugin} />);
+
+    const view = screen.getByRole("link", { name: `View ${name}` });
+    const feature = screen.getByRole("button", { name: `${verb} ${name}` });
+    expect(view.textContent).toBe("View");
+    expect(view.getAttribute("href")).toBe(
+      screen.getByRole("link", { name: "Runtime Check" }).getAttribute("href"),
+    );
+    expect(feature.textContent).toBe(verb);
+  });
+});
+
+describe("PluginsPage result card", () => {
+  it("wraps complete long metadata without changing the result actions", () => {
+    const name = `@example/${"telemetrypipeline".repeat(7)}`;
+    const summary = `Pipeline identifier: ${"telemetrypipeline".repeat(10)}`;
+    const onSetPackageBatch = vi.fn();
+    const plugin = {
+      _id: "packages:telemetry" as Id<"packages">,
+      _creationTime: 1,
+      name,
+      normalizedName: name,
+      displayName: "Telemetry Pipeline",
+      summary,
+      ownerUserId: "users:example" as Id<"users">,
+      family: "code-plugin",
+      templateProfilePolicyVersion: undefined,
+      channel: "community",
+      isOfficial: false,
+      tags: {},
+      stats: { downloads: 0, installs: 0, stars: 0, versions: 0 },
+      createdAt: 1,
+      updatedAt: 1,
+    } satisfies NonNullable<PluginByNameResult>["package"];
+
+    render(
+      <PluginsPage
+        {...props}
+        pluginSearch={name}
+        selectedPluginName={name}
+        selectedPlugin={{ package: plugin, owner: null, latestRelease: null, highlighted: null }}
+        onSetPackageBatch={onSetPackageBatch}
+      />,
+    );
+
+    expect(screen.getByText(name, { exact: true }).classList.contains("wrap-anywhere")).toBe(true);
+    expect(screen.getByText(summary, { exact: true }).classList.contains("wrap-anywhere")).toBe(
+      true,
+    );
+    expect(screen.getByRole("link", { name: `View ${name}` })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: `Feature ${name}` }));
+    expect(onSetPackageBatch).toHaveBeenCalledExactlyOnceWith(plugin._id, "highlighted");
   });
 });

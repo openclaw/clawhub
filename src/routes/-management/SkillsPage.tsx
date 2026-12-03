@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { Doc, Id } from "../../../convex/_generated/dataModel";
 import { Badge } from "../../components/ui/badge";
@@ -144,20 +144,21 @@ export function SkillsPage({
   selectedSlug: string | undefined;
   skillSearch: string;
   staff: boolean;
-  onBanUser: (userId: Id<"users">, label: string) => void;
+  onBanUser: (userId: Id<"users">, label: string, opener: HTMLButtonElement) => void;
   onChangeOwner: (skillId: Id<"skills">, ownerUserId: Id<"users">) => Promise<unknown>;
   onChangeOwnerSearch: (value: string) => void;
   onChangeSelectedDuplicate: (value: string) => void;
   onChangeSelectedOwner: (value: Id<"users"> | "") => void;
   onChangeSkillSearch: (value: string) => void;
-  onHardDeleteSkill: (skill: Doc<"skills">) => void;
+  onHardDeleteSkill: (skill: Doc<"skills">, opener: HTMLButtonElement) => void;
   onManageSkill: () => void;
   onSetBatch: (skillId: Id<"skills">, batch: "highlighted" | undefined) => Promise<unknown>;
   onSetDeprecatedBadge: (skillId: Id<"skills">, deprecated: boolean) => Promise<unknown>;
   onSetDuplicate: (skillId: Id<"skills">, canonicalSlug: string | undefined) => Promise<unknown>;
   onSetOfficialBadge: (skillId: Id<"skills">, official: boolean) => Promise<unknown>;
-  onToggleSkillHidden: (skill: Doc<"skills">) => void;
+  onToggleSkillHidden: (skill: Doc<"skills">, opener: HTMLButtonElement) => void;
 }) {
+  const ownerSearchId = useId();
   const skillId = selectedSkill?.skill?._id;
   const selection = useMemo(() => ({ slug: selectedSlug, skillId }), [selectedSlug, skillId]);
   const activeSelection = useRef<typeof selection | null>(null);
@@ -435,17 +436,22 @@ export function SkillsPage({
                     </div>
                     {admin ? (
                       <>
-                        <label className="management-control management-control-stack">
-                          <span className="mono">owner search</span>
+                        <div className="management-control management-control-stack">
+                          <label className="mono" htmlFor={ownerSearchId}>
+                            owner search
+                          </label>
                           <input
+                            id={ownerSearchId}
                             className="management-field"
                             type="search"
                             placeholder="Search users by handle"
                             value={ownerSearch}
                             onChange={(event) => onChangeOwnerSearch(event.target.value)}
                           />
-                          <span className="management-count">{ownerSummary}</span>
-                        </label>
+                          <span className="management-count" role="status">
+                            {ownerSummary}
+                          </span>
+                        </div>
                         <label className="management-control management-control-stack">
                           <span className="mono">owner</span>
                           <Select
@@ -512,7 +518,7 @@ export function SkillsPage({
                   <Button
                     className="management-action-btn"
                     type="button"
-                    onClick={() => onToggleSkillHidden(skill)}
+                    onClick={(event) => onToggleSkillHidden(skill, event.currentTarget)}
                   >
                     {skill.softDeletedAt ? "Restore" : "Hide"}
                   </Button>
@@ -535,7 +541,7 @@ export function SkillsPage({
                       className="management-action-btn"
                       type="button"
                       variant="destructive"
-                      onClick={() => onHardDeleteSkill(skill)}
+                      onClick={(event) => onHardDeleteSkill(skill, event.currentTarget)}
                     >
                       Hard delete
                     </Button>
@@ -546,9 +552,9 @@ export function SkillsPage({
                       type="button"
                       variant="destructive"
                       disabled={!canBanOwner}
-                      onClick={() => {
+                      onClick={(event) => {
                         if (!ownerUserId || ownerUserId === currentUserId) return;
-                        onBanUser(ownerUserId, `@${ownerHandle}`);
+                        onBanUser(ownerUserId, `@${ownerHandle}`, event.currentTarget);
                       }}
                     >
                       Ban user

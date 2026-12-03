@@ -190,11 +190,17 @@ export function PromotionsPage({
   onCreate: (input: PromotionInput) => Promise<void>;
   onLoadMore?: () => void;
   onUpdate: (targetSlug: string, input: PromotionInput) => Promise<void>;
-  onSetStatus: (slug: string, status: PromotionStatus) => void;
+  onSetStatus: (
+    slug: string,
+    ...change:
+      | [status: "active", opener: HTMLButtonElement]
+      | [status: Exclude<PromotionStatus, "active">]
+  ) => void;
 }) {
   const [form, setForm] = useState<PromotionFormState>(EMPTY_FORM);
-  const [editing, setEditing] = useState<{ slug: string } | null>(null);
+  const [editing, setEditing] = useState<{ slug: string; trigger: HTMLButtonElement } | null>(null);
   const editingSlug = editing?.slug ?? null;
+  const promotionsHeadingRef = useRef<HTMLHeadingElement>(null);
   const editorHeadingRef = useRef<HTMLHeadingElement>(null);
   const formErrorRef = useRef<HTMLDivElement>(null);
   const [formError, setFormError] = useState<PromotionFormError | null>(null);
@@ -202,7 +208,6 @@ export function PromotionsPage({
   const [pageRequest, setPageRequest] = useState<
     { after: PromotionEntry["_id"] | null; rows: PromotionEntry[] } | "complete" | null
   >(null);
-  const promotionsHeadingRef = useRef<HTMLHeadingElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const loadMoreRef = useRef<HTMLButtonElement>(null);
   const paginationStatusRef = useRef<HTMLParagraphElement>(null);
@@ -237,6 +242,8 @@ export function PromotionsPage({
     paginationStatus = pendingText + countText + exhaustedText;
   }
   const now = Date.now();
+  const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const scheduleHint = `Browser time zone: ${browserTimeZone}`;
 
   useLayoutEffect(() => {
     const wasLoadingMore = previousPageStatus.current === "LoadingMore";
@@ -295,6 +302,16 @@ export function PromotionsPage({
     setForm(EMPTY_FORM);
     setEditing(null);
     setFormError(null);
+  };
+
+  const cancelEdit = () => {
+    const trigger = editing?.trigger;
+    const target =
+      trigger?.isConnected && !trigger.disabled ? trigger : promotionsHeadingRef.current;
+    // Move focus before resetting the form unmounts the focused Cancel button.
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "center" });
+    resetForm();
   };
 
   const submit = async (submitButton: HTMLButtonElement) => {
@@ -389,10 +406,10 @@ export function PromotionsPage({
                   type="button"
                   disabled={submitting}
                   aria-label={`Edit ${promotion.title} (${promotion.slug})`}
-                  onClick={() => {
+                  onClick={(event) => {
                     setForm(promotionToForm(promotion));
                     // Each click should return to the editor, even for the same draft.
-                    setEditing({ slug: promotion.slug });
+                    setEditing({ slug: promotion.slug, trigger: event.currentTarget });
                     setFormError(null);
                   }}
                 >
@@ -403,7 +420,7 @@ export function PromotionsPage({
                     className="management-action-btn"
                     type="button"
                     aria-label={`Activate ${promotion.title} (${promotion.slug})`}
-                    onClick={() => onSetStatus(promotion.slug, "active")}
+                    onClick={(event) => onSetStatus(promotion.slug, "active", event.currentTarget)}
                   >
                     Activate
                   </Button>
@@ -495,20 +512,22 @@ export function PromotionsPage({
             onChange={(event) => setField("blurb")(event.target.value)}
           />
         </PromotionField>
-        <PromotionField id="promotion-starts" label="Starts *">
+        <PromotionField id="promotion-starts" label="Starts *" hint={scheduleHint}>
           <Input
             id="promotion-starts"
             type="datetime-local"
             step="0.001"
+            aria-describedby="promotion-starts-hint"
             value={form.startsAt}
             onChange={(event) => setField("startsAt")(event.target.value)}
           />
         </PromotionField>
-        <PromotionField id="promotion-ends" label="Ends *">
+        <PromotionField id="promotion-ends" label="Ends *" hint={scheduleHint}>
           <Input
             id="promotion-ends"
             type="datetime-local"
             step="0.001"
+            aria-describedby="promotion-ends-hint"
             value={form.endsAt}
             onChange={(event) => setField("endsAt")(event.target.value)}
           />
@@ -596,7 +615,7 @@ export function PromotionsPage({
           {editingSlug ? "Save changes" : "Create draft"}
         </Button>
         {editingSlug ? (
-          <Button type="button" variant="outline" onClick={resetForm} disabled={submitting}>
+          <Button type="button" variant="outline" onClick={cancelEdit} disabled={submitting}>
             Cancel edit
           </Button>
         ) : null}
@@ -622,7 +641,11 @@ function PromotionField({
     <div className={className ? `promotion-form-field ${className}` : "promotion-form-field"}>
       <Label htmlFor={id}>{label}</Label>
       {children}
-      {hint ? <p className="promotion-form-hint">{hint}</p> : null}
+      {hint ? (
+        <p id={`${id}-hint`} className="promotion-form-hint">
+          {hint}
+        </p>
+      ) : null}
     </div>
   );
 }

@@ -1449,6 +1449,39 @@ describe("Management", () => {
     ).toBe("skip");
   });
 
+  it.each(["Escape", "Cancel"])(
+    "restores the exact Users ban launcher after unfocused activation and %s",
+    async (dismissal) => {
+      searchState = { view: "users" };
+      const staff = makeManagementUser("users:member", "member");
+      const banUser = vi.fn();
+      useQueryMock.mockImplementation((query, args) => {
+        if (args === "skip") return undefined;
+        if (getFunctionName(query) === "users:list") return { items: [staff], total: 1 };
+        return undefined;
+      });
+      useMutationMock.mockImplementation((mutation) =>
+        getFunctionName(mutation) === "users:banUser" ? banUser : vi.fn(),
+      );
+
+      render(<Management />);
+
+      const launcher = screen.getByRole("button", { name: /^Ban user/ });
+      const search = screen.getByRole("searchbox");
+      search.focus();
+      expect(document.activeElement).toBe(search);
+      // fireEvent.click activates the button without first moving DOM focus to it.
+      fireEvent.click(launcher);
+      const dialog = screen.getByRole("dialog", { name: "Ban @member?" });
+      if (dismissal === "Escape") fireEvent.keyDown(dialog, { key: "Escape" });
+      else fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+      await waitFor(() => expect(document.activeElement).toBe(launcher));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(banUser).not.toHaveBeenCalled();
+    },
+  );
+
   it("shows users while unrelated management queues are still loading", () => {
     searchState = { view: "users" };
     useQueryMock.mockImplementation((query, args) => {
@@ -1924,7 +1957,9 @@ describe("Management", () => {
     expect(screen.getByText(featured ? /^Featured \d/ : "Not featured")).toBeTruthy();
     expect(screen.getByText("Official", { exact: true })).toBeTruthy();
     expect(screen.getByText("community", { exact: true })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: featured ? "Unfeature" : "Feature" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: `${featured ? "Unfeature" : "Feature"} example-plugin` }),
+    );
     expect(setBatch).toHaveBeenCalledWith({
       packageId: "packages:example",
       batch: featured ? undefined : "highlighted",
@@ -2151,6 +2186,25 @@ describe("Management", () => {
     expect(screen.getByText("Triage note")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Ban user" })).toBeTruthy();
     expect(screen.getByPlaceholderText("Why are you taking this action? (optional)")).toBeTruthy();
+  });
+
+  it("labels the pending publisher abuse nomination's triage note textarea", () => {
+    const item = makePublisherAbuseItem();
+    usePaginatedQueryMock.mockImplementation((query, args) => ({
+      results:
+        getFunctionName(query) === "publisherAbuse:listReviewItemsPage" && args !== "skip"
+          ? [item]
+          : [],
+      status: "Exhausted",
+      loadMore: vi.fn(),
+    }));
+
+    render(<Management />);
+    fireEvent.click(screen.getByRole("button", { name: "Open details for spammy-pub" }));
+
+    const sheet = within(screen.getByRole("dialog", { name: "spammy-pub" }));
+    const textarea = sheet.getByRole<HTMLTextAreaElement>("textbox", { name: "Triage note" });
+    expect(textarea.labels?.item(0)).toBe(sheet.getByText("Triage note", { exact: true }));
   });
 
   it("closes the abuse drawer when search hides the selected nomination", async () => {

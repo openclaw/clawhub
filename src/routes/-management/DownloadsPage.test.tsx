@@ -146,8 +146,8 @@ describe("admin download dashboard", () => {
       expect(refresh).toHaveBeenCalledTimes(2);
       expect(screen.queryByText(refreshFailure)).toBeNull();
       expect(
-        screen.getByRole<HTMLButtonElement>("button", { name: "Refresh in progress…" }).disabled,
-      ).toBe(true);
+        screen.getByRole("button", { name: "Refresh in progress…" }).getAttribute("aria-disabled"),
+      ).toBe("true");
     } finally {
       page?.unmount();
       vi.useRealTimers();
@@ -280,16 +280,17 @@ describe("admin download dashboard", () => {
       await act(async () => resolvePoll(summary));
       expect(screen.queryByText("12,345")).toBeNull();
       expect(screen.getByText("12,346")).toBeTruthy();
-      expect(
-        screen.getByRole<HTMLButtonElement>("button", { name: "Refresh in progress…" }).disabled,
-      ).toBe(true);
+      const busy = screen.getByRole("button", { name: "Refresh in progress…" });
+      expect(busy.getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(busy);
+      expect(refresh).toHaveBeenCalledOnce();
 
       query.mockResolvedValueOnce({ ...summary, downloadsAllTime: 12347 });
       await act(() => vi.advanceTimersByTimeAsync(30_000));
       expect(query).toHaveBeenCalledTimes(3);
       expect(screen.getByText("12,347")).toBeTruthy();
       expect(
-        screen.getByRole<HTMLButtonElement>("button", { name: "Refresh summary" }).disabled,
+        screen.getByRole("button", { name: "Refresh summary" }).hasAttribute("aria-disabled"),
       ).toBe(false);
     } finally {
       page?.unmount();
@@ -315,7 +316,7 @@ describe("admin download dashboard", () => {
       const busyButton = screen.getByRole<HTMLButtonElement>("button", {
         name: "Refresh in progress…",
       });
-      expect(busyButton.disabled).toBe(true);
+      expect(busyButton.getAttribute("aria-disabled")).toBe("true");
       fireEvent.click(busyButton);
       expect(refresh).not.toHaveBeenCalled();
 
@@ -327,8 +328,8 @@ describe("admin download dashboard", () => {
       await act(() => vi.advanceTimersByTimeAsync(30_000));
       expect(screen.getByRole("alert").textContent).toMatch(/Report refresh failed/);
       expect(screen.getByText("12,345")).toBeTruthy();
-      const retry = screen.getByRole<HTMLButtonElement>("button", { name: "Refresh summary" });
-      expect(retry.disabled).toBe(false);
+      const retry = screen.getByRole("button", { name: "Refresh summary" });
+      expect(retry.hasAttribute("aria-disabled")).toBe(false);
       await act(async () => {
         fireEvent.click(retry);
       });
@@ -339,7 +340,7 @@ describe("admin download dashboard", () => {
     }
   });
 
-  it("stays disabled after the request resolves with background work in progress", async () => {
+  it("keeps the refresh button focusable but ignores activations while refresh is pending", async () => {
     const queued = { ...summary, refreshInProgress: true };
     let resolveRefresh!: (value: typeof queued) => void;
     refresh.mockReturnValueOnce(
@@ -350,15 +351,23 @@ describe("admin download dashboard", () => {
     render(<DownloadsPage />);
     await screen.findByText("12,345");
     const button = screen.getByRole<HTMLButtonElement>("button", { name: "Refresh summary" });
+    button.focus();
     fireEvent.click(button);
-    expect(
-      screen.getByRole<HTMLButtonElement>("button", { name: "Requesting refresh…" }).disabled,
-    ).toBe(true);
+    expect(screen.getByRole("button", { name: "Requesting refresh…" })).toBe(button);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(button.disabled).toBe(false);
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+    expect(refresh).toHaveBeenCalledOnce();
     await act(async () => {
       resolveRefresh(queued);
     });
-    expect(button.disabled).toBe(true);
     expect(screen.getByRole("button", { name: "Refresh in progress…" })).toBe(button);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(button.disabled).toBe(false);
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+    expect(refresh).toHaveBeenCalledOnce();
     expect(screen.getByText(/background processing may take a few minutes/i)).toBeTruthy();
     expect(refresh).toHaveBeenCalledWith({});
     expect(screen.getByText("12,345")).toBeTruthy();
@@ -377,13 +386,13 @@ describe("admin download dashboard", () => {
         page = render(<DownloadsPage />);
       });
       expect(
-        screen.getByRole<HTMLButtonElement>("button", { name: "Refresh in progress…" }).disabled,
-      ).toBe(true);
+        screen.getByRole("button", { name: "Refresh in progress…" }).getAttribute("aria-disabled"),
+      ).toBe("true");
 
       await act(() => vi.advanceTimersByTimeAsync(30_000));
       expect(screen.queryByText(/background processing may take a few minutes/i)).toBeNull();
-      const retry = screen.getByRole<HTMLButtonElement>("button", { name: "Refresh summary" });
-      expect(retry.disabled).toBe(false);
+      const retry = screen.getByRole("button", { name: "Refresh summary" });
+      expect(retry.hasAttribute("aria-disabled")).toBe(false);
       await act(async () => {
         fireEvent.click(retry);
       });
@@ -402,7 +411,7 @@ describe("admin download dashboard", () => {
     await waitFor(() => expect(refresh).toHaveBeenCalled());
     expect(screen.queryByText(/background processing may take a few minutes/i)).toBeNull();
     expect(
-      screen.getByRole<HTMLButtonElement>("button", { name: "Refresh summary" }).disabled,
+      screen.getByRole("button", { name: "Refresh summary" }).hasAttribute("aria-disabled"),
     ).toBe(false);
   });
 

@@ -78,12 +78,13 @@ describe("PromotionsPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Edit Free Example models (spring-eu)" }));
     expect(screen.getByRole("textbox", { name: "Slug *" })).toHaveProperty("value", "spring-eu");
-    fireEvent.click(
-      screen.getByRole("button", { name: "Activate Free Example models (spring-eu)" }),
-    );
+    const activate = screen.getByRole("button", {
+      name: "Activate Free Example models (spring-eu)",
+    });
+    fireEvent.click(activate);
     fireEvent.click(screen.getByRole("button", { name: "End Free Example models (spring-ca)" }));
     expect(onSetStatus.mock.calls).toEqual([
-      ["spring-eu", "active"],
+      ["spring-eu", "active", activate],
       ["spring-ca", "ended"],
     ]);
   });
@@ -117,6 +118,56 @@ describe("PromotionsPage", () => {
     expect(onSetStatus).not.toHaveBeenCalled();
   });
 
+  it("returns focus to the edited promotion and discards changes on Cancel edit", () => {
+    const onCreate = vi.fn();
+    const onUpdate = vi.fn();
+    const onSetStatus = vi.fn();
+    render(
+      <PromotionsPage
+        promotions={[makePromotion(), makePromotion({ _id: "promotions:2", slug: "spring" })]}
+        onCreate={onCreate}
+        onUpdate={onUpdate}
+        onSetStatus={onSetStatus}
+      />,
+    );
+
+    const edit = screen.getByRole("button", { name: "Edit Free Example models (spring)" });
+    fireEvent.click(edit);
+    const title = screen.getByLabelText("Title *");
+    fireEvent.change(title, { target: { value: "Unsaved title" } });
+
+    const cancel = screen.getByRole("button", { name: "Cancel edit" });
+    cancel.focus();
+    fireEvent.click(cancel);
+
+    expect(document.activeElement).toBe(edit);
+    expect(screen.queryByRole("button", { name: "Cancel edit" })).toBeNull();
+    expect(title).toHaveProperty("value", "");
+    expect(onCreate).not.toHaveBeenCalled();
+    expect(onUpdate).not.toHaveBeenCalled();
+    expect(onSetStatus).not.toHaveBeenCalled();
+  });
+
+  it("focuses the Promotions heading on Cancel edit if the edited row is gone", () => {
+    const handlers = { onCreate: vi.fn(), onUpdate: vi.fn(), onSetStatus: vi.fn() };
+    const other = makePromotion({ _id: "promotions:2", slug: "spring" });
+    const { rerender } = render(
+      <PromotionsPage promotions={[makePromotion(), other]} {...handlers} />,
+    );
+
+    const edit = screen.getByRole("button", { name: EXAMPLE_EDIT });
+    fireEvent.click(edit);
+    rerender(<PromotionsPage promotions={[other]} {...handlers} />);
+    expect(edit.isConnected).toBe(false);
+
+    const cancel = screen.getByRole("button", { name: "Cancel edit" });
+    cancel.focus();
+    fireEvent.click(cancel);
+
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Promotions" }));
+    expect(screen.getByRole("heading", { name: "Create promotion" })).toBeTruthy();
+  });
+
   it("preserves timestamp precision when editing a promotion", () => {
     render(
       <PromotionsPage
@@ -135,6 +186,31 @@ describe("PromotionsPage", () => {
     expect(endsInput.value).toBe("2026-07-05T13:45:12.345");
     expect(startsInput.step).toBe("0.001");
     expect(endsInput.step).toBe("0.001");
+  });
+
+  it("describes the browser time zone for both schedule fields in create and edit mode", () => {
+    const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    render(
+      <PromotionsPage
+        promotions={[makePromotion()]}
+        onCreate={vi.fn()}
+        onUpdate={vi.fn()}
+        onSetStatus={vi.fn()}
+      />,
+    );
+
+    const expectScheduleDescriptions = () => {
+      for (const label of ["Starts *", "Ends *"]) {
+        const hintId = screen.getByLabelText(label).getAttribute("aria-describedby");
+        expect(hintId).toBeTruthy();
+        expect(document.getElementById(hintId ?? "")?.textContent).toBe(
+          `Browser time zone: ${browserTimeZone}`,
+        );
+      }
+    };
+    expectScheduleDescriptions();
+    fireEvent.click(screen.getByRole("button", { name: EXAMPLE_EDIT }));
+    expectScheduleDescriptions();
   });
 
   it("brings the draft validation alert into view on every invalid submission", async () => {
