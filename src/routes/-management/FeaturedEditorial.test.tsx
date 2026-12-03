@@ -116,6 +116,31 @@ it.each([
     expect(save).not.toHaveBeenCalled();
   },
 );
+it.each([
+  { direction: "down", start: 1, end: 3, names: ["second", "third", "pending"] },
+  { direction: "up", start: 3, end: 1, names: ["third", "pending", "second"] },
+])("keeps repeated moves $direction on the same choice", ({ direction, start, end, names }) => {
+  render(<FeaturedEditorial artifactKind="plugin" />);
+  fireEvent.click(screen.getByRole("button", { name: "Edit editorial choices" }));
+  for (const name of ["second", "third"]) {
+    fireEvent.click(screen.getByRole("button", { name: "Add editorial choice" }));
+    fireEvent.change(screen.getAllByLabelText("Plugin name").at(-1)!, { target: { value: name } });
+  }
+  const move = (slot: number) =>
+    screen.getByRole("button", { name: `Move slot ${slot} ${direction}` });
+  const first = move(start);
+  first.focus();
+  fireEvent.click(first);
+  expect(document.activeElement).toBe(move(2));
+  fireEvent.click(document.activeElement!);
+
+  expect(
+    screen.getAllByLabelText<HTMLInputElement>("Plugin name").map((input) => input.value),
+  ).toEqual(names);
+  expect(document.activeElement).toBe(screen.getByRole("group", { name: `Editorial slot ${end}` }));
+  expect((move(end) as HTMLButtonElement).disabled).toBe(true);
+  expect(save).not.toHaveBeenCalled();
+});
 it("focuses a readable rejection beside Save and preserves the draft for correction", async () => {
   const { promise, reject } = deferred<{ revision: number }>();
   save.mockReturnValueOnce(promise).mockResolvedValueOnce({ revision: 4 });

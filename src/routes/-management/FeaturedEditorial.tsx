@@ -25,21 +25,27 @@ export function FeaturedEditorial({
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const pendingFocusIndex = useRef<number | null>(null);
-  const pluginNameInputs = useRef<Array<HTMLInputElement | null>>([]);
+  const pendingFocus = useRef<{
+    index: number;
+    control: "pluginName" | "moveUp" | "moveDown";
+  } | null>(null);
+  const slotRows = useRef<Array<HTMLFieldSetElement | null>>([]);
   const addChoiceRef = useRef<HTMLButtonElement>(null);
   const saveErrorRef = useRef<HTMLDivElement>(null);
   const saveControlsRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    const index = pendingFocusIndex.current;
-    if (index === null) return;
-    pendingFocusIndex.current = null;
-    if (!draft) return;
-    // Focus the chosen slot after its input is mounted and its value is committed.
-    const lastIndex = draft.items.length - 1;
-    const target =
-      lastIndex < 0 ? addChoiceRef.current : pluginNameInputs.current[Math.min(index, lastIndex)];
-    target?.focus();
+    const next = pendingFocus.current;
+    if (!next || !draft) return;
+    pendingFocus.current = null;
+    const row = slotRows.current[Math.min(next.index, draft.items.length - 1)];
+    if (!row) {
+      addChoiceRef.current?.focus();
+      return;
+    }
+    const control = row.elements.namedItem(next.control);
+    // At an end, the same move is disabled. Focus the slot so Enter cannot undo the move.
+    if (control instanceof HTMLButtonElement && control.disabled) row.focus();
+    else if (control instanceof HTMLElement) control.focus();
   }, [draft]);
   useEffect(() => {
     if (!error) return;
@@ -65,6 +71,10 @@ export function FeaturedEditorial({
     );
   }
   function move(index: number, direction: -1 | 1) {
+    pendingFocus.current = {
+      index: index + direction,
+      control: direction === -1 ? "moveUp" : "moveDown",
+    };
     setDraft((current) => {
       if (!current) return null;
       const items = [...current.items];
@@ -178,14 +188,19 @@ export function FeaturedEditorial({
           <ol className="featured-editorial-list">
             {draft.items.map((item, index) => (
               <li key={index}>
-                <fieldset disabled={saving} className="featured-editorial-row">
+                <fieldset
+                  ref={(row) => {
+                    slotRows.current[index] = row;
+                  }}
+                  tabIndex={-1}
+                  disabled={saving}
+                  className="featured-editorial-row"
+                >
                   <legend>Editorial slot {index + 1}</legend>
                   <label>
                     Plugin name
                     <input
-                      ref={(input) => {
-                        pluginNameInputs.current[index] = input;
-                      }}
+                      name="pluginName"
                       required
                       maxLength={200}
                       value={item.name}
@@ -217,6 +232,7 @@ export function FeaturedEditorial({
                     <Button
                       type="button"
                       variant="outline"
+                      name="moveUp"
                       disabled={index === 0}
                       onClick={() => move(index, -1)}
                       aria-label={`Move slot ${index + 1} up`}
@@ -226,6 +242,7 @@ export function FeaturedEditorial({
                     <Button
                       type="button"
                       variant="outline"
+                      name="moveDown"
                       disabled={index === draft.items.length - 1}
                       onClick={() => move(index, 1)}
                       aria-label={`Move slot ${index + 1} down`}
@@ -236,7 +253,7 @@ export function FeaturedEditorial({
                       type="button"
                       variant="outline"
                       onClick={() => {
-                        pendingFocusIndex.current = index;
+                        pendingFocus.current = { index, control: "pluginName" };
                         setDraft(
                           (current) =>
                             current && {
@@ -269,7 +286,7 @@ export function FeaturedEditorial({
                 disabled={saving}
                 onClick={() => {
                   // The new input is before Add in tab order, and Add disappears at the limit.
-                  pendingFocusIndex.current = draft.items.length;
+                  pendingFocus.current = { index: draft.items.length, control: "pluginName" };
                   setDraft(
                     (current) =>
                       current && {
