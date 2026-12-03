@@ -314,7 +314,16 @@ export function DuplicatesPage({
         {duplicateCandidates
           ? duplicateCandidates.map((entry) => {
               const candidate = getSkillReference(entry);
-              const result = feedback.get(entry.skill._id);
+              // Publishing an ordinary fork also sets canonicalSkillId; it is not a duplicate decision.
+              const { canonicalSkillId, forkOf } = entry.skill;
+              const savedOriginalId =
+                forkOf?.kind === "fork" ? undefined : (canonicalSkillId ?? forkOf?.skillId);
+              const attempt = feedback.get(entry.skill._id);
+              // The live queue may confirm a different moderator saved the target of a failed attempt.
+              const result =
+                attempt?.state === "failed" && attempt.originalId === savedOriginalId
+                  ? undefined
+                  : attempt;
               const pending = result?.state === "pending";
               const statusId = `${feedbackPrefix}-${entry.skill._id}-status`;
               const errorId = `${feedbackPrefix}-${entry.skill._id}-error`;
@@ -340,6 +349,7 @@ export function DuplicatesPage({
                     </div>
                     {entry.matches.map((match) => {
                       const original = getSkillReference(match);
+                      const isCurrentOriginal = match.skill._id === savedOriginalId;
                       const selected = result?.originalId === match.skill._id;
                       return (
                         <div key={match.skill._id} className="management-dupe-match">
@@ -352,8 +362,12 @@ export function DuplicatesPage({
                               headingRef={headingRef}
                               type="button"
                               className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
-                              aria-label={`Mark duplicate: ${candidate.label} as a duplicate of ${original.label}`}
-                              aria-disabled={pending || undefined}
+                              aria-label={
+                                isCurrentOriginal
+                                  ? `Current original: ${original.label} for ${candidate.label}`
+                                  : `Mark duplicate: ${candidate.label} as a duplicate of ${original.label}`
+                              }
+                              aria-disabled={pending || isCurrentOriginal || undefined}
                               aria-describedby={
                                 pending
                                   ? statusId
@@ -363,7 +377,8 @@ export function DuplicatesPage({
                                       : statusId
                                     : undefined
                               }
-                              onClick={() =>
+                              onClick={() => {
+                                if (isCurrentOriginal) return;
                                 void actions.mark(
                                   entry.skill._id,
                                   {
@@ -372,10 +387,10 @@ export function DuplicatesPage({
                                     originalAddress: original.address,
                                   },
                                   () => onSetDuplicate(entry.skill._id, match.skill._id),
-                                )
-                              }
+                                );
+                              }}
                             >
-                              Mark duplicate
+                              {isCurrentOriginal ? "Current original" : "Mark duplicate"}
                             </DuplicateActionButton>
                           </div>
                         </div>
