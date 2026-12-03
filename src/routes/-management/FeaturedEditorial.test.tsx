@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import { beforeEach, expect, it, vi } from "vitest";
+import { deferred } from "../../__tests__/helpers/deferred";
 import { FeaturedEditorial } from "./FeaturedEditorial";
 const { save, current } = vi.hoisted(() => ({ save: vi.fn(), current: { revision: 3 } }));
 const editorial = [
@@ -96,9 +97,8 @@ it.each([
   },
 );
 it("focuses a readable rejection beside Save and preserves the draft for correction", async () => {
-  save
-    .mockRejectedValueOnce(new ConvexError("Use a unique plugin name in each slot."))
-    .mockResolvedValueOnce({ revision: 4 });
+  const { promise, reject } = deferred<{ revision: number }>();
+  save.mockReturnValueOnce(promise).mockResolvedValueOnce({ revision: 4 });
   render(<FeaturedEditorial artifactKind="plugin" />);
   fireEvent.click(screen.getByRole("button", { name: "Edit editorial choices" }));
   const name = screen.getByLabelText<HTMLInputElement>("Plugin name");
@@ -109,7 +109,9 @@ it("focuses a readable rejection beside Save and preserves the draft for correct
   fireEvent.change(reason, { target: { value: revisedReason } });
   fireEvent.click(submit);
 
-  const alert = await screen.findByRole("alert");
+  // Flush the rejection and its focus effect before reading the alert.
+  await act(async () => reject(new ConvexError("Use a unique plugin name in each slot.")));
+  const alert = screen.getByRole("alert");
   expect(alert.textContent).toBe(
     "Could not save editorial choices. Use a unique plugin name in each slot.",
   );
