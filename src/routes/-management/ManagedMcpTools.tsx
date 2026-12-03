@@ -39,7 +39,7 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
   const getDefinition = useAction(api.managedMcp.getDefinition);
   const unpublish = useAction(api.managedMcp.unpublish);
   const [editor, setEditor] = useState<{ definition?: ManagedMcpDefinition } | null>(null);
-  const [confirmUnpublish, setConfirmUnpublish] = useState(false);
+  const [unpublishTarget, setUnpublishTarget] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [publication, setPublication] = useState<PublicationReceipt | null>(null);
@@ -52,6 +52,8 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
   const unpublishDialogRef = useRef<HTMLDivElement>(null);
   const unpublishErrorRef = useRef<HTMLParagraphElement>(null);
   const id = packageName?.startsWith("@openclaw/") ? packageName.slice("@openclaw/".length) : null;
+  // Invalidate immediately on navigation, including while the new selection is being verified.
+  const confirmUnpublish = unpublishTarget !== null && unpublishTarget === id && managedId === id;
 
   useEffect(() => {
     let current = true;
@@ -71,6 +73,10 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
       current = false;
     };
   }, [getDefinition, id]);
+
+  useEffect(() => {
+    setUnpublishTarget((target) => (target === id ? target : null));
+  }, [id]);
 
   useEffect(() => {
     if (!confirmUnpublish || !error) return;
@@ -99,12 +105,12 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
   }
 
   async function remove() {
-    if (!id || managedId !== id) return;
+    if (!unpublishTarget || !confirmUnpublish || busy) return;
     setBusy(true);
     setError("");
     try {
-      await unpublish({ id });
-      setConfirmUnpublish(false);
+      await unpublish({ id: unpublishTarget });
+      setUnpublishTarget(null);
       setPublication(null);
       setStatus("Unpublished. Existing installations have not been changed.");
     } catch (caught) {
@@ -136,11 +142,14 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
         <Dialog
           open={confirmUnpublish}
           onOpenChange={(open) => {
-            if (open) {
-              unpublishOpenerRef.current = unpublishTriggerRef.current;
-              setError("");
+            if (!open) {
+              setUnpublishTarget(null);
+              return;
             }
-            setConfirmUnpublish(open);
+            if (!id || managedId !== id || busy) return;
+            unpublishOpenerRef.current = unpublishTriggerRef.current;
+            setError("");
+            setUnpublishTarget(id);
           }}
         >
           {id && managedId === id ? (
@@ -168,7 +177,9 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
             }}
           >
             <DialogHeader>
-              <DialogTitle>Unpublish {packageName}?</DialogTitle>
+              <DialogTitle>
+                Unpublish {unpublishTarget ? `@openclaw/${unpublishTarget}` : "integration"}?
+              </DialogTitle>
               <DialogDescription>
                 This stops new availability through ClawHub. It does not remove or change existing
                 installations.
@@ -183,11 +194,11 @@ export function ManagedMcpTools({ packageName }: { packageName?: string }) {
               <Button
                 ref={cancelUnpublishRef}
                 variant="outline"
-                onClick={() => setConfirmUnpublish(false)}
+                onClick={() => setUnpublishTarget(null)}
               >
                 Cancel
               </Button>
-              <Button disabled={busy} onClick={() => void remove()}>
+              <Button disabled={busy || !confirmUnpublish} onClick={() => void remove()}>
                 {busy ? "Unpublishing…" : "Unpublish"}
               </Button>
             </div>

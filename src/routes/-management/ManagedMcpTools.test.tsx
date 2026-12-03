@@ -117,19 +117,27 @@ describe("ManagedMcpTools", () => {
     },
   );
 
-  it("returns focus to Add rather than another integration's replacement launcher", async () => {
+  it("dismisses the confirmation when selection changes and requires a fresh open", async () => {
     const replacement = deferred<ManagedMcpDefinition>();
-    getDefinition.mockResolvedValueOnce(definition).mockReturnValueOnce(replacement.promise);
+    const other = { ...definition, id: "other-managed" };
+    getDefinition
+      .mockResolvedValueOnce(definition)
+      .mockReturnValueOnce(replacement.promise)
+      .mockResolvedValueOnce(definition)
+      .mockResolvedValueOnce(other);
     const page = render(<ManagedMcpTools packageName="@openclaw/deepwiki" />);
     const original = await screen.findByRole("button", { name: "Unpublish MCP integration" });
     fireEvent.click(original);
+    const originalDialog = screen.getByRole("dialog", { name: "Unpublish @openclaw/deepwiki?" });
+    expect(document.activeElement).toBe(
+      within(originalDialog).getByRole("button", { name: "Cancel" }),
+    );
 
     page.rerender(<ManagedMcpTools packageName="@openclaw/other-managed" />);
     expect(original.isConnected).toBe(false);
-    await act(async () => replacement.resolve({ ...definition, id: "other-managed" }));
-    const dialog = screen.getByRole("dialog");
-    fireEvent.keyDown(within(dialog).getByRole("button", { name: "Cancel" }), { key: "Escape" });
-
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Unpublish" })).toBeNull();
+    await act(async () => replacement.resolve(other));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("button", { name: "Unpublish MCP integration" })).not.toBe(original);
     await waitFor(() => {
@@ -137,6 +145,21 @@ describe("ManagedMcpTools", () => {
         screen.getByRole("button", { name: "Add MCP integration" }),
       );
     });
+
+    // Returning to the original package without reopening in between must not revive the prompt.
+    page.rerender(<ManagedMcpTools packageName="@openclaw/deepwiki" />);
+    await screen.findByRole("button", { name: "Unpublish MCP integration" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    page.rerender(<ManagedMcpTools packageName="@openclaw/other-managed" />);
+    const nextLauncher = await screen.findByRole("button", { name: "Unpublish MCP integration" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(nextLauncher);
+    const newDialog = screen.getByRole("dialog", { name: "Unpublish @openclaw/other-managed?" });
+    const cancel = within(newDialog).getByRole("button", { name: "Cancel" });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.click(cancel);
+    await waitFor(() => expect(document.activeElement).toBe(nextLauncher));
     expect(unpublish).not.toHaveBeenCalled();
   });
 
