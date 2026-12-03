@@ -295,6 +295,11 @@ export function SkillsPage({
               canonicalSlug !== "" &&
               canonicalSlug.toLowerCase() !== currentDuplicateSlug?.toLowerCase();
             const ownerUserId = skill.ownerUserId ?? null;
+            // A new search can remove the draft recipient from the picker.
+            const visibleOwnerId = ownerOptions.find(
+              (option) => option.userId === selectedOwner,
+            )?.userId;
+            const transferTarget = visibleOwnerId !== ownerUserId ? visibleOwnerId : undefined;
             const ownerHandle = owner?.handle ?? owner?.displayName ?? "user";
             const ownerRecord = ownerUsers.find((user) => user._id === ownerUserId);
             const isOwnerAdmin = ownerRecord?.role === "admin";
@@ -455,7 +460,7 @@ export function SkillsPage({
                         <label className="management-control management-control-stack">
                           <span className="mono">owner</span>
                           <Select
-                            value={selectedOwner}
+                            value={visibleOwnerId ?? ""}
                             disabled={Boolean(changeOwnerBusy)}
                             onValueChange={(value) => {
                               const option = ownerOptions.find(
@@ -465,7 +470,7 @@ export function SkillsPage({
                             }}
                           >
                             <SelectTrigger className="management-field">
-                              <SelectValue />
+                              <SelectValue placeholder="Select an owner" />
                             </SelectTrigger>
                             <SelectContent>
                               {ownerOptions.map((user) => (
@@ -481,20 +486,16 @@ export function SkillsPage({
                           <Button
                             className="management-action-btn"
                             type="button"
-                            disabled={
-                              !selectedOwner ||
-                              selectedOwner === ownerUserId ||
-                              Boolean(changeOwnerBusy)
-                            }
+                            disabled={!transferTarget || Boolean(changeOwnerBusy)}
                             aria-busy={Boolean(changeOwnerBusy)}
                             aria-describedby={describedBy("owner")}
                             onClick={() => {
-                              if (!selectedOwner || selectedOwner === ownerUserId) return;
+                              if (!transferTarget) return;
                               void runAction(
                                 "owner",
                                 "Changing owner…",
                                 "Skill owner changed.",
-                                () => onChangeOwner(skill._id, selectedOwner),
+                                () => onChangeOwner(skill._id, transferTarget),
                               );
                             }}
                           >
