@@ -115,11 +115,13 @@ export function PluginsPage({
                   <div className="management-sublist">
                     <div className="management-report-item">
                       <span className="management-report-meta">Package name</span>
-                      <span className="mono">{plugin.name}</span>
+                      <span className="mono wrap-anywhere">{plugin.name}</span>
                     </div>
                     <div className="management-report-item">
                       <span className="management-report-meta">Summary</span>
-                      <span>{plugin.summary ?? "No summary provided."}</span>
+                      <span className="wrap-anywhere">
+                        {plugin.summary ?? "No summary provided."}
+                      </span>
                     </div>
                     <div className="management-report-item">
                       <span className="management-report-meta">Featured state</span>
