@@ -1,5 +1,5 @@
 import { ConvexError } from "convex/values";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Badge } from "../../components/ui/badge";
@@ -197,7 +197,46 @@ export function PromotionsPage({
   const formErrorRef = useRef<HTMLDivElement>(null);
   const [formError, setFormError] = useState<PromotionFormError | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [pageRequest, setPageRequest] = useState<
+    { after: PromotionEntry["_id"] | null } | "complete" | null
+  >(null);
+  const loadMoreRef = useRef<HTMLButtonElement>(null);
+  const paginationStatusRef = useRef<HTMLParagraphElement>(null);
+  const nextPromotionRef = useRef<HTMLHeadingElement>(null);
+  const previousPageStatus = useRef(pageStatus);
+  const promotionCount = promotions?.length ?? 0;
+  const pendingRequest = pageRequest === "complete" ? null : pageRequest;
+  const previousLastId = pendingRequest?.after;
+  // Anchor to the previous last row even if a new draft arrives at the top while loading.
+  const boundaryIndex = previousLastId
+    ? promotions?.findIndex((promotion) => promotion._id === previousLastId)
+    : undefined;
+  const nextPromotionId =
+    previousLastId === null
+      ? promotions?.[0]?._id
+      : boundaryIndex !== undefined && boundaryIndex >= 0
+        ? promotions?.[boundaryIndex + 1]?._id
+        : undefined;
+  const canLoadMore = pageStatus === "CanLoadMore" && !pendingRequest;
+  const loadingMore =
+    pageStatus === "LoadingMore" || (pageStatus === "CanLoadMore" && !!pendingRequest);
   const now = Date.now();
+
+  useLayoutEffect(() => {
+    const wasLoadingMore = previousPageStatus.current === "LoadingMore";
+    previousPageStatus.current = pageStatus;
+    if (!pendingRequest || (pageStatus !== "Exhausted" && pageStatus !== "CanLoadMore")) return;
+    if (pageStatus === "CanLoadMore" && !wasLoadingMore && !nextPromotionId) return;
+
+    const button = loadMoreRef.current;
+    // The pager stays mounted for this handoff, so do not reclaim focus if the user moved on.
+    if (button && button.ownerDocument.activeElement === button) {
+      const target = nextPromotionRef.current ?? paginationStatusRef.current;
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: "nearest" });
+    }
+    setPageRequest("complete");
+  }, [nextPromotionId, pendingRequest, pageStatus]);
 
   useEffect(() => {
     const heading = editorHeadingRef.current;
@@ -285,7 +324,13 @@ export function PromotionsPage({
           promotions.map((promotion) => (
             <div key={promotion._id} className="management-item">
               <div className="management-item-main">
-                <strong>{promotion.title}</strong>
+                <h3
+                  ref={promotion._id === nextPromotionId ? nextPromotionRef : undefined}
+                  tabIndex={-1}
+                  className="m-0 w-fit text-inherit font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--oc-focus-ring)]"
+                >
+                  {promotion.title}
+                </h3>
                 <div className="section-subtitle m-0">
                   {promotion.slug}
                   {promotion.sponsor ? ` · ${promotion.sponsor}` : ""}
@@ -342,16 +387,33 @@ export function PromotionsPage({
           ))
         )}
       </div>
-      {onLoadMore && (pageStatus === "CanLoadMore" || pageStatus === "LoadingMore") ? (
-        <div className="mt-3 flex justify-end">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={pageStatus === "LoadingMore"}
-            onClick={onLoadMore}
+      {onLoadMore && promotions && (canLoadMore || loadingMore || pageRequest) ? (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <p
+            ref={paginationStatusRef}
+            role="status"
+            tabIndex={-1}
+            className="section-subtitle m-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--oc-focus-ring)]"
           >
-            {pageStatus === "LoadingMore" ? "Loading..." : "Load more"}
-          </Button>
+            {promotionCount} {promotionCount === 1 ? "promotion" : "promotions"} shown.
+            {pageStatus === "Exhausted" ? " No more promotions." : ""}
+          </p>
+          {canLoadMore || loadingMore || pendingRequest ? (
+            <Button
+              ref={loadMoreRef}
+              type="button"
+              variant="outline"
+              aria-disabled={!canLoadMore || undefined}
+              className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+              onClick={() => {
+                if (!canLoadMore) return;
+                setPageRequest({ after: promotions.at(-1)?._id ?? null });
+                onLoadMore();
+              }}
+            >
+              {loadingMore ? "Loading…" : "Load more"}
+            </Button>
+          ) : null}
         </div>
       ) : null}
 
