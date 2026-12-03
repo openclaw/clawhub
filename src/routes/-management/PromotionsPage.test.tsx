@@ -141,7 +141,12 @@ describe("PromotionsPage", () => {
         vi.advanceTimersByTime(2_147_483_647);
       });
       expect(screen.getByText("active (starts soon)")).toBeTruthy();
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(screen.getByText("active")).toBeTruthy();
       rerender(<PromotionsPage promotions={[row(Date.now() + 25)]} {...handlers} />);
+      expect(screen.getByText("active (starts soon)")).toBeTruthy();
       act(() => {
         vi.advanceTimersByTime(25);
       });
