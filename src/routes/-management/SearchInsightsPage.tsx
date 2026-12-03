@@ -25,6 +25,8 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
   const [window, setWindow] = useState<7 | 30>(7);
   const [view, setView] = useState("all");
   const [refresh, setRefresh] = useState(0);
+  const [readAttempt, setReadAttempt] = useState(0);
+  const [failedReadId, setFailedReadId] = useState<string | null>(null);
   const [loadedReport, setReport] = useState<SearchInsightReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [job, setJob] = useState<(SearchReportStatus & { requestKey: string }) | null>(null);
@@ -71,6 +73,7 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
     setReport(null);
     setIntelligence(null);
     setError(null);
+    setFailedReadId(null);
     setJob(null);
     setNow(Date.now());
     const previous = lastRequest.current;
@@ -105,6 +108,7 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
     void getReport({ reportId })
       .then((value) => {
         if (!active) return;
+        setFailedReadId(null);
         if (value.status !== "ready") {
           setError(reportFailure(value.status, value.failureCode, source));
           return;
@@ -115,16 +119,18 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
         } else setReport(value.report);
       })
       .catch(() => {
-        if (active) setError("The completed report could not be loaded. Refresh to retry.");
+        if (active) setFailedReadId(reportId);
       });
     return () => {
       // Changing filters stops this view from consuming a shared generation;
       // it does not cancel work another staff member may be waiting for.
       active = false;
     };
-  }, [getReport, reportId, phase, source]);
+  }, [getReport, reportId, phase, source, readAttempt]);
+  const retryRead = phase === "ready" && failedReadId === reportId;
   const failure =
     error ??
+    (retryRead ? "The report is ready, but it could not be loaded." : null) ??
     (currentJob && status === null
       ? "This report is no longer available. Refresh to generate a new report."
       : null) ??
@@ -159,11 +165,16 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
           onClick={() => {
             // Keep the button focusable, but don't admit another refresh while loading.
             if (loading) return;
+            if (retryRead) {
+              setFailedReadId(null);
+              setReadAttempt((attempt) => attempt + 1);
+              return;
+            }
             if (status === null) lastRequest.current = null;
             setRefresh(refresh + 1);
           }}
         >
-          Refresh
+          {retryRead ? "Retry loading report" : "Refresh"}
         </Button>
       </header>
       <div className="search-insights-controls">
