@@ -105,7 +105,7 @@ export function ReportsPage({
                             <ReportTimestamp value={report.createdAt} />
                             {report.reporterHandle ? ` · @${report.reporterHandle}` : ""}
                           </span>
-                          <span className="wrap-anywhere">{report.reason}</span>
+                          <span className="whitespace-pre-line wrap-anywhere">{report.reason}</span>
                         </div>
                       ))}
                     </div>
