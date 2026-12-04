@@ -61,7 +61,7 @@
         "resend": "6.41.0",
         "saxes": "6.0.0",
         "semver": "7.8.6",
-        "sharp": "0.35.6",
+        "sharp": "0.35.5",
         "shiki": "4.6.0",
         "sonner": "2.0.8",
         "tailwind-merge": "3.7.2",
