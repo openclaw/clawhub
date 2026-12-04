@@ -684,6 +684,11 @@ See also: [acceptable-usage.md](./acceptable-usage.md) for the marketplace polic
 - ClawScan verdicts come from a GitHub Actions Codex worker, not a single
   hosted LLM call. Codex reviews the materialized artifact workspace with
   SkillSpector and A.I.G evidence as context.
+- Before extracting a package tarball, the worker checks that its non-root
+  owner can list and traverse every archived directory. If not, workspace
+  preparation fails before any scanner starts. The worker does not change
+  permissions or skip the directory to produce a partial scan. This failure
+  is not a scanner verdict; it does not change container cleanup requirements.
 - Workers preserve explicitly configured model and reasoning settings through
   restricted scanner subprocess environments. Workflow defaults and pinned
   scanner versions define the active policy; forwarding optional settings

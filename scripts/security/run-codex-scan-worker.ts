@@ -920,8 +920,13 @@ export async function writeArtifactWorkspace(job: ClaimedJob, workspace: string)
       cwd: workspace,
       timeoutMs: 60_000,
     });
-    if (verboseListing.stdout.split("\n").some((line) => /^[lh]/.test(line))) {
-      throw new Error("Refusing to extract tarball containing links");
+    for (const entry of verboseListing.stdout.split("\n")) {
+      if (/^[lh]/.test(entry)) throw new Error("Refusing to extract tarball containing links");
+      // The non-root worker owns the extracted tree and must both list and traverse directories.
+      // In tar's symbolic mode, lowercase 's' includes owner execute; uppercase 'S' does not.
+      if (entry.startsWith("d") && !(entry[1] === "r" && (entry[3] === "x" || entry[3] === "s"))) {
+        throw new Error("Cannot inspect tarball: directory permissions prevent worker access");
+      }
     }
     await runCommand("tar", ["-xzf", tarballPath, "-C", join(workspace, "artifact")], {
       cwd: workspace,
