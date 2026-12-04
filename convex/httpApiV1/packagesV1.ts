@@ -103,6 +103,11 @@ import { toPackageReleaseSecurityResponse } from "../lib/packageReleaseSecurityR
 import { getPackageDownloadSecurityBlock } from "../lib/packageSecurity";
 import { readInitialPublicPluginPage } from "../lib/pluginBrowseRead";
 import { getPluginBrowseSnapshotKind } from "../lib/pluginBrowseSnapshot";
+import {
+  PLUGIN_CONNECTORS,
+  searchPluginConnections,
+  type PluginConnector,
+} from "../lib/pluginConnections";
 import { getPluginDiscoveryCategories } from "../lib/pluginDiscovery";
 import type { PublicPublisher } from "../lib/public";
 import {
@@ -3558,7 +3563,7 @@ async function searchPackages(
   options?: {
     includeSkills?: boolean;
     pluginFamilies?: Array<"code-plugin" | "bundle-plugin">;
-    recordPluginSearch?: boolean;
+    pluginConnectors?: readonly PluginConnector[];
   },
 ) {
   const rate = await applyRateLimit(ctx, request, "read");
@@ -3567,6 +3572,9 @@ async function searchPackages(
   const url = new URL(request.url);
   const viewerUserId = await getOptionalViewerUserIdForRequest(ctx, request);
   const queryText = url.searchParams.get("q")?.trim() ?? "";
+  if (options?.pluginConnectors && !url.searchParams.has("q")) {
+    return json({ results: [], connections: [], connectionsIncomplete: false }, 200, rate.headers);
+  }
   if (!queryText) return text("Missing q query parameter", 400, rate.headers);
   const limit = Math.max(1, Math.min(toOptionalNumber(url.searchParams.get("limit")) ?? 20, 100));
   const familyParam = parseEnumQueryParam(url.searchParams, "family", PACKAGE_FAMILY_VALUES);
@@ -3618,6 +3626,9 @@ async function searchPackages(
     return text("createdAfter is only supported for plugin package endpoints", 400, rate.headers);
   }
 
+  const connections = options?.pluginConnectors
+    ? searchPluginConnections(ctx, request, queryText, options.pluginConnectors)
+    : undefined;
   let results: CatalogSearchEntry[];
   if (family === "skill") {
     results = await runQueryRef<CatalogSearchEntry[]>(
@@ -3717,7 +3728,7 @@ async function searchPackages(
   }
   const publicResults = results.map(toPublicCatalogSearchEntry);
   if (
-    options?.recordPluginSearch &&
+    options?.pluginConnectors &&
     !request.signal.aborted &&
     (!family || family === "code-plugin" || family === "bundle-plugin")
   ) {
@@ -3736,7 +3747,7 @@ async function searchPackages(
       officialResults: publicResults.map((entry) => entry.package.isOfficial === true),
     });
   }
-  return json({ results: publicResults }, 200, rate.headers);
+  return json({ results: publicResults, ...(await connections) }, 200, rate.headers);
 }
 
 export async function packagesGetRouterV1Handler(ctx: ActionCtx, request: Request) {
@@ -4563,14 +4574,21 @@ export async function npmMirrorGetHandler(ctx: ActionCtx, request: Request) {
   );
 }
 
-export async function pluginsGetRouterV1Handler(ctx: ActionCtx, request: Request) {
+export async function pluginsGetRouterV1Handler(
+  ctx: ActionCtx,
+  request: Request,
+  connectors: readonly PluginConnector[] = PLUGIN_CONNECTORS,
+) {
   const segments = getPathSegments(request, "/api/v1/plugins/");
   if (segments.length === 0) return text("Not found", 404);
-  if (segments[0] === "search" && new URL(request.url).searchParams.has("q")) {
+  if (
+    segments[0] === "search" &&
+    (segments.length === 1 || new URL(request.url).searchParams.has("q"))
+  ) {
     return await searchPackages(ctx, request, {
       includeSkills: false,
       pluginFamilies: ["code-plugin", "bundle-plugin"],
-      recordPluginSearch: true,
+      pluginConnectors: connectors,
     });
   }
   return text("Not found", 404);
