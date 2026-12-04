@@ -23,19 +23,6 @@ import { MarkdownPreview } from "./MarkdownPreview";
 import { stripFrontmatter } from "./skillDetailUtils";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "./ui/dialog";
 
-// Match the catalog's 2,048 character plain-text preview. Expansion uses the actual file.
-function excerpt(markdown: string) {
-  return markdown
-    .replace(/\x60{3}[\s\S]*?\x60{3}/g, " ")
-    .replace(/!?\[([^\]\n]*)\]\([^\s)]+\)/g, "$1")
-    .replace(/^[\t ]{0,3}(?:(?:>[\t ]*)+|(?:#{1,6}|[-+*]|\d+[.)])\s+)/gm, "")
-    .replace(/(\*\*|__|~~)(.+?)\1/g, "$2")
-    .replace(/\x60([^\x60]+)\x60/g, "$1")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 2048);
-}
-
 export function TemplatePersonality({ markdown }: { markdown: string }) {
   const [expanded, setExpanded] = useState(false);
   const [overflowing, setOverflowing] = useState(false);
@@ -44,7 +31,7 @@ export function TemplatePersonality({ markdown }: { markdown: string }) {
   useEffect(() => {
     const element = body.current;
     if (!element || expanded) return undefined;
-    // CSS caps the excerpt before hydration; measurement only controls its fade.
+    // CSS clamps the rendered document before hydration; measure to show the fade and toggle.
     const measure = () => setOverflowing(element.scrollHeight > element.clientHeight);
     measure();
     const observer = new ResizeObserver(measure);
@@ -75,29 +62,20 @@ export function TemplatePersonality({ markdown }: { markdown: string }) {
           data-expanded={expanded}
           data-overflowing={overflowing}
         >
-          {expanded ? (
-            <MarkdownPreview className="template-catalog-document">{markdown}</MarkdownPreview>
-          ) : (
-            <p>{excerpt(markdown)}</p>
-          )}
+          <MarkdownPreview className="template-catalog-document">{markdown}</MarkdownPreview>
         </div>
-        <button
-          className="template-catalog-toggle"
-          type="button"
-          aria-expanded={expanded}
-          aria-controls={id}
-          onClick={() => setExpanded(!expanded)}
-        >
-          {expanded ? (
-            <>
-              Show less <ChevronUp />
-            </>
-          ) : (
-            <>
-              Show more <ChevronDown />
-            </>
-          )}
-        </button>
+        {(expanded || overflowing) && (
+          <button
+            className="template-catalog-toggle"
+            type="button"
+            aria-expanded={expanded}
+            aria-controls={id}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded ? "Show less" : "Show more"}
+            {expanded ? <ChevronUp /> : <ChevronDown />}
+          </button>
+        )}
       </div>
     </section>
   );

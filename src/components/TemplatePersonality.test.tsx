@@ -12,11 +12,11 @@ it("caps the collapsed SOUL.md before any effect or resize measurement", () => {
   document.body.append(root);
   try {
     root.innerHTML = renderToString(
-      <TemplatePersonality markdown={"A long personality. ".repeat(120)} />,
+      <TemplatePersonality markdown={"# Purpose\n\n- **Verify** the API contract."} />,
     );
-    const toggle = root.querySelector<HTMLButtonElement>(".template-catalog-toggle")!;
-    const preview = document.getElementById(toggle.getAttribute("aria-controls")!)!;
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    const preview = root.querySelector('.template-catalog-well-body[data-expanded="false"]')!;
+    expect(preview.querySelector("h1")?.textContent).toBe("Purpose");
+    expect(preview.querySelector("ul li strong")?.textContent).toBe("Verify");
     expect(getComputedStyle(preview).maxHeight).toBe("96px");
     expect(getComputedStyle(preview).overflow).toBe("hidden");
   } finally {

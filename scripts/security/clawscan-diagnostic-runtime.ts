@@ -39,6 +39,13 @@ const LOCK_SHA256_BY_SOURCE = new Map([
   [ORIGINAL038_SOURCE, "f4bfc4c3d226c4be309e01b7c5043ca34c53a40975a1ba39cae4c0463c98fb7f"],
 ]);
 const hash = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
+// Production test-tool locks may advance; the fixed-original contract
+// (judge-original-038-runtime.json) qualified these exact inventories. Stage the
+// frozen copies under the installer's canonical names so that replay stays exact.
+const FIXED_ORIGINAL_TEST_TOOLS = new Map([
+  ["aig-test-requirements.txt", "fixtures/judge-original-038-aig-test-tools.txt"],
+  ["skillspector-test-requirements.txt", "fixtures/judge-original-038-skillspector-test-tools.txt"],
+]);
 
 export function validateOriginalScannerBounds(
   state: string,
@@ -141,7 +148,10 @@ export async function installOriginalRuntime(
     "skillspector-test-requirements.txt",
     "test_skillspector_serialization.py",
   ])
-    await copyFile(new URL(file, import.meta.url), join(installer, file));
+    await copyFile(
+      new URL((fixed038 && FIXED_ORIGINAL_TEST_TOOLS.get(file)) || file, import.meta.url),
+      join(installer, file),
+    );
   await writeFile(join(installer, "clawscan-source-commit.txt"), `${pin}\n`, { mode: 0o600 });
   const installEnv = {
     ...env,

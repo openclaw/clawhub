@@ -4,11 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { runWorkerCommand } from "../lib/runWorkerCommand";
+import { ORIGINAL038_SOURCE } from "./clawscan-diagnostic-fixed038";
 import {
   installOriginalRuntime,
   validateOriginalProfile,
   validateOriginalScannerBounds,
 } from "./clawscan-diagnostic-runtime";
+import runtime from "./fixtures/judge-original-038-runtime.json";
 
 vi.mock("../lib/runWorkerCommand", () => ({ runWorkerCommand: vi.fn() }));
 
@@ -31,6 +33,38 @@ it("stages the complete compatibility installer bundle before executing it", asy
     });
     await expect(installOriginalRuntime(root, "e".repeat(40), false, {})).rejects.toThrow(
       "Verified private installer bundle; stop before installation",
+    );
+  } finally {
+    vi.clearAllMocks();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("stages the frozen qualified test tools for the fixed-original runtime", async () => {
+  const root = await mkdtemp(join(tmpdir(), "clawscan-diagnostic-fixed-bundle-"));
+  try {
+    vi.mocked(runWorkerCommand).mockImplementationOnce(async () => {
+      for (const kind of ["aig", "skillspector"] as const) {
+        const staged = await readFile(
+          join(root, "installer", `${kind}-test-requirements.txt`),
+          "utf8",
+        );
+        expect(staged).toBe(
+          await readFile(
+            new URL(`fixtures/judge-original-038-${kind}-test-tools.txt`, import.meta.url),
+            "utf8",
+          ),
+        );
+        // Every frozen pin must be the version recorded in the fixed-original contract.
+        const pins = [...staged.matchAll(/^([a-z0-9-]+)==(\S+) /gm)];
+        expect(pins.length).toBeGreaterThan(0);
+        const expected: Record<string, string> = runtime.expectedPackages[kind];
+        for (const [, name, version] of pins) expect(expected[name!]).toBe(version);
+      }
+      throw new Error("Verified fixed-original installer bundle; stop before installation");
+    });
+    await expect(installOriginalRuntime(root, ORIGINAL038_SOURCE, true, {}, true)).rejects.toThrow(
+      "Verified fixed-original installer bundle; stop before installation",
     );
   } finally {
     vi.clearAllMocks();
