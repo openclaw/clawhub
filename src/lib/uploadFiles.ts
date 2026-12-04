@@ -159,8 +159,7 @@ async function readArrayBuffer(file: Blob) {
   return new Response(file as BodyInit).arrayBuffer();
 }
 
-function guessContentType(path: string) {
-  void path;
+function guessContentType(_path: string) {
   return "application/octet-stream";
 }
 

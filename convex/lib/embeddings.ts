@@ -151,5 +151,6 @@ export async function generateEmbeddings(texts: string[]): Promise<number[][]> {
     }
   }
 
-  throw lastRetryableError ?? new Error("Embedding failed after retries");
+  if (lastRetryableError) throw lastRetryableError;
+  throw new Error("Embedding failed after retries");
 }

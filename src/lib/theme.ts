@@ -211,8 +211,7 @@ function resolveMode(mode: ThemeMode): ResolvedTheme {
   return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
-function resolveTheme(theme: ThemeName, mode: ThemeMode): ResolvedTheme {
-  void theme;
+function resolveTheme(_theme: ThemeName, mode: ThemeMode): ResolvedTheme {
   return resolveMode(mode);
 }
 
