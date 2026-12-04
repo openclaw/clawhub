@@ -1,8 +1,16 @@
 # ClawScan consumer runtime
 
+## Staged evidence-only judge binding
+
+PENDING: this names the [ClawScan #227](https://github.com/openclaw/clawscan/pull/227) candidate head. Replace it with the merge commit and its source tree, and record the qualification below, before this binding is used.
+
+The default host source for both workers is `ed5afeb122e69e60021530092b00507c53ed2c6e`, with source tree `4cd9e911f53efefd0328bc00bd63dc62bd6407f3`. The runtime tree is unchanged at `b2a30606b8e045254a197690a453efaf676e2b1b`, so plugins and Templates keep the immutable tools image `ghcr.io/openclaw/clawscan-runtime@sha256:72c4c360b8761d190a60d873528c9e72748cc5a32b907e8dd51d30e7ca37ab53` and the scanner tools qualified for the SkillSpector 2.13.7 binding below.
+
+Changes since that binding: [ClawScan #226](https://github.com/openclaw/clawscan/pull/226) reads SkillSpector's JSON from stdout when ClawScan's Docker sandbox is on (prepublication skill workers run with `PREPUBLICATION_CLAWSCAN_SANDBOX=off`, so they keep the file-output path), and ClawScan #227 makes the `clawhub` evidence-only judge declare a 1,000,000-character / 200,000-estimated-token input limit. Evidence over that limit is reviewed in bounded, equally confined chunks that must account for every finding item, then judged once with every item's location and review and the full text of every flagged item. Evidence that cannot be delivered completely fails the judge with a typed `judge.errorCode` and no verdict; ClawHub keeps treating any failed judge as a failed ClawScan check. The verdict prompt and schema paths are unchanged, so existing provenance checks apply. A staged run adds review model calls inside ClawScan's existing 20-minute judge budget.
+
 ## SkillSpector 2.13.7 binding
 
-The default host source for both workers is `d5c03ade5570e18d656be01a176f4fab595b3def` ([ClawScan #225](https://github.com/openclaw/clawscan/pull/225)), with source tree `ec9f95360c6de96d25fc2ea9745e4486e236d0a7` and runtime tree `b2a30606b8e045254a197690a453efaf676e2b1b`. Plugins and Templates use the matching immutable tools image `ghcr.io/openclaw/clawscan-runtime@sha256:72c4c360b8761d190a60d873528c9e72748cc5a32b907e8dd51d30e7ca37ab53`. The [native publication](https://github.com/openclaw/clawscan/actions/runs/46527933418/attempts/2) produced both platform proofs in the same attempt. These are producer checks, not a stored production scan.
+The previous default host source for both workers was `d5c03ade5570e18d656be01a176f4fab595b3def` ([ClawScan #225](https://github.com/openclaw/clawscan/pull/225)), with source tree `ec9f95360c6de96d25fc2ea9745e4486e236d0a7` and runtime tree `b2a30606b8e045254a197690a453efaf676e2b1b`. Plugins and Templates use the matching immutable tools image `ghcr.io/openclaw/clawscan-runtime@sha256:72c4c360b8761d190a60d873528c9e72748cc5a32b907e8dd51d30e7ca37ab53`. The [native publication](https://github.com/openclaw/clawscan/actions/runs/46527933418/attempts/2) produced both platform proofs in the same attempt. These are producer checks, not a stored production scan.
 
 SkillSpector leaves budget-only gaps visible as partial inspection without scoring those gaps as HIGH findings. Content-related failures and failed artifact inventory retain their findings. No historical scan is rewritten.
 
