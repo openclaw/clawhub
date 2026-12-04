@@ -401,13 +401,89 @@ async function completedSkillFixture(verdict = "benign") {
   return artifact;
 }
 
+function analyzerStatus(analyzer_id: string, status: string, planned_work: number) {
+  return {
+    analyzer_id,
+    status,
+    planned_work,
+    completed: planned_work,
+    partial: 0,
+    skipped: 0,
+    failed: 0,
+    unaccounted: 0,
+  };
+}
+
+// Synthetic report in the shape SkillSpector 2.13.7 emits when SKILL.md mentions
+// a file-like reference (for example a backticked domain) that is not uploaded.
 async function referenceCaveatFixture(verdict = "benign") {
   const artifact = await completedSkillFixture(verdict);
-  Object.assign(artifact.scanners.skillspector.raw.analysis_completeness, {
-    status: "complete_with_caveats",
-    ledger_exceptions: [{ reason_code: "reference_missing", fatal: false, path: "SKILL.md" }],
-    limitations: [],
+  const raw = artifact.scanners.skillspector.raw;
+  raw.components = [
+    { path: "SKILL.md", type: "markdown" },
+    { path: "scripts/run.py", type: "python" },
+    { path: "assets/logo.png", type: "binary" },
+  ];
+  raw.issues = [
+    { id: "fixture-finding-1", severity: "MEDIUM", description: "Controlled finding" },
+    { id: "fixture-finding-2", severity: "LOW", description: "Controlled finding" },
+  ];
+  const missingReference = (start_line: number, path: string) => ({
+    outcome: "partial",
+    phase: "reference_resolution",
+    reason_code: "reference_missing",
+    message: "Referenced file was not present in the artifact.",
+    path,
+    start_line,
+    end_line: start_line,
+    fatal: false,
   });
+  raw.analysis_completeness = {
+    execution_successful: true,
+    is_complete: true,
+    status: "complete_with_caveats",
+    total_components: 2,
+    scanned_components: 2,
+    fully_inspected_files: 2,
+    partially_inspected_files: 0,
+    entirely_uninspected_files: 0,
+    coverage_percent: 100,
+    findings_before_filtering: 3,
+    findings_after_filtering: 2,
+    ledger_exceptions: [missingReference(12, "SKILL.md"), missingReference(30, "SKILL.md")],
+    scope_exclusions: [
+      {
+        outcome: "out_of_scope",
+        phase: "static",
+        reason_code: "binary_content",
+        message: "Binary content is outside static analysis scope.",
+        path: "assets/logo.png",
+        start_line: null,
+        end_line: null,
+        fatal: false,
+        analyzers: ["behavioral_ast"],
+      },
+    ],
+    analyzer_statuses: [
+      analyzerStatus("artifact_integrity", "completed", 3),
+      analyzerStatus("behavioral_ast", "completed", 1),
+      analyzerStatus("bundled_execution_surface", "not_applicable", 0),
+      analyzerStatus("semantic_developer_intent", "completed", 2),
+    ],
+    references: [
+      {
+        source_path: "SKILL.md",
+        line: 12,
+        column: 3,
+        evidence: "`docs.example.invalid`",
+        status: "missing",
+        disposition: "caveat",
+        reference_kind: "inline_code",
+      },
+    ],
+    limitations: [],
+    dependency_inspection: { status: "not_applicable" },
+  };
   return artifact;
 }
 
@@ -532,17 +608,81 @@ describe("Scanner-report-only Codex publication consumer", () => {
     ["fatal exception", { ledger_exceptions: [{ reason_code: "reference_missing", fatal: true }] }],
     ["missing limitations", { limitations: undefined }],
     ["analyzer limitation", { limitations: ["fixture limitation"] }],
-    ["partially inspected file", { fully_inspected_files: 0, partially_inspected_files: 1 }],
-    ["entirely uninspected file", { fully_inspected_files: 0, entirely_uninspected_files: 1 }],
+    ["partially inspected file", { fully_inspected_files: 1, partially_inspected_files: 1 }],
+    ["entirely uninspected file", { fully_inspected_files: 1, entirely_uninspected_files: 1 }],
     ["unscanned component", { scanned_components: 0 }],
     ["incomplete coverage", { coverage_percent: 99 }],
     ["unknown status", { status: "completed_with_caveats" }],
+    ["not complete", { is_complete: false }],
+    ["unsuccessful accounting", { execution_successful: false }],
+    ["partial status", { status: "partial" }],
+    ["aliased completeness flag", { isComplete: false }],
+    [
+      "zero components",
+      {
+        total_components: 0,
+        scanned_components: 0,
+        fully_inspected_files: 0,
+        coverage_percent: 100,
+      },
+    ],
+    ["missing analyzer accounting", { analyzer_statuses: undefined }],
+    ["empty analyzer accounting", { analyzer_statuses: [] }],
+    [
+      "no analyzer that completed work",
+      { analyzer_statuses: [analyzerStatus("bundled_execution_surface", "not_applicable", 0)] },
+    ],
+    ["fatal scope exclusion", { scope_exclusions: [{ outcome: "out_of_scope", fatal: true }] }],
+    ["unclassified scope exclusion", { scope_exclusions: [{ outcome: "failed", fatal: false }] }],
   ] as const)("rejects a complete-with-caveats findings exit with %s", async (_, fields) => {
     const artifact = await referenceCaveatFixture();
     Object.assign(artifact.scanners.skillspector.raw.analysis_completeness, fields);
     expect(() => validateClawScanArtifactForClawHubProfile(artifact)).toThrow(
       "skillspector did not complete with execution provenance",
     );
+  });
+
+  it.each([
+    ["failed analyzer", { status: "failed", completed: 0, failed: 1 }],
+    ["degraded analyzer", { status: "degraded" }],
+    ["partially completed analyzer", { completed: 0, partial: 1 }],
+    ["skipped analyzer work", { completed: 0, skipped: 1 }],
+    ["unaccounted analyzer work", { completed: 0, unaccounted: 1 }],
+    ["analyzer missing planned work", { planned_work: 1, completed: 0 }],
+    ["analyzer missing a counter", { unaccounted: undefined }],
+    ["not-applicable analyzer with planned work", { status: "not_applicable" }],
+  ] as const)("rejects a complete-with-caveats findings exit with %s", async (_, fields) => {
+    const artifact = await referenceCaveatFixture();
+    const statuses = artifact.scanners.skillspector.raw.analysis_completeness.analyzer_statuses;
+    Object.assign(statuses[1], fields);
+    expect(() => validateClawScanArtifactForClawHubProfile(artifact)).toThrow(
+      "skillspector did not complete with execution provenance",
+    );
+  });
+
+  type ScannerMutation = (scanner: Record<string, any>) => void;
+  it.each<[string, ScannerMutation]>([
+    ["absent component inventory", (scanner) => void delete scanner.raw.components],
+    ["short component inventory", (scanner) => void scanner.raw.components.splice(1)],
+    ["crash exit", (scanner) => void (scanner.exitCode = 2)],
+    ["unrecognized process error", (scanner) => void (scanner.error = "scanner crashed")],
+    ["no findings", (scanner) => void (scanner.raw.issues = [])],
+    ["unsuccessful report", (scanner) => void (scanner.raw.execution_successful = false)],
+  ])("rejects a complete-with-caveats findings exit with %s", async (_, mutate) => {
+    const artifact = await referenceCaveatFixture();
+    mutate(artifact.scanners.skillspector);
+    expect(() => validateClawScanArtifactForClawHubProfile(artifact)).toThrow(
+      "skillspector did not complete with execution provenance",
+    );
+    expect((await runFixture(artifact, "skillVersion")).check.status).toBe("failed");
+  });
+
+  it("admits caveats without classified scope exclusions", async () => {
+    const artifact = await referenceCaveatFixture();
+    const raw = artifact.scanners.skillspector.raw;
+    raw.components.pop();
+    delete raw.analysis_completeness.scope_exclusions;
+    expect(validateClawScanArtifactForClawHubProfile(artifact).llmAnalysis.verdict).toBe("benign");
   });
 
   it.each([
