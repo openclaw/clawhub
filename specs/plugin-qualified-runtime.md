@@ -331,6 +331,14 @@ A confirmed host/child outcome does not certify container removal. Both fields
 use fixed labels from the supervisor's existing checks, never error text,
 container identifiers, or a second read of the mounted workspace.
 
+A cleanup stop still retains the host-captured native execution (exit code,
+stdout/stderr and the host-written run artifact) through the existing private
+prepublication report, bound to the exact claim and stored before the claim is
+released. The projection is a fixed failed check, not a verdict. Without it the
+custody exception skipped retention and left no record of why native ClawScan
+stopped. Retention is time-bounded, never logged, and its failure does not
+change the stop or the release.
+
 Repair validation: four cleanup/worker seam suites passed 213 tests; full unit
 coverage with serialized file execution passed 8993 tests, 5 skipped. Full
 TypeScript/build, lint and installed formatter passed. A prior parallel run
