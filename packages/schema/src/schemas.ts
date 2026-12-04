@@ -223,8 +223,8 @@ export const ClawdisSkillMetadataSchema = type({
   links: SkillLinksSchema.optional(),
 });
 // Explicit interface because ArkType's [inferred] doesn't resolve all fields for TS.
-// The _ClawdisSkillMetadataCheck below will fail to compile if this drifts from the schema.
-export type ClawdisSkillMetadata = {
+// ClawdisSkillMetadata below will fail to compile if this drifts from the schema.
+type _ClawdisSkillMetadataShape = {
   always?: boolean;
   skillKey?: string;
   primaryEnv?: string;
@@ -242,12 +242,15 @@ export type ClawdisSkillMetadata = {
   links?: SkillLinks;
 };
 type _ClawdisInferred = (typeof ClawdisSkillMetadataSchema)[inferred];
+// Must yield `false` (not `never`) on drift: `never` would satisfy `extends true` below.
 type _AssertExactKeys<A, B> = [keyof A] extends [keyof B]
   ? [keyof B] extends [keyof A]
     ? true
-    : never
-  : never;
-type _ClawdisKeysMatch = _AssertExactKeys<ClawdisSkillMetadata, _ClawdisInferred>;
+    : false
+  : false;
+type _RequireKeysMatch<Shape, KeysMatch extends true> = KeysMatch extends true ? Shape : never;
 // If this line errors, ClawdisSkillMetadata is out of sync with ClawdisSkillMetadataSchema
-const _clawdisKeysCheck: _ClawdisKeysMatch = true;
-void _clawdisKeysCheck;
+export type ClawdisSkillMetadata = _RequireKeysMatch<
+  _ClawdisSkillMetadataShape,
+  _AssertExactKeys<_ClawdisSkillMetadataShape, _ClawdisInferred>
+>;
