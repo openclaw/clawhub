@@ -705,7 +705,9 @@ describe("Template detail composition and interactions", () => {
     },
   );
 
-  it("renders an unclamped summary and swaps the personality excerpt for the full document", () => {
+  it("renders an unclamped summary and preserves personality Markdown when toggled", () => {
+    // jsdom does not lay out the document. Simulate a preview taller than its clamp.
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(240);
     renderTemplate();
     expect(screen.getByText("Summarizes releases for a new user.")).toBeTruthy();
     const personality = within(screen.getByRole("region", { name: "Personality" }));
@@ -714,10 +716,19 @@ describe("Template detail composition and interactions", () => {
     expect(document.getElementById(toggle.getAttribute("aria-controls")!)?.textContent).toContain(
       "Read the actual release notes.",
     );
+    const heading = personality.getByRole("heading", { name: "Release instructions" });
     fireEvent.click(toggle);
+    expect(personality.getByRole("heading", { name: "Release instructions" })).toBe(heading);
+    fireEvent.click(personality.getByRole("button", { name: "Show less", expanded: true }));
+    expect(personality.getByRole("heading", { name: "Release instructions" })).toBe(heading);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("does not offer to expand a personality that already fits", () => {
+    renderTemplate();
+    const personality = within(screen.getByRole("region", { name: "Personality" }));
     expect(personality.getByRole("heading", { name: "Release instructions" })).toBeTruthy();
-    fireEvent.click(personality.getByRole("button", { name: "Show less" }));
-    expect(personality.queryByRole("heading", { name: "Release instructions" })).toBeNull();
+    expect(personality.queryByRole("button", { name: "Show more" })).toBeNull();
   });
 
   it("shows Unavailable and neutral bars when a clean package has no release audit evidence", () => {

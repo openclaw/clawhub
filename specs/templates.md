@@ -90,6 +90,10 @@ again. Short descriptions have no disclosure control. Overflow is measured from
 the actual layout and rechecked on resize and font readiness, not inferred from
 character count. Route metadata and registry descriptions remain untruncated.
 
+The Personality card renders `SOUL.md` as Markdown on first paint. If the document
+overflows the preview, “Show more” reveals the rest of the same document; “Show
+less” restores the height limit without flattening its headings, lists, or links.
+
 ## Website catalog
 
 The desktop header, mobile menu, and Browse footer link to `/templates` alongside Skills and Plugins. It uses

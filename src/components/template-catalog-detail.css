@@ -91,15 +91,6 @@
 .template-catalog-well-body[data-expanded="false"][data-overflowing="true"] {
   mask-image: linear-gradient(black 62%, transparent 100%);
 }
-.template-catalog-well-body > p {
-  margin: 0;
-  max-width: 680px;
-  color: var(--detail-text);
-  font-size: 14.5px;
-  line-height: 1.65;
-  overflow-wrap: anywhere;
-  white-space: pre-line;
-}
 .template-catalog-toggle {
   display: inline-flex;
   align-items: center;
