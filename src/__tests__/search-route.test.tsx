@@ -1,6 +1,6 @@
 /* @vitest-environment jsdom */
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { ComponentType, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createEmptySearchResult } from "./helpers/unifiedSearch";
@@ -8,7 +8,7 @@ import { createEmptySearchResult } from "./helpers/unifiedSearch";
 const navigateMock = vi.fn();
 let searchMock: {
   q?: string;
-  type?: "all" | "skills" | "plugins" | "creators";
+  type?: "all" | "skills" | "plugins" | "templates" | "creators";
 } = {};
 let loaderDataMock: unknown = null;
 const useUnifiedSearchMock = vi.fn();
@@ -34,7 +34,24 @@ vi.mock("../lib/useUnifiedSearch", () => ({
 }));
 
 vi.mock("../components/PluginListItem", () => ({
-  PluginListItem: ({ item }: { item: { name: string } }) => <div>{item.name}</div>,
+  PluginListItem: ({
+    item,
+    itemKind,
+    href,
+  }: {
+    item: { name: string };
+    itemKind?: string;
+    href?: string;
+  }) =>
+    itemKind === "template" ? (
+      <a data-testid="template-result" href={href}>
+        {item.name}
+      </a>
+    ) : (
+      <div>{item.name}</div>
+    ),
+  PluginResultItems: ({ items }: { items: Array<{ name: string }> }) =>
+    items.map((item) => <div key={item.name}>{item.name}</div>),
 }));
 
 vi.mock("../components/PublisherListItem", () => ({
@@ -95,7 +112,7 @@ describe("search route", () => {
     const rendered = render(<Component />);
 
     const input = screen.getByPlaceholderText(
-      "Search skills, plugins, and creators...",
+      "Search skills, plugins, templates, and creators...",
     ) as HTMLInputElement;
     expect(input.value).toBe("first");
 
@@ -106,8 +123,11 @@ describe("search route", () => {
     rendered.rerender(<Component />);
 
     expect(
-      (screen.getByPlaceholderText("Search skills, plugins, and creators...") as HTMLInputElement)
-        .value,
+      (
+        screen.getByPlaceholderText(
+          "Search skills, plugins, templates, and creators...",
+        ) as HTMLInputElement
+      ).value,
     ).toBe("second");
   });
 
@@ -238,13 +258,13 @@ describe("search route", () => {
     render(<Component />);
 
     expect(useUnifiedSearchMock).toHaveBeenCalledWith("weather", {
-      limits: { skills: 25, plugins: 25, creators: 25 },
+      limits: { skills: 25, plugins: 25, templates: 25, creators: 25 },
     });
 
     fireEvent.click(screen.getByRole("button", { name: "Load more" }));
 
     expect(useUnifiedSearchMock).toHaveBeenCalledWith("weather", {
-      limits: { skills: 50, plugins: 50, creators: 50 },
+      limits: { skills: 50, plugins: 50, templates: 50, creators: 50 },
     });
   });
 
@@ -329,6 +349,7 @@ describe("search route", () => {
       "All",
       "Plugins",
       "Skills",
+      "Templates",
       "Creators",
     ]);
   });
@@ -471,7 +492,7 @@ describe("search route", () => {
     render(<Component />);
 
     expect(useUnifiedSearchMock).toHaveBeenLastCalledWith("hello", {
-      limits: { skills: 25, plugins: 25, creators: 25 },
+      limits: { skills: 25, plugins: 25, templates: 25, creators: 25 },
     });
   });
 
@@ -480,7 +501,7 @@ describe("search route", () => {
     loaderDataMock = {
       query: "japanese-reading-grader",
       activeType: "all",
-      limits: { skills: 25, plugins: 25, creators: 25 },
+      limits: { skills: 25, plugins: 25, templates: 25, creators: 25 },
       skillResults: [
         {
           type: "skill",
@@ -498,9 +519,11 @@ describe("search route", () => {
         },
       ],
       pluginResults: [],
+      templateResults: [],
       creatorResults: [],
       skillHasMore: false,
       pluginHasMore: false,
+      templateHasMore: false,
       creatorHasMore: false,
     };
     const route = await loadRoute();
@@ -510,7 +533,7 @@ describe("search route", () => {
 
     expect(useUnifiedSearchMock).toHaveBeenLastCalledWith("japanese-reading-grader", {
       initialData: loaderDataMock,
-      limits: { skills: 25, plugins: 25, creators: 25 },
+      limits: { skills: 25, plugins: 25, templates: 25, creators: 25 },
     });
   });
 
@@ -576,6 +599,103 @@ describe("search route", () => {
     rendered.rerender(<Component />);
 
     expect(screen.getByText("Weather Creator @weather")).toBeTruthy();
+  });
+
+  it("renders Templates as their own all-results section and active tab", async () => {
+    searchMock = { q: "briefing" };
+    const template = {
+      type: "template",
+      template: {
+        name: "@maker/release-brief",
+        displayName: "Release Brief",
+        family: "template",
+        ownerHandle: "maker",
+      },
+    };
+    const orphanTemplate = {
+      type: "template",
+      template: { name: "orphan-template", displayName: "Orphan", family: "template" },
+    };
+    useUnifiedSearchMock.mockReturnValue({
+      ...createEmptySearchResult(),
+      results: [{ type: "plugin", plugin: { name: "brief-plugin" } }, template, orphanTemplate],
+      pluginResults: [{ type: "plugin", plugin: { name: "brief-plugin" } }],
+      templateResults: [template, orphanTemplate],
+      pluginCount: 1,
+      templateCount: 2,
+    });
+    const route = await loadRoute();
+    const Component = route.__config.component as ComponentType;
+
+    const rendered = render(<Component />);
+
+    const section = screen.getByRole("region", { name: "Templates" });
+    const rows = within(section).getAllByTestId("template-result");
+    // A Template without a resolvable publisher has no detail page, so it is not listed.
+    expect(rows.map((row) => row.textContent)).toEqual(["@maker/release-brief"]);
+    expect(rows[0].getAttribute("href")).toBe("/maker/templates/release-brief");
+
+    fireEvent.click(screen.getByRole("button", { name: "Templates" }));
+    expect(navigateMock).toHaveBeenCalledWith({
+      to: "/search",
+      search: { q: "briefing", type: "templates" },
+      replace: true,
+    });
+
+    searchMock = { q: "briefing", type: "templates" };
+    rendered.rerender(<Component />);
+
+    expect(screen.queryByRole("region", { name: "Templates" })).toBeNull();
+    expect(screen.getByTestId("template-result").textContent).toBe("@maker/release-brief");
+    expect(screen.queryByText("brief-plugin")).toBeNull();
+  });
+
+  it("offers more Template results and the Template catalog when none match", async () => {
+    searchMock = { q: "briefing", type: "templates" };
+    const templates = Array.from({ length: 25 }, (_, index) => ({
+      type: "template",
+      template: { name: `@maker/brief-${index}`, family: "template", ownerHandle: "maker" },
+    }));
+    useUnifiedSearchMock.mockReturnValue({
+      ...createEmptySearchResult(),
+      results: templates,
+      templateResults: templates,
+      templateCount: 25,
+      templateHasMore: true,
+    });
+    const route = await loadRoute();
+    const Component = route.__config.component as ComponentType;
+
+    const rendered = render(<Component />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(useUnifiedSearchMock).toHaveBeenCalledWith("briefing", {
+      limits: { skills: 50, plugins: 50, templates: 50, creators: 50 },
+    });
+
+    useUnifiedSearchMock.mockReturnValue(createEmptySearchResult());
+    rendered.rerender(<Component />);
+
+    expect(screen.getByText('No matches for "briefing"')).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Show all templates" }).getAttribute("href")).toBe(
+      "/templates",
+    );
+    expect(screen.queryByRole("link", { name: /Add a/ })).toBeNull();
+  });
+
+  it("reports an unavailable Template catalog instead of an empty result", async () => {
+    searchMock = { q: "briefing", type: "templates" };
+    useUnifiedSearchMock.mockReturnValue({
+      ...createEmptySearchResult(),
+      templateSearchError: true,
+    });
+    const route = await loadRoute();
+    const Component = route.__config.component as ComponentType;
+
+    render(<Component />);
+
+    expect(screen.getByRole("alert").textContent).toContain("Unable to search templates");
+    expect(screen.queryByText('No matches for "briefing"')).toBeNull();
   });
 
   it("does not render a warning-filter chip on the plugins tab", async () => {

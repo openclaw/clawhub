@@ -12323,6 +12323,7 @@ describe("httpApiV1 handlers", () => {
       "context",
       "voice",
       "web",
+      "themes",
       "computer-use",
       "media",
       "security",
@@ -12570,6 +12571,190 @@ describe("httpApiV1 handlers", () => {
       );
     },
   );
+
+  describe("plugin app connections", () => {
+    const gmail = {
+      slug: "gmail",
+      name: "Gmail",
+      logo: "https://logos.composio.dev/api/gmail",
+      category: "email",
+      toolCount: 12,
+    };
+    const calendar = { ...gmail, slug: "googlecalendar", name: "Google Calendar" };
+    const app = { slug: "gmail", name: "Gmail", iconUrl: gmail.logo };
+    const connector = {
+      id: "composio",
+      name: "Composio",
+      packageName: "@composio/composio",
+      appId: "gmail",
+    };
+    const official = {
+      score: 4,
+      package: {
+        ...makeCatalogItem("@openclaw/gmail", { family: "bundle-plugin", updatedAt: 12 }),
+        isOfficial: true,
+      },
+    };
+    const pkg = { name: connector.packageName, family: "code-plugin", isOfficial: true };
+    async function search(
+      params: string,
+      options: {
+        catalog?: () => Promise<Response>;
+        getPackage?: (name: string) => unknown;
+        results?: (typeof official)[];
+        secondConnector?: boolean;
+      } = {},
+    ) {
+      const { createComposioLookup } = await import("./lib/composioCatalog");
+      const { PLUGIN_CONNECTORS } = await import("./lib/pluginConnections");
+      const catalog = vi.fn(options.catalog ?? (async () => Response.json([gmail, calendar])));
+      const lookup = createComposioLookup(catalog);
+      const runAction = vi.fn((_ref, { key }: { key: string }) => lookup(key));
+      const getPackage = vi.fn(options.getPackage ?? (() => ({ package: pkg })));
+      const ctx = makeCtx({
+        runAction,
+        runQuery: (_ref: unknown, args: Record<string, unknown>) =>
+          typeof args.name === "string"
+            ? getPackage(args.name)
+            : args.family === "bundle-plugin"
+              ? (options.results ?? [])
+              : [],
+      });
+      const second = {
+        id: "other",
+        name: "Other",
+        packageName: "@other/connector",
+        findApp: async () => ({ app, appId: "Other_GMail" }),
+      };
+      const response = await __handlers.pluginsGetRouterV1Handler(
+        ctx,
+        new Request("https://example.com/api/v1/plugins/search" + params),
+        options.secondConnector ? [...PLUGIN_CONNECTORS, second] : undefined,
+      );
+      expect(response.status).toBe(200);
+      return { body: await response.json(), catalog, getPackage };
+    }
+
+    it("offers an official connector for an exact app even alongside an official result", async () => {
+      expect((await search("?q=gmail")).body).toEqual({
+        results: [],
+        connections: [{ app, connectors: [connector] }],
+        connectionsIncomplete: false,
+      });
+      expect((await search("?q=gmail&isOfficial=false&limit=1")).body.connections).toEqual([
+        { app, connectors: [connector] },
+      ]);
+      const { body } = await search("?q=gmail&isOfficial=true&limit=1", { results: [official] });
+      expect(body).toEqual({
+        results: [official],
+        connections: [{ app, connectors: [connector] }],
+        connectionsIncomplete: false,
+      });
+    });
+
+    it.each(["calendar", "email", "google", "gmai", "mail", "google calendar gmail"])(
+      "does not suggest a connection for %s",
+      async (query) => {
+        expect((await search("?q=" + encodeURIComponent(query))).body).toEqual({
+          results: [],
+          connections: [],
+          connectionsIncomplete: false,
+        });
+      },
+    );
+
+    it.each([
+      "install the gCal plugin for my app",
+      "CONNECT google_CALENDAR integrations",
+      "google-calendar connection",
+    ])("matches the exact normalized app or alias: %s", async (query) => {
+      const { body } = await search("?q=" + encodeURIComponent(query));
+      expect(body.connections).toEqual([
+        {
+          app: { name: "Google Calendar", slug: "googlecalendar", iconUrl: calendar.logo },
+          connectors: [{ ...connector, appId: "googlecalendar" }],
+        },
+      ]);
+    });
+
+    it.each([
+      null,
+      { package: { ...pkg, isOfficial: false } },
+      { package: { ...pkg, family: "template" } },
+    ])("omits a missing or non-official plugin: %j", async (detail) => {
+      expect((await search("?q=gmail", { getPackage: () => detail })).body).toEqual({
+        results: [],
+        connections: [],
+        connectionsIncomplete: false,
+      });
+    });
+
+    it("honors effective public organization status and preserves each connector's appId", async () => {
+      const { body } = await search("?q=gmail", {
+        secondConnector: true,
+        getPackage: (name) => ({
+          package: { ...pkg, name, isOfficial: false, inheritsOfficial: true },
+        }),
+      });
+      expect(body.connections).toEqual([
+        {
+          app,
+          connectors: [
+            connector,
+            { id: "other", name: "Other", packageName: "@other/connector", appId: "Other_GMail" },
+          ],
+        },
+      ]);
+    });
+
+    it.each([
+      ["invalid row", async () => Response.json([gmail, { ...calendar, toolCount: "3" }])],
+      ["invalid icon", async () => Response.json([{ ...gmail, logo: "http://example.com/icon" }])],
+      [
+        "oversized body",
+        async () => new Response(" ".repeat(2 * 1024 * 1024) + JSON.stringify([gmail])),
+      ],
+      ["HTTP error", async () => new Response(null, { status: 503 })],
+      ["unresponsive source", () => new Promise<Response>(() => {})],
+    ] as const)(
+      "returns unchanged results for %s",
+      async (_case, catalog) => {
+        const { body } = await search("?q=gmail", { results: [official], catalog });
+        expect(body).toEqual({ results: [official], connections: [], connectionsIncomplete: true });
+      },
+      3000,
+    );
+
+    it("marks failed package reads incomplete without dropping healthy connectors", async () => {
+      const { body } = await search("?q=gmail", {
+        results: [official],
+        secondConnector: true,
+        getPackage: (name) => {
+          if (name === connector.packageName) throw new Error("unavailable");
+          return { package: { ...pkg, name } };
+        },
+      });
+      expect(body).toEqual({
+        results: [official],
+        connections: [
+          {
+            app,
+            connectors: [
+              { id: "other", name: "Other", packageName: "@other/connector", appId: "Other_GMail" },
+            ],
+          },
+        ],
+        connectionsIncomplete: true,
+      });
+    });
+
+    it("returns an empty response without a query or catalog read", async () => {
+      const { body, catalog, getPackage } = await search("");
+      expect(body).toEqual({ results: [], connections: [], connectionsIncomplete: false });
+      expect(catalog).not.toHaveBeenCalled();
+      expect(getPackage).not.toHaveBeenCalled();
+    });
+  });
 
   it("plugins search defaults to plugin package families", async () => {
     const runQuery = vi.fn((_, args: Record<string, unknown>) => {
@@ -13115,64 +13300,69 @@ describe("httpApiV1 handlers", () => {
     );
   });
 
-  it("packages detail falls back to public skills", async () => {
-    const selectedSkill0 = makePackageSkillFixture({
-      topics: ["Automation", "Email"],
-    });
-    const selectedVersion0 = {
-      _id: "skillVersions:demo-1",
-      skillId: "skills:demo",
-      version: "1.0.0",
-      createdAt: 3,
-      changelog: "init",
-      files: [],
-    };
-    const checkedSelections = [
-      { status: "available", skill: selectedSkill0, version: selectedVersion0 },
-    ];
-    const runQuery = vi.fn(async (_query: unknown, args: Record<string, unknown>) => {
-      if (getFunctionName(_query as never) === "skills:getPublicVersionSelectionsInternal") {
-        return (args.selections as Array<{ skillId: string; versionId: string }>).map((pair) => {
-          const index = [{ skillId: "skills:demo", versionId: "skillVersions:demo-1" }].findIndex(
-            (expected) =>
-              expected.skillId === pair.skillId && expected.versionId === pair.versionId,
-          );
-          expect(index).toBeGreaterThanOrEqual(0);
-          return checkedSelections[index];
-        });
-      }
-
-      if ("name" in args) return null;
-      if ("slug" in args) {
-        return {
-          skill: selectedSkill0,
-          latestVersion: selectedVersion0,
-          owner: { handle: "steipete", displayName: "Peter" },
-        };
-      }
-
-      return null;
-    });
-
-    const response = await __handlers.packagesGetRouterV1Handler(
-      makeCtx({ runQuery }),
-      new Request("https://example.com/api/v1/packages/demo"),
-    );
-
-    if (response.status !== 200) throw new Error(await response.text());
-    await expect(response.json()).resolves.toMatchObject({
-      package: {
-        name: "demo",
-        family: "skill",
-        latestVersion: "1.0.0",
-        channel: "community",
+  it.each([false, true])(
+    "packages detail falls back to public skills with Official org=%s",
+    async (official) => {
+      const selectedSkill0 = makePackageSkillFixture({
         topics: ["Automation", "Email"],
-      },
-      owner: {
-        handle: "steipete",
-      },
-    });
-  });
+      });
+      const selectedVersion0 = {
+        _id: "skillVersions:demo-1",
+        skillId: "skills:demo",
+        version: "1.0.0",
+        createdAt: 3,
+        changelog: "init",
+        files: [],
+      };
+      const checkedSelections = [
+        { status: "available", skill: selectedSkill0, version: selectedVersion0 },
+      ];
+      const runQuery = vi.fn(async (_query: unknown, args: Record<string, unknown>) => {
+        if (getFunctionName(_query as never) === "skills:getPublicVersionSelectionsInternal") {
+          return (args.selections as Array<{ skillId: string; versionId: string }>).map((pair) => {
+            const index = [{ skillId: "skills:demo", versionId: "skillVersions:demo-1" }].findIndex(
+              (expected) =>
+                expected.skillId === pair.skillId && expected.versionId === pair.versionId,
+            );
+            expect(index).toBeGreaterThanOrEqual(0);
+            return checkedSelections[index];
+          });
+        }
+
+        if ("name" in args) return null;
+        if ("slug" in args) {
+          return {
+            skill: selectedSkill0,
+            latestVersion: selectedVersion0,
+            owner: { kind: "org", handle: "maker", displayName: "Maker", official },
+          };
+        }
+
+        return null;
+      });
+
+      const response = await __handlers.packagesGetRouterV1Handler(
+        makeCtx({ runQuery }),
+        new Request("https://example.com/api/v1/packages/demo"),
+      );
+
+      if (response.status !== 200) throw new Error(await response.text());
+      await expect(response.json()).resolves.toMatchObject({
+        package: {
+          name: "demo",
+          family: "skill",
+          latestVersion: "1.0.0",
+          channel: "community",
+          isOfficial: official,
+          topics: ["Automation", "Email"],
+        },
+        owner: {
+          handle: "maker",
+          ...(official ? { official: true } : {}),
+        },
+      });
+    },
+  );
 
   it("packages detail returns not found for invalid package lookup names", async () => {
     const runQuery = vi.fn(async () => {

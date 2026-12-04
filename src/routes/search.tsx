@@ -2,7 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Plus, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../convex/_generated/api";
-import { PluginListItem } from "../components/PluginListItem";
+import { PluginListItem, PluginResultItems } from "../components/PluginListItem";
 import { PublisherListItem } from "../components/PublisherListItem";
 import { BrowseResultsSkeleton } from "../components/skeletons/BrowseResultsSkeleton";
 import { SkillListItem } from "../components/SkillListItem";
@@ -16,6 +16,7 @@ import {
   type ManualCatalogSearch,
 } from "../lib/manualCatalogSearch";
 import type { CanonicalSkillSearchResult } from "../lib/skillsShCatalog";
+import { buildTemplateDetailHref } from "../lib/templateRoutes";
 import { useAnalyticsSearchResults } from "../lib/useAnalyticsSearchResults";
 import {
   useUnifiedSearch,
@@ -25,6 +26,7 @@ import {
   type UnifiedCreatorResult,
   type UnifiedPluginResult,
   type UnifiedSkillResult,
+  type UnifiedTemplateResult,
 } from "../lib/useUnifiedSearch";
 
 const SEARCH_PAGE_SIZE = 25;
@@ -38,7 +40,10 @@ export const Route = createFileRoute("/search")({
   validateSearch: (search: Record<string, unknown>): SearchState => ({
     q: typeof search.q === "string" && search.q.trim() ? search.q : undefined,
     type:
-      search.type === "skills" || search.type === "plugins" || search.type === "creators"
+      search.type === "skills" ||
+      search.type === "plugins" ||
+      search.type === "templates" ||
+      search.type === "creators"
         ? search.type
         : undefined,
   }),
@@ -75,13 +80,16 @@ async function loadInitialSearchResults(query: string | undefined) {
       limits: {
         skills: SEARCH_PAGE_SIZE,
         plugins: SEARCH_PAGE_SIZE,
+        templates: SEARCH_PAGE_SIZE,
         creators: SEARCH_PAGE_SIZE,
       },
       skillResults: skillMatches.slice(0, SEARCH_PAGE_SIZE),
       pluginResults: [],
+      templateResults: [],
       creatorResults: [],
       skillHasMore: skillMatches.length > SEARCH_PAGE_SIZE,
       pluginHasMore: false,
+      templateHasMore: false,
       creatorHasMore: false,
     };
   } catch (error) {
@@ -117,37 +125,48 @@ function UnifiedSearchPage() {
     results: allResults,
     skillResults,
     pluginResults,
+    templateResults,
     creatorResults,
     skillCount,
     pluginCount,
+    templateCount,
     creatorCount,
     skillHasMore,
     pluginHasMore,
+    templateHasMore,
     creatorHasMore,
     isSearching,
     pluginSearchError,
     skillSearchError,
+    templateSearchError,
   } = useUnifiedSearch(search.q ?? "", {
     ...(manualCatalogSearch ? { manualCatalogSearch } : {}),
     ...(initialSearch ? { initialData: initialSearch } : null),
     limits: {
       skills: resultLimit,
       plugins: resultLimit,
+      templates: resultLimit,
       creators: resultLimit,
     },
   });
-  const results: Array<UnifiedSkillResult | UnifiedPluginResult | UnifiedCreatorResult> =
+  const results: Array<
+    UnifiedSkillResult | UnifiedPluginResult | UnifiedTemplateResult | UnifiedCreatorResult
+  > =
     activeType === "all"
       ? allResults
       : activeType === "skills"
         ? skillResults
         : activeType === "plugins"
           ? pluginResults
-          : creatorResults;
-  const allCount = skillCount + pluginCount + creatorCount;
-  const allHasMore = skillHasMore || pluginHasMore || creatorHasMore;
+          : activeType === "templates"
+            ? templateResults
+            : creatorResults;
+  const allCount = skillCount + pluginCount + templateCount + creatorCount;
+  const allHasMore = skillHasMore || pluginHasMore || templateHasMore || creatorHasMore;
+  // Search analytics describe skill and plugin catalog searches only.
+  const isCatalogSearchType = activeType !== "creators" && activeType !== "templates";
   useAnalyticsSearchResults({
-    query: activeType === "creators" ? undefined : search.q,
+    query: isCatalogSearchType ? search.q : undefined,
     count: results.length,
     loading: isSearching,
     failed:
@@ -169,13 +188,14 @@ function UnifiedSearchPage() {
     ((activeType === "all" && allHasMore) ||
       (activeType === "skills" && skillHasMore) ||
       (activeType === "plugins" && pluginHasMore) ||
+      (activeType === "templates" && templateHasMore) ||
       (activeType === "creators" && creatorHasMore));
   const hasOtherTypeMatches = activeType !== "all" && allCount > 0;
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = query.trim();
-    if (activeType !== "creators")
+    if (activeType !== "creators" && activeType !== "templates")
       emitPublicSearchSubmission(trimmed, activeType, "search_results");
     if (lastManualSearchRef.current?.query !== trimmed) {
       lastManualSearchRef.current = {
@@ -191,7 +211,7 @@ function UnifiedSearchPage() {
                 : [],
       };
     }
-    const intent = trimmed && activeType !== "creators" ? lastManualSearchRef.current : null;
+    const intent = trimmed && isCatalogSearchType ? lastManualSearchRef.current : null;
     void navigateWithManualCatalogSearch(intent, () =>
       navigate({
         to: "/search",
@@ -242,7 +262,7 @@ function UnifiedSearchPage() {
           <input
             className="browse-search-input"
             type="text"
-            placeholder="Search skills, plugins, and creators..."
+            placeholder="Search skills, plugins, templates, and creators..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             autoFocus
@@ -283,6 +303,13 @@ function UnifiedSearchPage() {
           Skills
         </button>
         <button
+          className={`search-tab${activeType === "templates" ? " is-active" : ""}`}
+          type="button"
+          onClick={() => setType("templates")}
+        >
+          Templates
+        </button>
+        <button
           className={`search-tab${activeType === "creators" ? " is-active" : ""}`}
           type="button"
           onClick={() => setType("creators")}
@@ -307,16 +334,29 @@ function UnifiedSearchPage() {
           </p>
         </div>
       ) : null}
+      {!isSearching &&
+      templateSearchError &&
+      (activeType === "all" || activeType === "templates") ? (
+        <div role="alert" className="empty-state">
+          <p className="empty-state-title">Unable to search templates</p>
+          <p className="empty-state-body">
+            The Template catalog is temporarily unavailable. Please try again later.
+          </p>
+        </div>
+      ) : null}
       {isSearching ? (
         <BrowseResultsSkeleton count={activeType === "all" ? 8 : 6} />
       ) : !search.q ? (
         <Card className="text-center p-10">
-          <p className="text-ink-soft">Enter a search term to find skills, plugins, and creators</p>
+          <p className="text-ink-soft">
+            Enter a search term to find skills, plugins, templates, and creators
+          </p>
         </Card>
       ) : results.length === 0 &&
         ((pluginSearchError && (activeType === "all" || activeType === "plugins")) ||
-          (skillSearchError &&
-            (activeType === "all" || activeType === "skills"))) ? null : results.length === 0 ? (
+          (skillSearchError && (activeType === "all" || activeType === "skills")) ||
+          (templateSearchError &&
+            (activeType === "all" || activeType === "templates"))) ? null : results.length === 0 ? (
         <SearchEmptyState
           activeType={activeType}
           hasOtherTypeMatches={hasOtherTypeMatches}
@@ -329,15 +369,20 @@ function UnifiedSearchPage() {
             <div className="search-results-sections">
               {pluginResults.length > 0 ? (
                 <SearchResultSection title="Plugins">
-                  {pluginResults.map((item) => (
-                    <PluginResultRow key={`plugin-${item.plugin.name}`} result={item} />
-                  ))}
+                  <PluginResultItems items={pluginResults.map((item) => item.plugin)} />
                 </SearchResultSection>
               ) : null}
               {skillResults.length > 0 ? (
                 <SearchResultSection title="Skills">
                   {skillResults.map((item) => (
                     <SkillResultRow key={skillResultKey(item)} result={item} />
+                  ))}
+                </SearchResultSection>
+              ) : null}
+              {templateResults.length > 0 ? (
+                <SearchResultSection title="Templates">
+                  {templateResults.map((item) => (
+                    <TemplateResultRow key={`template-${item.template.name}`} result={item} />
                   ))}
                 </SearchResultSection>
               ) : null}
@@ -349,6 +394,12 @@ function UnifiedSearchPage() {
             </div>
           ) : activeType === "creators" ? (
             <CreatorResultsList results={creatorResults} />
+          ) : activeType === "plugins" ? (
+            <div className="results-list">
+              <PluginResultItems
+                items={results.flatMap((item) => (item.type === "plugin" ? [item.plugin] : []))}
+              />
+            </div>
           ) : (
             <div className="results-list">
               {results.map((item) =>
@@ -356,6 +407,8 @@ function UnifiedSearchPage() {
                   <SkillResultRow key={skillResultKey(item)} result={item} />
                 ) : item.type === "plugin" ? (
                   <PluginResultRow key={`plugin-${item.plugin.name}`} result={item} />
+                ) : item.type === "template" ? (
+                  <TemplateResultRow key={`template-${item.template.name}`} result={item} />
                 ) : null,
               )}
             </div>
@@ -389,13 +442,21 @@ function SearchEmptyState({
   query: string;
 }) {
   const browseHref =
-    activeType === "plugins" ? "/plugins" : activeType === "creators" ? "/official" : "/skills";
+    activeType === "plugins"
+      ? "/plugins"
+      : activeType === "templates"
+        ? "/templates"
+        : activeType === "creators"
+          ? "/official"
+          : "/skills";
   const browseLabel =
     activeType === "plugins"
       ? "Show all plugins"
-      : activeType === "creators"
-        ? "Browse official organizations"
-        : "Show all skills";
+      : activeType === "templates"
+        ? "Show all templates"
+        : activeType === "creators"
+          ? "Browse official organizations"
+          : "Show all skills";
 
   return (
     <Card className="search-empty-state">
@@ -409,13 +470,16 @@ function SearchEmptyState({
         <a className="search-empty-action" href={browseHref}>
           {browseLabel}
         </a>
-        <a
-          className="search-empty-action"
-          href={`/add?kind=${activeType === "plugins" ? "plugin" : "skill"}`}
-        >
-          <Plus size={14} aria-hidden="true" />
-          {activeType === "plugins" ? "Add a plugin" : "Add a skill or plugin"}
-        </a>
+        {/* The Add page publishes skills and plugins; it has no Template flow to offer here. */}
+        {activeType === "templates" ? null : (
+          <a
+            className="search-empty-action"
+            href={`/add?kind=${activeType === "plugins" ? "plugin" : "skill"}`}
+          >
+            <Plus size={14} aria-hidden="true" />
+            {activeType === "plugins" ? "Add a plugin" : "Add a skill or plugin"}
+          </a>
+        )}
       </div>
     </Card>
   );
@@ -469,4 +533,11 @@ function skillResultKey(result: UnifiedSkillResult) {
 
 function PluginResultRow({ result }: { result: UnifiedPluginResult }) {
   return <PluginListItem item={result.plugin} />;
+}
+
+function TemplateResultRow({ result }: { result: UnifiedTemplateResult }) {
+  const href = buildTemplateDetailHref(result.template.name, result.template.ownerHandle);
+  // A Template without a resolvable publisher has no detail page to open.
+  if (!href) return null;
+  return <PluginListItem item={result.template} itemKind="template" href={href} />;
 }

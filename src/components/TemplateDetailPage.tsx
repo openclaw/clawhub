@@ -4,6 +4,7 @@ import {
   resolveDeclaredTemplateCategory,
 } from "clawhub-schema/catalogMetadata";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { hasOfficialBadge } from "../lib/badges";
 import { formatCompactStat } from "../lib/numberFormat";
 import { buildPublisherProfileHref } from "../lib/ownerRoute";
 import {
@@ -31,6 +32,7 @@ import {
 import { DetailSecuritySummary, DetailSecuritySummaryLabel } from "./DetailSecuritySummary";
 import { MarketplaceIcon } from "./MarketplaceIcon";
 import { OfficialBadge } from "./OfficialBadge";
+import { OpenClawInstall } from "./OpenClawInstall";
 import type { LlmAnalysis } from "./securityAuditModel";
 import { formatOpenClawPrompt } from "./skillDetailUtils";
 import { InstallCommandCard } from "./SkillInstallSurface";
@@ -129,14 +131,14 @@ export function TemplateDetailPage({
     : null;
   const installRef = buildTemplateInstallRef(pkg.name, detail.owner?.handle ?? fallbackOwner);
 
-  const installSurface = (
+  const installCommand = `openclaw templates add ${installRef}`;
+  const fallbackInstallCard = !ready && (
     <section className="template-detail-install" aria-label="Install Template">
       <InstallCommandCard
-        cliCommand={"openclaw templates add " + installRef}
+        cliCommand={installCommand}
         prompt={formatOpenClawPrompt(installRef, "template")}
         cliCopyAriaLabel="Copy template install command"
-        copyEnabled={ready}
-        desktopInstall={ready ? { family: "templates", name: installRef } : undefined}
+        copyEnabled={false}
       />
       {manifestWarning ? (
         <p className="template-detail-install-warning" role="status">
@@ -196,6 +198,11 @@ export function TemplateDetailPage({
         className="template-catalog-detail"
         breadcrumb={<CatalogDetailBreadcrumb href="/templates" label="Templates" current={title} />}
         title={title}
+        headerAction={
+          ready && (
+            <OpenClawInstall family="templates" name={installRef} cliCommand={installCommand} />
+          )
+        }
         icon={<MarketplaceIcon kind="template" label={pkg.name} imageUrl={pkg.icon} />}
         publisher={
           <>
@@ -205,44 +212,48 @@ export function TemplateDetailPage({
             >
               {owner === "openclaw" ? <strong>OpenClaw </strong> : null}@{owner}
             </a>
-            {detail.owner?.official && <OfficialBadge iconOnly size={14} />}
+            {hasOfficialBadge(pkg.isOfficial, detail.owner?.official) && (
+              <OfficialBadge iconOnly size={14} />
+            )}
           </>
         }
         summary={description}
         sidebar={
           <>
-            {installSurface}
-            <CatalogDetailFact label={<DetailSecuritySummaryLabel />}>
-              <DetailSecuritySummary
-                auditHref={auditHref}
-                llmAnalysis={llmAnalysis}
-                githubScanStatus={display?.security.verdict ?? "Unavailable"}
-                description={
-                  display?.security.overview ||
-                  llmAnalysis?.summary ||
-                  "No completed security audit is available for this release."
-                }
-              />
-            </CatalogDetailFact>
-            <CatalogDetailFact label="Version">
-              {pkg.latestVersion ?? "Not available"}
-            </CatalogDetailFact>
-            <CatalogDetailFact label="Updated">{releaseDate(pkg.updatedAt)}</CatalogDetailFact>
-            <CatalogDetailFact label="Published">{releaseDate(pkg.createdAt)}</CatalogDetailFact>
-            {pkg.stats?.downloads !== undefined && (
-              <CatalogDetailFact label="Downloads">
-                {formatCompactStat(pkg.stats.downloads)}
+            {fallbackInstallCard}
+            <div className="catalog-detail__facts" role="group" aria-label="Template metadata">
+              <CatalogDetailFact label={<DetailSecuritySummaryLabel />} wide>
+                <DetailSecuritySummary
+                  auditHref={auditHref}
+                  llmAnalysis={llmAnalysis}
+                  githubScanStatus={display?.security.verdict ?? "Unavailable"}
+                  description={
+                    display?.security.overview ||
+                    llmAnalysis?.summary ||
+                    "No completed security audit is available for this release."
+                  }
+                />
               </CatalogDetailFact>
-            )}
-            {categories.length > 0 && (
-              <CatalogDetailFact label="Categories">
-                {categories.map((category) => (
-                  <span key={category} className="template-catalog-category">
-                    {category}
-                  </span>
-                ))}
+              <CatalogDetailFact label="Version">
+                {pkg.latestVersion ?? "Not available"}
               </CatalogDetailFact>
-            )}
+              <CatalogDetailFact label="Updated">{releaseDate(pkg.updatedAt)}</CatalogDetailFact>
+              <CatalogDetailFact label="Published">{releaseDate(pkg.createdAt)}</CatalogDetailFact>
+              {pkg.stats?.downloads !== undefined && (
+                <CatalogDetailFact label="Downloads">
+                  {formatCompactStat(pkg.stats.downloads)}
+                </CatalogDetailFact>
+              )}
+              {categories.length > 0 && (
+                <CatalogDetailFact label="Categories">
+                  {categories.map((category) => (
+                    <span key={category} className="template-catalog-category">
+                      {category}
+                    </span>
+                  ))}
+                </CatalogDetailFact>
+              )}
+            </div>
           </>
         }
       >

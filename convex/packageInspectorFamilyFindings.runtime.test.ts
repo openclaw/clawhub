@@ -200,6 +200,34 @@ describe("retained Inspector finding applicability", () => {
     vi.unstubAllEnvs();
   });
 
+  it("addresses the human recipient but links to the org-owned plugin in validation emails and reports", async () => {
+    const { t, packageId, releaseId, add, report } = await retainedFindingsFixture("bundle-plugin");
+    await t.run(async (ctx) => {
+      const publisherId = await ctx.db.insert("publishers", {
+        kind: "org",
+        handle: "plugin-org",
+        displayName: "Plugin Org",
+        createdAt: 1,
+        updatedAt: 1,
+      });
+      await ctx.db.patch(packageId, { ownerPublisherId: publisherId });
+    });
+    await add({ code: "real-error", findingKind: "error" });
+    const email = await t.query(internal.packages.getPackageInspectorEmailContextInternal, {
+      packageId,
+      releaseId,
+    });
+    expect.soft(email).toMatchObject({
+      ownerHandle: "retained-owner",
+      ownerEmail: "owner@example.com",
+      validationUrl: "https://clawhub.ai/plugin-org/plugins/retained-plugin#validation",
+    });
+    expect((await report()).references).toEqual({
+      packagePage: "/plugin-org/plugins/retained-plugin",
+      release: "retained-plugin@1.0.0",
+    });
+  });
+
   it.each(["bundle-plugin", "code-plugin"] as const)(
     "selects applicable retained publish and legacy findings before the %s display limit",
     async (family) => {

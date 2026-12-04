@@ -227,6 +227,7 @@ jobs:
               e2e/catalog-workflows.pw.test.ts
               e2e/local-auth/header-profile-link.pw.test.ts
               e2e/local-auth/manage-context-proof.pw.test.ts
+              e2e/local-auth/management-report-reason.pw.test.ts
               e2e/local-auth/plugin-catalog-api.pw.test.ts
               e2e/local-auth/publisher-create-owner.pw.test.ts
               e2e/local-auth/publisher-github-profile.pw.test.ts
@@ -253,6 +254,7 @@ jobs:
           - name: inspector-version
             specs: |
               e2e/local-auth/plugin-inspector-findings.pw.test.ts
+              e2e/local-auth/plugin-portal-retry.pw.test.ts
               e2e/local-auth/plugin-api-retirements.pw.test.ts
               e2e/local-auth/package-ssr-identity.pw.test.ts
               e2e/local-auth/version-delete.pw.test.ts

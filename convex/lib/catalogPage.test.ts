@@ -72,6 +72,26 @@ describe("mergeCatalogSources", () => {
     });
   });
 
+  it("returns a continuation rather than scanning indefinitely or yielding the other source out of order", async () => {
+    const left = reader([[], [], [1]]);
+    const right = reader([[2]]);
+    expect(
+      await mergeCatalogSources({ left, right, limit: 3, compare, maxPagesPerSource: 2 }),
+    ).toEqual([]);
+    expect(left.fetchPage).toHaveBeenCalledTimes(2);
+    const nextLeft = reader([[], [], [1]], finalizeCatalogSource(left.source));
+    const nextRight = reader([[2]], finalizeCatalogSource(right.source));
+    expect(
+      await mergeCatalogSources({
+        left: nextLeft,
+        right: nextRight,
+        limit: 3,
+        compare,
+        maxPagesPerSource: 2,
+      }),
+    ).toEqual([{ rank: 1 }, { rank: 2 }]);
+  });
+
   it("does not fetch beyond the limit or change disabled sources", async () => {
     const left = reader([[1], [2]]);
     const disabled = reader([[0]]);

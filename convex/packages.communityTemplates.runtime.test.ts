@@ -20,6 +20,7 @@ const expectedNames = ["@maker/research-claw", "@openclaw/research-claw"];
 type Variant = {
   name: string;
   official?: boolean;
+  officialOrg?: boolean;
   channel?: "private";
   family?: "code-plugin";
   softDeletedAt?: number;
@@ -67,7 +68,8 @@ async function fixture(extra: Variant[] = []) {
       ...extra,
     ];
     for (const options of variants) {
-      const ownerPublisherId = options.official ? officialPublisherId : personalPublisherId;
+      const officialOrg = options.officialOrg ?? options.official;
+      const ownerPublisherId = officialOrg ? officialPublisherId : personalPublisherId;
       const packageId = await ctx.db.insert("packages", {
         name: options.name,
         normalizedName: options.name,
@@ -124,8 +126,8 @@ async function fixture(extra: Variant[] = []) {
       if (!pkg) throw new Error("Missing fixture package");
       await upsertPackageSearchDigest(ctx, {
         ...extractPackageDigestFields(pkg),
-        ownerHandle: options.official ? "openclaw" : "maker",
-        ownerKind: options.official ? "org" : "user",
+        ownerHandle: officialOrg ? "openclaw" : "maker",
+        ownerKind: officialOrg ? "org" : "user",
       });
       await ctx.db.insert("packageBadges", {
         packageId,
@@ -405,6 +407,33 @@ describe("community Template discovery", () => {
       ).toEqual([]);
     },
   );
+
+  it("includes inherited Template endorsements in browse, ranked search and Official filters", async () => {
+    const name = "@openclaw/research-inherited";
+    const { t, readOverview } = await fixture([{ name, officialOrg: true }]);
+    const expected = { name, isOfficial: true, ownerOfficial: true, channel: "community" };
+    const overview = await readOverview("limit=8");
+    const ranked = await t.query(api.templateCatalogPage.get, { q: "research", limit: 10 });
+    for (const items of [overview.featured, overview.sections[0].items, ranked.items])
+      expect(items).toContainEqual(expect.objectContaining(expected));
+    for (const path of [
+      "/api/v1/packages?family=template&category=research&isOfficial=true",
+      "/api/v1/packages/search?family=template&q=research&isOfficial=true",
+    ]) {
+      const response = await t.fetch(path);
+      expect(response.status, path).toBe(200);
+      const body = await response.json();
+      const items = (body.items ??
+        body.results.map(
+          (entry: { package: PublicPackageListItem }) => entry.package,
+        )) as PublicPackageListItem[];
+      expect(items.map((item) => item.name).sort()).toEqual([expectedNames[1], name].sort());
+      expect(items).toContainEqual(expect.objectContaining(expected));
+    }
+    // Catalog identity does not admit a community-channel Template to the hosted install feed.
+    const feed = await t.query(internal.catalogFeed.listOfficialTemplateEntries, { cursor: null });
+    expect(feed.entries.map((entry) => entry.id)).toEqual([expectedNames[1]]);
+  });
 
   it("serves community discovery through HTTP without adding it to the official feed", async () => {
     const { t } = await fixture();

@@ -12,6 +12,7 @@ import {
   type MarketplaceIconComponent,
 } from "../lib/marketplaceIcons";
 import { formatCompactStat } from "../lib/numberFormat";
+import { buildPluginDetailHref } from "../lib/pluginRoutes";
 import { presentationTitle } from "../lib/presentationTitle";
 
 type AuditTarget = "skills" | "plugins";
@@ -124,7 +125,7 @@ function useAuditFeed(type: AuditTarget) {
         setError(true);
         setStatus(nextCursor ? "idle" : "done");
       } finally {
-        loadingMoreRef.current = false;
+        if (generation === generationRef.current) loadingMoreRef.current = false;
       }
     },
     [type],
@@ -133,6 +134,7 @@ function useAuditFeed(type: AuditTarget) {
   useEffect(() => {
     generationRef.current += 1;
     const generation = generationRef.current;
+    loadingMoreRef.current = false;
     setRows([]);
     setCursor(null);
     setError(false);
@@ -146,18 +148,29 @@ function useAuditFeed(type: AuditTarget) {
   useEffect(() => {
     const node = sentinelRef.current;
     if (!node || !cursor || status !== "idle") return () => {};
+    const generation = generationRef.current;
+    let active = true;
     const observer = new IntersectionObserver(
       (entries) => {
         const [entry] = entries;
-        if (!entry?.isIntersecting || loadingMoreRef.current) return;
+        if (
+          !active ||
+          generation !== generationRef.current ||
+          !entry?.isIntersecting ||
+          loadingMoreRef.current
+        )
+          return;
         loadingMoreRef.current = true;
         setStatus("loadingMore");
-        void fetchPage(cursor, generationRef.current);
+        void fetchPage(cursor, generation);
       },
       { rootMargin: "420px 0px" },
     );
     observer.observe(node);
-    return () => observer.disconnect();
+    return () => {
+      active = false;
+      observer.disconnect();
+    };
   }, [cursor, fetchPage, status]);
 
   return {
@@ -176,7 +189,7 @@ function useAuditFeed(type: AuditTarget) {
 }
 
 function itemHref(row: AuditRow) {
-  if (row.kind === "plugin") return `/plugins/${encodeURIComponent(row.package.name)}`;
+  if (row.kind === "plugin") return buildPluginDetailHref(row.package.name, row.package);
   const owner = row.ownerHandle?.trim() || "unknown";
   return `/${encodeURIComponent(owner)}/${encodeURIComponent(row.skill.slug)}`;
 }

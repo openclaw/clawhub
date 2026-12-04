@@ -89,6 +89,11 @@ it.each([
   { family: "bundle-plugin", paths: ["openclaw.plugin.json"], selected: "openclaw.plugin.json" },
   {
     family: "bundle-plugin",
+    paths: [".claude-plugin/plugin.json", ".cursor-plugin/plugin.json"],
+    selected: ".claude-plugin/plugin.json",
+  },
+  {
+    family: "bundle-plugin",
     paths: [
       "openclaw.plugin.json",
       ".claude-plugin/plugin.json",
@@ -108,6 +113,24 @@ it.each([
     target: { package: { family } },
   } as unknown as ClaimedJob;
   await expect(resolveClawScanTarget(workspace, job)).resolves.toBe(`./artifact/${selected}`);
+});
+
+it("scans the admitted host manifest for new multi-host bundles", async () => {
+  const workspace = await tempDirs.create();
+  for (const format of ["claude", "cursor"]) {
+    const directory = join(workspace, "artifact", `.${format}-plugin`);
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, "plugin.json"), '{"name":"demo"}');
+  }
+  const job = (format: string) =>
+    ({
+      job: { targetKind: "packageRelease" },
+      target: { package: { family: "bundle-plugin" }, release: { bundleManifestFormat: format } },
+    }) as unknown as ClaimedJob;
+  await expect(resolveClawScanTarget(workspace, job("cursor"))).resolves.toBe(
+    "./artifact/.cursor-plugin/plugin.json",
+  );
+  await expect(resolveClawScanTarget(workspace, job("claude"))).rejects.toThrow("does not match");
 });
 
 afterEach(async () => {
@@ -906,7 +929,8 @@ describe("run-codex-scan-worker clawscan authority", () => {
       const environmentLog = join(workspace, "clawscan-environment.log");
       await writeFakeClawScanCommand(
         fakeClawScan,
-        `printf '%s\\n' "\${DEFAULT_BASE_URL-}" "\${OPENAI_BASE_URL-}" "\${OPENAI_API_KEY-}" "\${SECURITY_SCAN_WORKER_TOKEN-}" "\${DEFAULT_MODEL-}" "\${REASONING_EFFORT-}" "\${SKILLSPECTOR_MODEL-}" "\${SKILLSPECTOR_REASONING_EFFORT-}" "\${AIG_SERVICE_TIER-}" "\${SKILLSPECTOR_SERVICE_TIER-}" "\${ENDOR_TOKEN-}" "\${ENDOR_API_CREDENTIALS_KEY-}" "\${ENDOR_API_CREDENTIALS_SECRET-}" > ${JSON.stringify(environmentLog)}
+        `test "$SKILLSPECTOR_TP4_MAX_BATCHES/$SKILLSPECTOR_TP4_BOUNDED_APPLICABILITY/$SKILLSPECTOR_MAX_WORKFLOW_SECONDS" = "64/1/600" || exit 73
+printf '%s\\n' "\${DEFAULT_BASE_URL-}" "\${OPENAI_BASE_URL-}" "\${OPENAI_API_KEY-}" "\${SECURITY_SCAN_WORKER_TOKEN-}" "\${DEFAULT_MODEL-}" "\${REASONING_EFFORT-}" "\${SKILLSPECTOR_MODEL-}" "\${SKILLSPECTOR_REASONING_EFFORT-}" "\${AIG_SERVICE_TIER-}" "\${SKILLSPECTOR_SERVICE_TIER-}" "\${ENDOR_TOKEN-}" "\${ENDOR_API_CREDENTIALS_KEY-}" "\${ENDOR_API_CREDENTIALS_SECRET-}" > ${JSON.stringify(environmentLog)}
 out=""
 while [[ $# -gt 0 ]]; do
   case "$1" in

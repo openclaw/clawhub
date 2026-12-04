@@ -48,6 +48,7 @@ import type { ActionCtx } from "../_generated/server";
 import { buildDownloadMetricArgs, getDownloadIdentity } from "../downloadMetrics";
 import { getOptionalActiveAuthUserIdFromAction } from "../lib/access";
 import { getOptionalApiTokenUserId, requireApiTokenUser } from "../lib/apiTokenAuth";
+import { isEffectivelyOfficialSkill, isSkillOfficial } from "../lib/badges";
 import {
   PLUGIN_CATALOG_CURSOR_PREFIX,
   type CatalogSearchEntry,
@@ -102,6 +103,11 @@ import { toPackageReleaseSecurityResponse } from "../lib/packageReleaseSecurityR
 import { getPackageDownloadSecurityBlock } from "../lib/packageSecurity";
 import { readInitialPublicPluginPage } from "../lib/pluginBrowseRead";
 import { getPluginBrowseSnapshotKind } from "../lib/pluginBrowseSnapshot";
+import {
+  PLUGIN_CONNECTORS,
+  searchPluginConnections,
+  type PluginConnector,
+} from "../lib/pluginConnections";
 import { getPluginDiscoveryCategories } from "../lib/pluginDiscovery";
 import type { PublicPublisher } from "../lib/public";
 import {
@@ -325,6 +331,9 @@ const LEGACY_PLUGIN_CATEGORY_FILTER_ALIASES = {
   deployment: "gateway",
   "dev-tools": "runtime",
 } as const satisfies Record<string, PluginCategorySlug>;
+// Sparse live-badge filters return continuations rather than draining the whole
+// registry inside one public HTTP action.
+const MAX_OFFICIAL_FILTER_PAGES_PER_SOURCE = 5;
 const MAX_PLUGIN_EXPORT_FILE_COUNT = 10_000;
 const MAX_PLUGIN_EXPORT_PAGE_LIMIT = 250;
 const DEFAULT_PLUGIN_EXPORT_PAGE_LIMIT = 250;
@@ -482,7 +491,7 @@ type SkillPackageDocLike = {
   stats?: unknown;
   createdAt: number;
   updatedAt: number;
-  badges?: { official?: unknown };
+  badges?: Doc<"skills">["badges"];
 };
 
 type SkillVersionLike = {
@@ -845,14 +854,15 @@ async function resolveSkillTags(
   return resolved.tags;
 }
 
-function isSkillOfficial(skill: SkillPackageDocLike) {
-  return Boolean(skill.badges?.official);
-}
+type SkillPackageOwner = Pick<
+  PublicPublisher,
+  "kind" | "handle" | "displayName" | "image" | "official"
+>;
 
 function toSkillPackageDetail(
   skill: SkillPackageDocLike,
   latestVersion: SkillVersionLike | null,
-  owner: { handle?: string; displayName?: string; image?: string } | null,
+  owner: SkillPackageOwner | null,
   resolvedTags: Record<string, string>,
 ) {
   return {
@@ -862,7 +872,7 @@ function toSkillPackageDetail(
       family: "skill" as const,
       runtimeId: null,
       channel: isSkillOfficial(skill) ? ("official" as const) : ("community" as const),
-      isOfficial: isSkillOfficial(skill),
+      isOfficial: isEffectivelyOfficialSkill(skill, owner),
       summary: skill.summary ?? null,
       topics: skill.topics,
       ownerHandle: owner?.handle ?? null,
@@ -878,6 +888,7 @@ function toSkillPackageDetail(
           handle: owner.handle ?? null,
           displayName: owner.displayName ?? null,
           image: owner.image ?? null,
+          ...(owner.official ? { official: true } : {}),
         }
       : null,
   };
@@ -1287,6 +1298,8 @@ async function listPackages(
     const skillSource = initCatalogSource<CatalogListItem>(decodedCursor.skills);
     const items = await mergeCatalogSources({
       limit,
+      maxPagesPerSource:
+        typeof isOfficial.value === "boolean" ? MAX_OFFICIAL_FILTER_PAGES_PER_SOURCE : undefined,
       left: {
         source: packageSource,
         fetchPage: async (pageCursor, numItems) => {
@@ -1507,6 +1520,10 @@ async function listPackages(
 
     const items = await mergeCatalogSources({
       limit,
+      maxPagesPerSource:
+        typeof isOfficial.value === "boolean" || officialFirst.value
+          ? MAX_OFFICIAL_FILTER_PAGES_PER_SOURCE
+          : undefined,
       left: options.pluginFamilies.includes("code-plugin")
         ? {
             source: codePluginSource,
@@ -2016,6 +2033,8 @@ export async function listPluginsV1Handler(ctx: ActionCtx, request: Request) {
 }
 
 const PLUGIN_OVERVIEW_SECTION_SIZE = 8;
+// Bound the overview fanout while letting sparse categories get past a single scan.
+const PLUGIN_OVERVIEW_MAX_CATEGORY_QUERIES = 4;
 const PLUGIN_OVERVIEW_FAMILIES = ["code-plugin", "bundle-plugin"] as const;
 
 function mergePluginOverviewItem(
@@ -2060,16 +2079,35 @@ export async function listPluginOverviewV1Handler(ctx: ActionCtx, request: Reque
     });
 
   const categories = getPluginDiscoveryCategories(true);
-  // One bounded fanout replaces one public HTTP request per home-page shelf.
+  const categoryPage = async (category: string): Promise<CatalogListPage> => {
+    const items: CatalogListItem[] = [];
+    let cursor: string | null = null;
+    for (let attempt = 1; ; attempt++) {
+      const result: CatalogListPage = await runQueryRef<CatalogListPage>(
+        ctx,
+        internalRefs.packages.listPluginOverviewCategoryInternal,
+        {
+          category,
+          numItems: PLUGIN_OVERVIEW_SECTION_SIZE - items.length,
+          cursor,
+        },
+      );
+      items.push(...result.page);
+      if (
+        result.isDone ||
+        items.length >= PLUGIN_OVERVIEW_SECTION_SIZE ||
+        attempt === PLUGIN_OVERVIEW_MAX_CATEGORY_QUERIES
+      ) {
+        return { ...result, page: items };
+      }
+      cursor = result.continueCursor;
+    }
+  };
+  // Bounded fanout and continuation replace one public request per shelf.
   const [featured, trending, ...categoryPages] = await Promise.all([
     page({ highlightedOnly: true }),
     page({ sort: "trending" }),
-    ...categories.map((category) =>
-      runQueryRef<CatalogListPage>(ctx, internalRefs.packages.listPluginOverviewCategoryInternal, {
-        category: category.slug,
-        numItems: PLUGIN_OVERVIEW_SECTION_SIZE,
-      }),
-    ),
+    ...categories.map((category) => categoryPage(category.slug)),
   ]);
   const items = new Map<string, PluginOverviewItem>();
   for (const [featuredRank, item] of featured.page.entries()) {
@@ -3426,7 +3464,7 @@ async function getSkillDetailForRequest(ctx: ActionCtx, slug: string, ownerHandl
   })) as {
     skill: SkillPackageDocLike | null;
     latestVersion: SkillVersionLike | null;
-    owner: { handle?: string; displayName?: string; image?: string } | null;
+    owner: SkillPackageOwner | null;
     ambiguous?: boolean;
     ambiguousMatches?: Array<{ slug: string; ownerHandle?: string | null }>;
     moderationInfo?: {
@@ -3525,7 +3563,7 @@ async function searchPackages(
   options?: {
     includeSkills?: boolean;
     pluginFamilies?: Array<"code-plugin" | "bundle-plugin">;
-    recordPluginSearch?: boolean;
+    pluginConnectors?: readonly PluginConnector[];
   },
 ) {
   const rate = await applyRateLimit(ctx, request, "read");
@@ -3534,6 +3572,9 @@ async function searchPackages(
   const url = new URL(request.url);
   const viewerUserId = await getOptionalViewerUserIdForRequest(ctx, request);
   const queryText = url.searchParams.get("q")?.trim() ?? "";
+  if (options?.pluginConnectors && !url.searchParams.has("q")) {
+    return json({ results: [], connections: [], connectionsIncomplete: false }, 200, rate.headers);
+  }
   if (!queryText) return text("Missing q query parameter", 400, rate.headers);
   const limit = Math.max(1, Math.min(toOptionalNumber(url.searchParams.get("limit")) ?? 20, 100));
   const familyParam = parseEnumQueryParam(url.searchParams, "family", PACKAGE_FAMILY_VALUES);
@@ -3585,6 +3626,9 @@ async function searchPackages(
     return text("createdAfter is only supported for plugin package endpoints", 400, rate.headers);
   }
 
+  const connections = options?.pluginConnectors
+    ? searchPluginConnections(ctx, request, queryText, options.pluginConnectors)
+    : undefined;
   let results: CatalogSearchEntry[];
   if (family === "skill") {
     results = await runQueryRef<CatalogSearchEntry[]>(
@@ -3684,7 +3728,7 @@ async function searchPackages(
   }
   const publicResults = results.map(toPublicCatalogSearchEntry);
   if (
-    options?.recordPluginSearch &&
+    options?.pluginConnectors &&
     !request.signal.aborted &&
     (!family || family === "code-plugin" || family === "bundle-plugin")
   ) {
@@ -3703,7 +3747,7 @@ async function searchPackages(
       officialResults: publicResults.map((entry) => entry.package.isOfficial === true),
     });
   }
-  return json({ results: publicResults }, 200, rate.headers);
+  return json({ results: publicResults, ...(await connections) }, 200, rate.headers);
 }
 
 export async function packagesGetRouterV1Handler(ctx: ActionCtx, request: Request) {
@@ -3904,7 +3948,12 @@ export async function packagesGetRouterV1Handler(ctx: ActionCtx, request: Reques
       try {
         security = parseArk(
           ApiV1PackageSecurityResponseSchema,
-          toPackageReleaseSecurityResponse({ request, pkg: snapshot.package, release }),
+          toPackageReleaseSecurityResponse({
+            request,
+            pkg: snapshot.package,
+            release,
+            ownerHandle: snapshot.owner?.handle,
+          }),
           "Package security response",
         );
       } catch {
@@ -4525,14 +4574,21 @@ export async function npmMirrorGetHandler(ctx: ActionCtx, request: Request) {
   );
 }
 
-export async function pluginsGetRouterV1Handler(ctx: ActionCtx, request: Request) {
+export async function pluginsGetRouterV1Handler(
+  ctx: ActionCtx,
+  request: Request,
+  connectors: readonly PluginConnector[] = PLUGIN_CONNECTORS,
+) {
   const segments = getPathSegments(request, "/api/v1/plugins/");
   if (segments.length === 0) return text("Not found", 404);
-  if (segments[0] === "search" && new URL(request.url).searchParams.has("q")) {
+  if (
+    segments[0] === "search" &&
+    (segments.length === 1 || new URL(request.url).searchParams.has("q"))
+  ) {
     return await searchPackages(ctx, request, {
       includeSkills: false,
       pluginFamilies: ["code-plugin", "bundle-plugin"],
-      recordPluginSearch: true,
+      pluginConnectors: connectors,
     });
   }
   return text("Not found", 404);

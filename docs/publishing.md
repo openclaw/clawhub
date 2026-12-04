@@ -158,6 +158,28 @@ with public, non-sensitive proof. See
 [Org and Namespace Claims](./namespace-claims.md) for what to include and what
 to keep out of public issues.
 
+### Upload a plugin in the web portal
+
+On [Publish Plugin](https://clawhub.ai/plugins/publish), choose the plugin folder
+that contains the manifest, even if it is a subfolder of a larger repository.
+The browser packs the selected files into one upload. If you already have a
+supported `.zip`, `.tgz`, or `.tar.gz`, choose the file instead; the portal sends
+the original archive without repacking it. The unpacked files must still fit
+the 10 MiB per-file and 50 MiB total limits.
+
+A bundle can ship manifests for several hosts alongside one set of skills.
+ClawHub reads the first manifest present in this order: `.codex-plugin/plugin.json`,
+`.cursor-plugin/plugin.json`, then `.claude-plugin/plugin.json`. The other
+manifests and companion files stay in the bundle for validation and scanning.
+You don’t need to remove a manifest, split up the skills, or add an npm
+`package.json` just to publish a bundle.
+
+If the transfer is interrupted, choose **Retry upload**. If storage accepted
+the archive but the release submission failed, keep the page open and choose
+**Retry release** to reuse that upload. Include the support reference shown
+with the error when reporting a problem. A submission receipt means ClawHub
+received the release, not that it has passed review or is publicly available.
+
 ### Before Publishing a Plugin
 
 - Pick an owner that matches the package scope.
@@ -166,7 +188,7 @@ to keep out of public issues.
   package names. Choose the explicit scoped name to install a community package;
   known bare OpenClaw aliases select the official package. One OpenClaw
   installation still uses one plugin for each runtime id.
-- Include `openclaw.plugin.json`. Code plugins also need `package.json` with
+- For a native code plugin, include `openclaw.plugin.json` and `package.json` with
   `openclaw.compat.pluginApi` and `openclaw.build.openclawVersion`.
 - Publish every entrypoint `package.json` declares. ClawHub rejects a code
   plugin when a file named by `openclaw.extensions`, `openclaw.runtimeExtensions`,
@@ -176,7 +198,7 @@ to keep out of public issues.
   as `dist/index.js`. Build first, then publish the folder or `.tgz`.
 - To show a custom plugin catalog icon, include `assets/icon.png` at the package
   root in the published archive. Use a valid PNG no larger than 512 KiB.
-- Include source repository and exact commit metadata, or use the CLI from a
+- For a code plugin, include source repository and exact commit metadata, or use the CLI from a
   GitHub-backed checkout so it can detect them.
 - Run `clawhub package validate <source>` before publishing. For package,
   manifest, SDK import, or artifact findings, see
@@ -192,6 +214,26 @@ Inspector itself fails or times out, ClawHub records that as an Inspector
 outcome, not as a problem with your plugin, and scans the release again later.
 Run `clawhub package validate <source>` to see the same findings before you
 publish.
+
+### Example Prompts
+
+Add up to three `recommendedPrompts` (128 characters each) to `openclaw.plugin.json`,
+for example `["List what's assigned to me and update me on their status."]`.
+ClawHub and OpenClaw show them on your plugin's page. An invalid list is ignored;
+your release still publishes.
+
+### Theme Plugins
+
+OpenClaw theme plugins list their themes in `openclaw.plugin.json` as
+`themes: [{ id, name, description, source }]`, where `source` is a theme JSON file
+in the package with a full `light` and/or `dark` palette. ClawHub previews them in a small
+OpenClaw Control UI on the plugin page, with a Light/Dark switch for the modes each theme
+ships and a card for each theme in the pack. Plugins that ship only themes appear as
+preview cards in ClawHub search, with one color chip per theme. Theme `backgrounds` (`{ "light": "<path>", "dark": "<path>" }`, PNG, JPEG
+or WebP up to 512 KiB) appear dimmed behind the preview in that mode; an invalid image
+is skipped without affecting the theme. The preview checks each theme's structure, palettes, fonts, name and
+description, but not OpenClaw's branding fields (mascot, critters, artwork), so a theme
+OpenClaw rejects for those can still appear here. Invalid themes never block a release.
 
 ### Plugin Icons
 
@@ -230,12 +272,23 @@ bundle plugins can declare one category in their root `openclaw.plugin.json`:
 ```
 
 Merge the `categories` field into your existing manifest. Use a current plugin
-category slug, such as `context`, `memory`, or `developer-tools`; explicit
-declarations take priority over automatic classification. Each new release must
+category slug, such as `context`, `memory`, `themes`, or `developer-tools`; explicit
+declarations take priority over model classification. Each new release must
 declare exactly one category or omit the field.
 
-When `categories` is omitted, ClawHub generates one category from bounded package
-metadata and documentation using its configured model (default: GPT-5.6 Luna).
+Theme-only plugins with a non-empty `themes` declaration are always classified as
+**Themes** (`themes`) without a model, including older packs that declared `other`
+or `media`. A plugin that also ships tools, providers, channels, skills, MCP servers,
+or other capabilities keeps the normal main-purpose classification rules.
+`GET /api/v1/plugins/categories` lists Themes; use `category=themes` on
+`/api/v1/plugins` or `/api/v1/plugins/search` to filter by it.
+
+Existing releases need the existing plugin category refresh (preview, review/accept,
+apply); its package/release updates maintain the search/filter digests too. The
+manifest-summary backfill adds preview data, not categories. Neither runs on deploy.
+
+When `categories` is omitted for other plugins, ClawHub generates one category from
+bounded package metadata and documentation using its configured model (default: GPT-5.6 Luna).
 It falls back to `other` when classification is unavailable. A previous release's
 category is not an author declaration and is not preserved merely by omission.
 

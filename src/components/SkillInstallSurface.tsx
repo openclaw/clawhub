@@ -1,8 +1,7 @@
-import { useId, useState } from "react";
+import { useState } from "react";
 import type { Id } from "../../convex/_generated/dataModel";
 import { emitAnalytics } from "../lib/analyticsEvents";
 import { InstallCopyButton } from "./InstallCopyButton";
-import { OpenClawInstall } from "./OpenClawInstall";
 import {
   buildSkillInstallTarget,
   buildSkillPageUrl,
@@ -16,7 +15,6 @@ type SkillCommandLineCardProps = {
   ownerHandle: string | null;
   ownerId: Id<"users"> | Id<"publishers"> | null;
   installTarget?: string;
-  desktopInstall?: { family: "skills"; name: string };
   skillPageUrl?: string | null;
   secondaryInstall?: {
     label: string;
@@ -46,7 +44,6 @@ export function SkillCommandLineCard({
   installTarget: installTargetOverride,
   skillPageUrl: skillPageUrlOverride,
   secondaryInstall,
-  desktopInstall,
 }: SkillCommandLineCardProps) {
   const installTarget =
     installTargetOverride ?? buildSkillInstallTarget(ownerHandle, ownerId, slug);
@@ -60,7 +57,6 @@ export function SkillCommandLineCard({
 
   return (
     <InstallCommandCard
-      desktopInstall={desktopInstall}
       cliCommand={formatOpenClawInstallCommand(installTarget)}
       prompt={formatOpenClawPrompt(installTarget, "skill")}
       secondaryInstall={
@@ -77,7 +73,6 @@ export function SkillCommandLineCard({
 }
 
 type InstallCommandCardProps = {
-  desktopInstall?: { family: "plugins" | "skills" | "templates"; name: string };
   copyEnabled?: boolean;
   cliCommand: string;
   prompt: string;
@@ -90,23 +85,15 @@ type InstallCommandCardProps = {
 };
 
 export function InstallCommandCard({
-  desktopInstall,
   copyEnabled = true,
   cliCommand,
   prompt,
   cliCopyAriaLabel = "Copy OpenClaw CLI command",
   secondaryInstall,
 }: InstallCommandCardProps) {
-  const headingId = useId();
-  type InstallTab = "desktop" | "cli" | "skills" | "prompt";
-  // CLI opens first: released desktop apps do not all handle the app link yet.
-  const [selectedInstallTab, setActiveInstallTab] = useState<InstallTab>("cli");
-  // Eligibility can change after loading; never keep a tab the card no longer offers.
-  const activeInstallTab =
-    (selectedInstallTab === "desktop" && !desktopInstall) ||
-    (desktopInstall && (selectedInstallTab === "prompt" || selectedInstallTab === "skills"))
-      ? "cli"
-      : selectedInstallTab;
+  type InstallTab = "cli" | "skills" | "prompt";
+  const [selection, setActiveInstallTab] = useState<InstallTab>("cli");
+  const activeInstallTab = selection === "skills" && !secondaryInstall ? "cli" : selection;
   const [installTabDirection, setInstallTabDirection] = useState<"left" | "right">("right");
   const activeInstallText =
     activeInstallTab === "prompt"
@@ -114,7 +101,7 @@ export function InstallCommandCard({
       : activeInstallTab === "skills" && secondaryInstall
         ? secondaryInstall.command
         : cliCommand;
-  const installTabOrder: InstallTab[] = ["cli", "desktop", "skills", "prompt"];
+  const installTabOrder: InstallTab[] = ["cli", "skills", "prompt"];
   const selectInstallTab = (tab: InstallTab) => {
     if (tab === activeInstallTab) {
       return;
@@ -147,11 +134,8 @@ export function InstallCommandCard({
   );
 
   return (
-    <article className="skill-install-command-card" aria-labelledby={headingId}>
+    <article className="skill-install-command-card" aria-label="Install">
       <div className="skill-install-command-header">
-        <h3 id={headingId} className="skill-install-panel-title">
-          Install
-        </h3>
         <div className="skill-install-tab-toggle" role="group" aria-label="Install option">
           <button
             type="button"
@@ -161,17 +145,7 @@ export function InstallCommandCard({
           >
             CLI
           </button>
-          {desktopInstall ? (
-            <button
-              type="button"
-              className={`skill-install-tab${activeInstallTab === "desktop" ? " is-active" : ""}`}
-              aria-pressed={activeInstallTab === "desktop"}
-              onClick={() => selectInstallTab("desktop")}
-            >
-              Desktop
-            </button>
-          ) : null}
-          {!desktopInstall && secondaryInstall ? (
+          {secondaryInstall ? (
             <button
               type="button"
               className={`skill-install-tab${activeInstallTab === "skills" ? " is-active" : ""}`}
@@ -181,67 +155,59 @@ export function InstallCommandCard({
               {secondaryInstall.label}
             </button>
           ) : null}
-          {!desktopInstall ? (
-            <button
-              type="button"
-              className={`skill-install-tab${activeInstallTab === "prompt" ? " is-active" : ""}`}
-              aria-pressed={activeInstallTab === "prompt"}
-              onClick={() => selectInstallTab("prompt")}
-            >
-              Prompt
-            </button>
-          ) : null}
+          <button
+            type="button"
+            className={`skill-install-tab${activeInstallTab === "prompt" ? " is-active" : ""}`}
+            aria-pressed={activeInstallTab === "prompt"}
+            onClick={() => selectInstallTab("prompt")}
+          >
+            Prompt
+          </button>
         </div>
       </div>
 
-      {activeInstallTab === "desktop" && desktopInstall ? (
-        <div className="skill-install-desktop-panel">
-          <OpenClawInstall {...desktopInstall} />
+      <div className="skill-install-command-wrap">
+        <div
+          className={`skill-install-command-shell${
+            activeInstallTab !== "prompt" ? " skill-install-command-shell-cli" : ""
+          }`}
+        >
+          {activeInstallTab !== "prompt" ? (
+            <span className="skill-install-command-prompt" aria-hidden="true">
+              $
+            </span>
+          ) : null}
+          {activeInstallTab === "prompt" ? (
+            commandPreview
+          ) : (
+            <TooltipProvider delayDuration={180}>
+              <Tooltip>
+                <TooltipTrigger asChild>{commandPreview}</TooltipTrigger>
+                <TooltipContent className="skill-install-command-tooltip" side="top" align="end">
+                  <code translate="no">{activeInstallText}</code>
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          )}
+          {copyEnabled ? (
+            <InstallCopyButton
+              analyticsMethod={activeInstallTab}
+              text={activeInstallText}
+              ariaLabel={
+                activeInstallTab === "prompt"
+                  ? "Copy OpenClaw prompt"
+                  : activeInstallTab === "skills"
+                    ? (secondaryInstall?.copyAriaLabel ?? "Copy npx skills command")
+                    : cliCopyAriaLabel
+              }
+              className="skill-install-command-inline-button"
+              showLabel={false}
+              variant="ghost"
+              size="icon-sm"
+            />
+          ) : null}
         </div>
-      ) : (
-        <div className="skill-install-command-wrap">
-          <div
-            className={`skill-install-command-shell${
-              activeInstallTab !== "prompt" ? " skill-install-command-shell-cli" : ""
-            }`}
-          >
-            {activeInstallTab !== "prompt" ? (
-              <span className="skill-install-command-prompt" aria-hidden="true">
-                $
-              </span>
-            ) : null}
-            {activeInstallTab === "prompt" ? (
-              commandPreview
-            ) : (
-              <TooltipProvider delayDuration={180}>
-                <Tooltip>
-                  <TooltipTrigger asChild>{commandPreview}</TooltipTrigger>
-                  <TooltipContent className="skill-install-command-tooltip" side="top" align="end">
-                    <code translate="no">{activeInstallText}</code>
-                  </TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
-            )}
-            {copyEnabled ? (
-              <InstallCopyButton
-                analyticsMethod={activeInstallTab === "desktop" ? "cli" : activeInstallTab}
-                text={activeInstallText}
-                ariaLabel={
-                  activeInstallTab === "prompt"
-                    ? "Copy OpenClaw prompt"
-                    : activeInstallTab === "skills"
-                      ? (secondaryInstall?.copyAriaLabel ?? "Copy npx skills command")
-                      : cliCopyAriaLabel
-                }
-                className="skill-install-command-inline-button"
-                showLabel={false}
-                variant="ghost"
-                size="icon-sm"
-              />
-            ) : null}
-          </div>
-        </div>
-      )}
+      </div>
     </article>
   );
 }

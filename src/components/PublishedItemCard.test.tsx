@@ -74,6 +74,14 @@ describe("PublishedItemCard", () => {
     expect(screen.queryByText("downloads")).toBeNull();
   });
 
+  it("omits the bookmark count from publisher catalog skill rows", () => {
+    const { container } = render(<PublishedItemCard item={{ ...baseSkill, icon: null }} />);
+
+    expect(container.querySelector(".lucide-bookmark")).toBeNull();
+    expect(screen.queryByText(String(baseSkill.stars))).toBeNull();
+    expect(container.querySelector(".lucide-download")).toBeTruthy();
+  });
+
   it("renders the legacy backend metric as downloads", () => {
     render(
       <PublishedItemCard

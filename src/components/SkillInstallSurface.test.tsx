@@ -32,7 +32,8 @@ describe("skill install commands", () => {
       </TooltipProvider>,
     );
 
-    expect(screen.getByRole("heading", { name: "Install" })).toBeTruthy();
+    const install = screen.getByRole("article", { name: "Install" });
+    expect(within(install).queryByRole("heading", { name: "Install" })).toBeNull();
     expect(screen.getByText("openclaw skills install")).toBeTruthy();
     expect(screen.getByText("@steipete/weather")).toBeTruthy();
     expect(document.querySelector(".skill-install-command-verb")?.textContent).toBe(
@@ -76,49 +77,6 @@ describe("skill install commands", () => {
     expect(screen.getByText("@composio/composio")).toBeTruthy();
   });
 
-  it.each(["plugins", "skills", "templates"] as const)(
-    "opens a supported %s identity on CLI and offers the app link on the Desktop tab",
-    async (family) => {
-      const command = `openclaw ${family} install @owner/example`;
-      render(
-        <InstallCommandCard
-          cliCommand={command}
-          prompt="Legacy prompt"
-          desktopInstall={{ family, name: "@owner/example" }}
-          secondaryInstall={{
-            label: "npx skills",
-            command: "npx skills add example",
-            copyAriaLabel: "Copy skills",
-          }}
-        />,
-      );
-      const tabs = within(screen.getByRole("group", { name: "Install option" })).getAllByRole(
-        "button",
-      );
-      expect(tabs.map((tab) => tab.textContent)).toEqual(["CLI", "Desktop"]);
-      expect(screen.getByRole("button", { name: "CLI" }).getAttribute("aria-pressed")).toBe("true");
-      expect(screen.queryByRole("link", { name: "Install in OpenClaw" })).toBeNull();
-      expect(document.querySelector(".skill-install-command-shell-cli pre")?.textContent).toBe(
-        command,
-      );
-      fireEvent.click(screen.getByRole("button", { name: "Copy OpenClaw CLI command" }));
-      await waitFor(() => expect(writeTextMock).toHaveBeenCalledWith(command));
-
-      fireEvent.click(screen.getByRole("button", { name: "Desktop" }));
-      const link = screen.getByRole("link", { name: "Install in OpenClaw" });
-      expect(link.getAttribute("href")).toBe(
-        `openclaw://${family}/install?name=%40owner%2Fexample`,
-      );
-      expect(link.closest(".skill-install-command-card")).not.toBeNull();
-      expect(screen.getByRole("button", { name: "Desktop" }).getAttribute("aria-pressed")).toBe(
-        "true",
-      );
-      expect(document.querySelector(".skill-install-command-shell")).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: "CLI" }));
-      expect(screen.queryByRole("link", { name: "Install in OpenClaw" })).toBeNull();
-    },
-  );
-
   it("reveals the full CLI command on keyboard focus without changing copied text", async () => {
     const command = "openclaw plugins install clawhub:@owner/a-very-long-plugin-name@latest";
     const { container } = render(
@@ -140,21 +98,5 @@ describe("skill install commands", () => {
     expect(container.querySelector(".skill-install-prompt-compact")?.textContent).toBe(
       "Legacy prompt",
     );
-  });
-
-  it("falls back to CLI if desktop availability is revoked while selected", () => {
-    const props = { cliCommand: "openclaw skills install @owner/example", prompt: "Legacy prompt" };
-    const { rerender } = render(
-      <InstallCommandCard
-        {...props}
-        desktopInstall={{ family: "skills", name: "@owner/example" }}
-      />,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Desktop" }));
-    expect(screen.getByRole("link", { name: "Install in OpenClaw" })).toBeTruthy();
-    rerender(<InstallCommandCard {...props} />);
-    expect(screen.queryByRole("link", { name: "Install in OpenClaw" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Desktop" })).toBeNull();
-    expect(document.querySelector(".skill-install-command")?.textContent).toBe(props.cliCommand);
   });
 });

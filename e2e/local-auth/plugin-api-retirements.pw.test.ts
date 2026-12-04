@@ -21,9 +21,11 @@ test("retirement notices stay off plugin pages and remain available in the manag
     "devSeed:seedPluginApiRetirementFixtures",
     "{}",
   ]);
-  await page.goto("/plugins/local-api-retirement-plugin", { waitUntil: "domcontentloaded" });
+  await page.goto("/local/plugins/local-api-retirement-plugin", { waitUntil: "domcontentloaded" });
   await waitForHydration(page);
-  const install = page.getByRole("complementary").getByRole("article", { name: "Install" });
+  const install = page
+    .locator(".catalog-detail header")
+    .getByRole("link", { name: "Install in OpenClaw", exact: true });
   const notice = page.getByRole("region", { name: "OpenClaw API updates" });
   await expect(page.getByRole("heading", { name: "Local API Retirement Example" })).toBeVisible();
   await expect(install).toBeVisible();
@@ -47,13 +49,15 @@ test("retirement notices stay off plugin pages and remain available in the manag
     await page.setViewportSize({ width: 1280, height: 900 });
   }
 
-  await page.goto("/plugins/local-api-retirement-current", { waitUntil: "domcontentloaded" });
+  await page.goto("/local/plugins/local-api-retirement-current", { waitUntil: "domcontentloaded" });
   await waitForHydration(page);
   await expect(page.getByRole("heading", { name: "Local Current API Example" })).toBeVisible();
   await expect(notice).toHaveCount(0);
   await expect(install).toBeVisible();
 
-  await page.goto("/plugins/local-api-retirement-incompatible", { waitUntil: "domcontentloaded" });
+  await page.goto("/local/plugins/local-api-retirement-incompatible", {
+    waitUntil: "domcontentloaded",
+  });
   await expect(install).toBeVisible();
   await expect(notice).toHaveCount(0);
   await expect(
@@ -61,7 +65,7 @@ test("retirement notices stay off plugin pages and remain available in the manag
   ).toHaveCount(0);
 
   await signInAsLocalPersona(page, "owner");
-  await page.goto("/plugins/local-api-retirement-plugin", { waitUntil: "domcontentloaded" });
+  await page.goto("/local/plugins/local-api-retirement-plugin", { waitUntil: "domcontentloaded" });
   await waitForHydration(page);
   await expect(install).toBeVisible();
   await expect(notice).toHaveCount(0);

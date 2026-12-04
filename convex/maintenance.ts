@@ -45,6 +45,7 @@ import { hashSkillFiles } from "./lib/skills/fileHash";
 import { getFrontmatterValue } from "./lib/skills/frontmatterValue";
 import { computeIsSuspicious } from "./lib/skillSafety";
 import { getFirstSearchToken, getMirrorFirstSearchToken } from "./lib/skillSearchDigestProjection";
+import { readCanonicalStat } from "./lib/skillStats";
 import { generateSkillSummary } from "./lib/skillSummary";
 import {
   applyArtwork,
@@ -754,7 +755,10 @@ type PublisherStatsBackfillPageResult = {
 };
 
 type UserOwnedSkillsBackfillPageResult = {
-  items: Array<Pick<Doc<"skills">, "stats" | "softDeletedAt">>;
+  items: Array<{
+    stats: Pick<Doc<"skills">["stats"], "stars" | "downloads">;
+    softDeletedAt: Doc<"skills">["softDeletedAt"];
+  }>;
   cursor: string | null;
   isDone: boolean;
 };
@@ -1031,7 +1035,10 @@ export const getUserOwnedSkillsBackfillPageInternal = internalQuery({
       .paginate({ cursor: args.cursor ?? null, numItems: batchSize });
     return {
       items: page.map((skill) => ({
-        stats: skill.stats,
+        stats: {
+          stars: readCanonicalStat(skill, "stars"),
+          downloads: readCanonicalStat(skill, "downloads"),
+        },
         softDeletedAt: skill.softDeletedAt,
       })),
       cursor: continueCursor,
@@ -1253,8 +1260,8 @@ export async function backfillUserStatsInternalHandler(
         for (const skill of skillPage.items) {
           if (skill.softDeletedAt) continue;
           userPublishedSkills += 1;
-          userTotalStars += skill.stats?.stars ?? 0;
-          userTotalDownloads += skill.stats?.downloads ?? 0;
+          userTotalStars += skill.stats.stars;
+          userTotalDownloads += skill.stats.downloads;
         }
 
         if (skillPage.isDone) break;

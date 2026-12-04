@@ -5,6 +5,7 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { fetchPackageFile, PackageApiError } from "../lib/packageApi";
+import { CatalogPreviewIdentity } from "./CatalogPreviewIdentity";
 import "./PluginSkillPreview.css";
 
 type Skill = PluginManifestSummary["bundledSkills"][number];
@@ -165,10 +166,7 @@ export function PluginSkillPreview({
         }}
       >
         <header>
-          <div className="catalog-skill-preview-identity">
-            <span className="catalog-skill-preview-icon" aria-hidden="true">
-              <BookOpenText />
-            </span>
+          <CatalogPreviewIdentity icon={<BookOpenText />}>
             <div className="catalog-skill-preview-text">
               <div className="catalog-skill-preview-title-row">
                 <Dialog.Title>{skill.name}</Dialog.Title>
@@ -176,7 +174,7 @@ export function PluginSkillPreview({
               </div>
               {summary ? <Dialog.Description>{summary}</Dialog.Description> : null}
             </div>
-          </div>
+          </CatalogPreviewIdentity>
           <Dialog.Close type="button" className="catalog-skill-preview-close" aria-label="Close">
             <X aria-hidden="true" />
           </Dialog.Close>

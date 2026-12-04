@@ -5,6 +5,8 @@ import { signInAsLocalPersona } from "./helpers";
 
 const proofDir = ".artifacts/download-analytics";
 
+test.use({ locale: "en-US", timezoneId: "America/Los_Angeles" });
+
 function seedAnalytics() {
   const result = spawnSync(
     "bunx",
@@ -35,7 +37,25 @@ test("admin sees real generated analytics at all viewport classes", async ({ pag
   await page.getByRole("button", { name: "Refresh summary", exact: true }).click();
   await expect(page.getByText("19,134", { exact: true })).toBeVisible({ timeout: 60000 });
   await expect(page.getByText("17", { exact: true })).toBeVisible();
-  await expect(page.getByText(/Window:/)).toBeVisible();
+  expect(await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)).toBe(
+    "America/Los_Angeles",
+  );
+  const utcFormatter = new Intl.DateTimeFormat("en-US", {
+    timeZone: "UTC",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+    second: "numeric",
+    timeZoneName: "short",
+  });
+  for (const label of ["Report completed:", "Window start (included):", "Window end (excluded):"]) {
+    const time = page.getByText(label).locator("time");
+    const iso = await time.getAttribute("datetime");
+    expect(iso).not.toBeNull();
+    await expect(time).toHaveText(utcFormatter.format(new Date(iso!)));
+  }
   await mkdir(proofDir, { recursive: true });
   for (const [label, width, height] of [
     ["desktop", 1440, 900],

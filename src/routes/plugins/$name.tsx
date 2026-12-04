@@ -1,14 +1,10 @@
-import {
-  createFileRoute,
-  Outlet,
-  redirect,
-  useRouter,
-  useRouterState,
-} from "@tanstack/react-router";
+import { createFileRoute, Outlet, useRouter, useRouterState } from "@tanstack/react-router";
 import { useMutation, useQueries, useQuery, type RequestForQueries } from "convex/react";
 import {
   AlertTriangle,
+  ArrowRight,
   Braces,
+  Check,
   ChevronRight,
   FileArchive,
   Files,
@@ -22,13 +18,15 @@ import {
   Upload,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { api } from "../../../convex/_generated/api";
+import { sha256Hex } from "../../../convex/lib/hash";
 import {
   pluginApiRetirement,
   type PluginApiRetirement,
 } from "../../../convex/lib/pluginApiRetirements";
+import type { ThemePreview } from "../../../convex/lib/pluginThemes";
 import { CatalogDetailBreadcrumb, CatalogDetailLayout } from "../../components/CatalogDetailLayout";
 import { CatalogMetadataEditor } from "../../components/CatalogMetadataEditor";
 import { useDownloadsSidebarMetricBlock } from "../../components/DownloadsMetricCard";
@@ -39,6 +37,7 @@ import { Container } from "../../components/layout/Container";
 import "./-plugin-catalog-detail.css";
 import { MarketplaceIcon } from "../../components/MarketplaceIcon";
 import { OfficialBadge } from "../../components/OfficialBadge";
+import { buildOpenClawInstallHref, OpenClawInstall } from "../../components/OpenClawInstall";
 import { PluginCatalogOverview } from "../../components/PluginCatalogOverview";
 import { PluginCatalogRail } from "../../components/PluginCatalogRail";
 import {
@@ -53,6 +52,7 @@ import {
 import { SidebarMetadata } from "../../components/SidebarMetadata";
 import { formatOpenClawPrompt } from "../../components/skillDetailUtils";
 import { InstallCommandCard } from "../../components/SkillInstallSurface";
+import { ThemePreviewWindow } from "../../components/ThemePreviewWindow";
 import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Badge } from "../../components/ui/badge";
 import {
@@ -63,7 +63,9 @@ import {
   DialogTitle,
 } from "../../components/ui/dialog";
 import { getActivityTrendEndDay } from "../../lib/activityTrend";
+import { hasOfficialBadge } from "../../lib/badges";
 import { formatRetryDelay } from "../../lib/formatRetryDelay";
+import { resolveLegacyPluginShortcut } from "../../lib/legacyPluginShortcut";
 import { buildPluginMeta, buildSocialMetaHead } from "../../lib/og";
 import { getOpenClawPackageCandidateNames } from "../../lib/openClawExtensionSlugs";
 import { buildPublisherProfileHref } from "../../lib/ownerRoute";
@@ -79,15 +81,10 @@ import {
   type PackageVersionDetail,
 } from "../../lib/packageApi";
 import { familyLabel } from "../../lib/packageLabels";
-import {
-  buildPluginCanonicalHrefForRequestedPath,
-  buildPluginDetailHref,
-  buildPluginSecurityAuditHref,
-  parseScopedPackageName,
-} from "../../lib/pluginRoutes";
 import { formatValidationFindingMessage } from "../../lib/pluginValidationFormat";
 import { presentationTitle } from "../../lib/presentationTitle";
 import { buildReadmeAssetBaseUrl } from "../../lib/readmeAssetBaseUrl";
+import { themeChipStyle, themeModeFor, useSiteThemeMode } from "../../lib/themePreviewTokens";
 import { useAuthStatus } from "../../lib/useAuthStatus";
 import { useDeferredPackageActivityTrend } from "../../lib/useDeferredActivityTrend";
 import { useHeroCreatorPublisher } from "../../lib/useHeroCreatorPublisher";
@@ -132,7 +129,32 @@ export type PluginDetailLoaderData = {
   versions: Awaited<ReturnType<typeof fetchPackageVersions>> | null | undefined;
   readme: string | null;
   rateLimited: PluginDetailRateLimitState;
+  promptTryLinks?: Array<{ prompt: string; href: string }>;
 };
+
+function isDesktopPluginName(name: string) {
+  // The desktop app accepts unscoped names and @scope/name, not legacy owner/name.
+  return name.length <= 214 && /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name);
+}
+
+async function buildPromptTryLinks(name: string, prompts: readonly string[] | undefined) {
+  // The release can opt back into listing links for older desktop or Gateway versions.
+  if (
+    import.meta.env.VITE_ENABLE_PLUGIN_PROMPT_DEEP_LINKS === "0" ||
+    !prompts?.length ||
+    !isDesktopPluginName(name)
+  ) {
+    return undefined;
+  }
+  const encoder = new TextEncoder();
+  // These strings were already normalized at publish. Don't hash labels or re-normalize here.
+  return Promise.all(
+    [...new Set(prompts)].map(async (prompt) => {
+      const example = await sha256Hex(encoder.encode(prompt));
+      return { prompt, href: `openclaw://plugins/try?${new URLSearchParams({ name, example })}` };
+    }),
+  ).catch(() => undefined); // Keep the listing links if Web Crypto is unavailable.
+}
 
 export async function loadPluginDetail(
   requestedName: string,
@@ -189,7 +211,18 @@ export async function loadPluginDetail(
         : Promise.resolve(null),
     ]);
 
-    return { detail, version, versions: undefined, readme, rateLimited: null };
+    const promptTryLinks = await buildPromptTryLinks(
+      detail.package.name,
+      version?.version?.pluginManifestSummary?.recommendedPrompts,
+    );
+    return {
+      detail,
+      version,
+      versions: undefined,
+      readme,
+      rateLimited: null,
+      ...(promptTryLinks ? { promptTryLinks } : {}),
+    };
   } catch (error) {
     if (isRateLimitedPackageApiError(error)) {
       return {
@@ -219,53 +252,7 @@ export function pluginDetailHead(name: string, loaderData?: PluginDetailLoaderDa
 }
 
 export const Route = createFileRoute("/plugins/$name")({
-  beforeLoad: ({ location, params }) => {
-    if (parseScopedPackageName(params.name)) {
-      const encodedSecurityPrefix = `/plugins/${encodeURIComponent(params.name)}/security/`;
-      const encodedSecurityAuditPath = `/plugins/${encodeURIComponent(params.name)}/security-audit`;
-      if (location.pathname.startsWith(encodedSecurityPrefix)) {
-        throw redirect({
-          href: buildPluginSecurityAuditHref(params.name),
-          statusCode: 308,
-        });
-      }
-      if (location.pathname === encodedSecurityAuditPath) {
-        throw redirect({
-          href: buildPluginSecurityAuditHref(params.name),
-          statusCode: 308,
-        });
-      }
-
-      throw redirect({
-        href: buildPluginDetailHref(params.name),
-        statusCode: 308,
-      });
-    }
-  },
-  loader: async ({ location, params }) => {
-    const data = await loadPluginDetail(params.name);
-    const ownerHandle = data.detail.owner?.handle ?? null;
-    const packageName = data.detail.package?.name ?? null;
-
-    if (packageName && ownerHandle) {
-      throw redirect({
-        href: buildPluginCanonicalHrefForRequestedPath(
-          location?.pathname ?? buildPluginDetailHref(params.name),
-          params.name,
-          packageName,
-          {
-            ownerHandle,
-          },
-        ),
-        replace: true,
-      });
-    }
-
-    return data;
-  },
-  head: ({ params, loaderData }) => pluginDetailHead(params.name, loaderData),
-  pendingComponent: PluginDetailPending,
-  component: PluginDetailRoute,
+  beforeLoad: resolveLegacyPluginShortcut,
 });
 
 function formatArtifactSize(value: number | null | undefined): string | null {
@@ -331,6 +318,115 @@ function compatibilityFieldIcon(key: string): LucideIcon | undefined {
 
 function formatCompatibilityLabel(key: string): string {
   return key.replace(/([A-Z])/g, " $1").replace(/^./, (s) => s.toUpperCase());
+}
+
+function PluginRecommendedPrompts({
+  prompts,
+  title,
+  icon,
+  href,
+  tryLinks,
+}: {
+  prompts: readonly string[];
+  title: string;
+  icon: ReactNode;
+  href?: string;
+  tryLinks?: PluginDetailLoaderData["promptTryLinks"];
+}) {
+  const hintId = useId();
+  const Row = href ? "a" : "div";
+  return (
+    <section className="plugin-recommended-prompts" aria-label="Example prompts">
+      {[...new Set(prompts)].map((prompt) => (
+        <Row
+          key={prompt}
+          className="plugin-prompt-row"
+          href={href ? (tryLinks?.find((link) => link.prompt === prompt)?.href ?? href) : undefined}
+          aria-describedby={href ? hintId : undefined}
+        >
+          <span>
+            <strong>
+              <span aria-hidden="true">{icon}</span>
+              {title}
+            </strong>{" "}
+            {prompt}
+          </span>
+          {href ? <ArrowRight size={16} aria-hidden="true" /> : null}
+        </Row>
+      ))}
+      {href ? (
+        <small id={hintId}>
+          {tryLinks?.length
+            ? "Opens this example in OpenClaw. Approve installation if needed, then review the draft."
+            : "Opens the plugin in OpenClaw. Choose a prompt there to try it."}
+        </small>
+      ) : null}
+    </section>
+  );
+}
+
+// The theme section mirrors the Control UI: a live mini preview, then the pack's themes as
+// Settings > Appearance cards. Clicking a card switches the preview.
+function PluginThemePreview({ themes }: { themes: ThemePreview[] }) {
+  const siteMode = useSiteThemeMode();
+  const [selected, setSelected] = useState(0);
+  const [chosenMode, setChosenMode] = useState<"light" | "dark" | null>(null);
+  const theme = themes[selected] ?? themes[0];
+  if (!theme) return null;
+  const modes = (["light", "dark"] as const).filter((mode) => theme[mode]);
+  const mode = themeModeFor(theme, chosenMode ?? siteMode);
+  return (
+    <section className="plugin-manifest-section" aria-labelledby="plugin-theme-preview-title">
+      <div className="plugin-theme-heading">
+        <h3 id="plugin-theme-preview-title">Theme preview</h3>
+        {modes.length > 1 ? (
+          <div className="plugin-theme-modes" role="group" aria-label="Color mode">
+            {modes.map((choice) => (
+              <button
+                key={choice}
+                type="button"
+                aria-pressed={choice === mode}
+                onClick={() => setChosenMode(choice)}
+              >
+                {choice === "light" ? "Light" : "Dark"}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <Badge variant="compact">{modes[0] === "dark" ? "Dark" : "Light"} only</Badge>
+        )}
+      </div>
+      <ThemePreviewWindow theme={theme} mode={mode} />
+      <h3 className="plugin-theme-cards-title">Themes in this pack</h3>
+      <div className="theme-settings-grid" role="group" aria-label="Themes in this pack">
+        {themes.map((choice, index) => (
+          <button
+            key={choice.id}
+            type="button"
+            className={"theme-settings-card" + (index === selected ? " is-active" : "")}
+            aria-pressed={index === selected}
+            onClick={() => setSelected(index)}
+          >
+            <span
+              className="theme-settings-card-swatch"
+              data-mode={themeModeFor(choice, mode)}
+              style={themeChipStyle(choice)}
+              aria-hidden="true"
+            >
+              <i />
+              <i />
+              <span>
+                <i />
+                <i />
+              </span>
+              {index === selected ? <Check className="theme-settings-card-check" /> : null}
+            </span>
+            <span className="theme-settings-card-label">{choice.name}</span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
 }
 
 function PluginManifestConfigurationPanel({ fields }: { fields: PluginConfigField[] }) {
@@ -696,12 +792,6 @@ function PluginValidationFindingCard({
   );
 }
 
-function PluginDetailRoute() {
-  const { name } = Route.useParams();
-  const loaderData = Route.useLoaderData() as PluginDetailLoaderData;
-  return <PluginDetailPage name={name} loaderData={loaderData} />;
-}
-
 export function PluginDetailPending() {
   return (
     <main className="catalog-detail-page plugin-detail-page" aria-busy="true">
@@ -897,6 +987,7 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
   const pkg = detail.package;
   const title = presentationTitle(pkg.displayName, pkg.name);
   const publisherHandle = (heroCreatorPublisher?.handle ?? pkg.ownerHandle)?.replace(/^@+/, "");
+  const showOfficialBadge = hasOfficialBadge(pkg.isOfficial, heroCreatorPublisher?.official);
   const latestRelease = version?.version ?? null;
   const isDownloadBlocked =
     pkg.scanStatus === "malicious" || latestRelease?.verification?.scanStatus === "malicious";
@@ -910,21 +1001,24 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
   const cliInstallTarget =
     isPlugin && !installTarget.includes("/") ? `${installTarget}@latest` : installTarget;
   const installCommand = `openclaw ${isPlugin ? "plugins" : "skills"} install ${isPlugin ? "clawhub:" : ""}${cliInstallTarget}`;
-  const installCommandCard = (
+  const canInstallInDesktop = isPlugin && Boolean(pkg.latestVersion) && !isDownloadBlocked;
+  const fallbackInstallCard = !canInstallInDesktop && !isDownloadBlocked && (
     <InstallCommandCard
       cliCommand={installCommand}
       prompt={formatOpenClawPrompt(installTarget, isPlugin ? "package" : "skill")}
       cliCopyAriaLabel={isPlugin ? "Copy plugin install command" : "Copy skill install command"}
-      desktopInstall={
-        isPlugin && pkg.latestVersion && !isDownloadBlocked
-          ? { family: "plugins", name: pkg.name }
-          : undefined
-      }
     />
   );
 
   const compatibility = latestRelease?.compatibility ?? pkg.compatibility;
   const pluginManifestSummary = latestRelease?.pluginManifestSummary ?? null;
+  const themePreviews = pluginManifestSummary?.themes?.length ? pluginManifestSummary.themes : null;
+  const recommendedPrompts =
+    isPlugin && !isDownloadBlocked ? pluginManifestSummary?.recommendedPrompts : undefined;
+  const promptHref =
+    canInstallInDesktop && isDesktopPluginName(pkg.name)
+      ? buildOpenClawInstallHref("plugins", pkg.name)
+      : undefined;
   const verification = latestRelease?.verification ?? pkg.verification;
   const readmeAssetBaseUrl = buildReadmeAssetBaseUrl(
     verification?.sourceRepo,
@@ -1206,13 +1300,18 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
           />
         }
         title={title}
+        headerAction={
+          canInstallInDesktop && (
+            <OpenClawInstall family="plugins" name={pkg.name} cliCommand={installCommand} />
+          )
+        }
         publisher={
-          heroCreatorPublisher || publisherHandle ? (
+          heroCreatorPublisher || publisherHandle || showOfficialBadge ? (
             <>
               {heroCreatorPublisher?.displayName ? (
                 <strong>{heroCreatorPublisher.displayName}</strong>
               ) : null}
-              {heroCreatorPublisher?.official ? <OfficialBadge iconOnly size={16} /> : null}
+              {showOfficialBadge ? <OfficialBadge iconOnly size={16} /> : null}
               {publisherHandle ? (
                 <a
                   href={buildPublisherProfileHref(publisherHandle)}
@@ -1233,7 +1332,7 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
         }
         sidebar={
           <>
-            {!isDownloadBlocked && installCommandCard}
+            {fallbackInstallCard}
             <PluginCatalogRail
               releaseDetails={
                 <PluginPackageDetails
@@ -1277,6 +1376,24 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
         ) : null}
         {validationAvailabilityAlert}
         {validationPanel}
+        {recommendedPrompts?.length ? (
+          <PluginRecommendedPrompts
+            prompts={recommendedPrompts}
+            title={title}
+            icon={
+              <MarketplaceIcon
+                kind="plugin"
+                label={title}
+                imageUrl={pkg.icon}
+                publisherFallback={owner}
+                size="xs"
+              />
+            }
+            href={promptHref}
+            tryLinks={loaderData.promptTryLinks}
+          />
+        ) : null}
+        {themePreviews ? <PluginThemePreview themes={themePreviews} /> : null}
         <PluginCatalogOverview
           manifest={pluginManifestSummary}
           publisherHandle={publisherHandle}

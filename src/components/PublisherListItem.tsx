@@ -9,7 +9,13 @@ import { MarketplaceIcon } from "./MarketplaceIcon";
 import { OfficialBadge } from "./OfficialBadge";
 
 type PublisherListItemProps = {
-  publisher: PublicPublisherListItem;
+  publisher: Pick<
+    PublicPublisherListItem,
+    "kind" | "handle" | "displayName" | "image" | "bio" | "official"
+  > & {
+    stats: Pick<PublicPublisherListItem["stats"], "skills" | "packages" | "downloads">;
+    publishedItems?: PublicPublisherPublishedItem[];
+  };
   showOfficialBadge?: boolean;
   showPublishedRail?: boolean;
 };
@@ -70,7 +76,9 @@ export function PublisherListItem({
       </div>
       <div className={`publisher-card-stats${showPublishedRail ? "" : " is-plain"}`}>
         <span className="publisher-card-stat">
-          {showPublishedRail ? <PublishedRail items={publisher.publishedItems} /> : null}
+          {showPublishedRail && publisher.publishedItems ? (
+            <PublishedRail items={publisher.publishedItems} />
+          ) : null}
           <strong>{formatCompactStat(publishedCount)}</strong>
           published
         </span>

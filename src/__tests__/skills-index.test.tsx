@@ -325,6 +325,30 @@ describe("SkillsIndex", () => {
     expect(convexHttpMock.query).not.toHaveBeenCalled();
   });
 
+  it("keeps the Official mark on a native Trending browse row", async () => {
+    loaderDataMock = {
+      kind: "browse",
+      key: '{"numItems":20,"dir":"desc"}',
+      nextCursor: null,
+      results: [
+        {
+          trending: {
+            id: "clawhub:demo",
+            source: "clawhub",
+            canonicalUrl: "/composio/demo",
+            displayName: "Demo",
+            official: true,
+            publisher: { handle: "composio" },
+            metrics: { trending24hDownloads: 7 },
+          },
+        },
+      ],
+    };
+    render(<SkillsIndex />);
+    await act(async () => {});
+    expect(screen.getByLabelText("Official").closest("a")?.textContent).toContain("@composio");
+  });
+
   it("continues scanning when the server returns an empty filtered transport page", async () => {
     convexHttpMock.query.mockResolvedValueOnce({ page: [], hasMore: true, nextCursor: "scan-2" });
     loaderDataMock = await loadInitialSkillsData({});

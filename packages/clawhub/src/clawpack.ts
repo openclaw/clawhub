@@ -183,7 +183,12 @@ export function parseClawPack(
     throw new Error("ClawPack must be a gzip-compressed npm pack tarball", { cause: error });
   }
 
-  const entries = parseTarEntries(tarBytes);
+  return readClawPackEnvelope(parseTarEntries(tarBytes));
+}
+
+// Both tar readers validate paths, sizes and file contents before this step.
+// In particular the portal reader can resolve npm's bounded PAX path records.
+export function readClawPackEnvelope(entries: ClawPackEntry[]): ParsedClawPack {
   const packageJsonEntry = entries.find((entry) => entry.path === "package.json");
   if (!packageJsonEntry) throw new Error("ClawPack must contain package/package.json");
   if (packageJsonEntry.bytes.byteLength > MAX_PACKAGE_JSON_BYTES) {

@@ -3,19 +3,16 @@ import { DocsLinks } from "clawhub-schema/docsLinks";
 import { getPackageScopeOwnerMismatch } from "clawhub-schema/packageNames";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { ExternalLink, Info, Lock } from "lucide-react";
-import { type ReactNode, startTransition, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import semver from "semver";
 import { toast } from "sonner";
 import { api } from "../../../convex/_generated/api";
-import { MAX_PUBLISH_FILE_BYTES, MAX_PUBLISH_TOTAL_BYTES } from "../../../convex/lib/publishLimits";
+import type { Id } from "../../../convex/_generated/dataModel";
 import { CatalogMetadataFields } from "../../components/CatalogMetadataFields";
 import { getCatalogTopicLabels, hasCatalogTopicInput } from "../../components/CatalogTopicInput";
 import { EmptyState } from "../../components/EmptyState";
 import { Container } from "../../components/layout/Container";
-import {
-  PackageSourceChooser,
-  type PackagePickSource,
-} from "../../components/PackageSourceChooser";
+import { PackageSourceChooser } from "../../components/PackageSourceChooser";
 import {
   PluginPublishSubmittedDialog,
   type SubmittedPlugin,
@@ -34,20 +31,21 @@ import { Label } from "../../components/ui/label";
 import { Textarea } from "../../components/ui/textarea";
 import { VersionInput } from "../../components/VersionInput";
 import { captureAnalyticsOperation, emitAnalytics } from "../../lib/analyticsEvents";
+import { copyText } from "../../lib/clipboard";
 import {
   detectRelativeReadmeAssets,
   type RelativeReadmeAssetReport,
 } from "../../lib/detectRelativeReadmeAssets";
+import type { PluginFileEntry } from "../../lib/packageUpload";
 import {
-  buildPackageUploadEntries,
-  filterIgnoredPackageFiles,
-  normalizePackageUploadFiles,
-} from "../../lib/packageUpload";
-import { derivePluginPrefill } from "../../lib/pluginPublishPrefill";
+  preparePluginPortalSelection,
+  uploadPluginArchive,
+  type PluginPortalSelection,
+  type PackagePickSource,
+} from "../../lib/pluginPortalSelection";
 import { buildPluginDetailHref, displayPluginPackageName } from "../../lib/pluginRoutes";
 import { buildReadmeAssetBaseUrl } from "../../lib/readmeAssetBaseUrl";
-import { expandFilesWithReport } from "../../lib/uploadFiles";
-import { formatPublishError, hashFile, uploadFile } from "../../lib/uploadUtils";
+import { formatPublishError } from "../../lib/uploadUtils";
 import { useAuthStatus } from "../../lib/useAuthStatus";
 import { useChangelogPreview } from "../../lib/useChangelogPreview";
 
@@ -69,11 +67,9 @@ export const Route = createFileRoute("/plugins/publish")({
 const apiRefs = api as unknown as {
   packages: {
     generateChangelogPreview: unknown;
-    publishRelease: unknown;
   };
 };
 
-const SHOW_CLAWPACK_ONBOARDING_BANNER = false;
 const PLUGIN_PUBLISHING_GUIDE_URL = "https://docs.openclaw.ai/clawhub/publishing#plugins";
 
 function normalizePublisherHandle(handle: string) {
@@ -99,15 +95,9 @@ function normalizePluginPackageName(name: string) {
   return /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(normalized) ? normalized : null;
 }
 
-function findReadmeFile(files: File[]): File | null {
-  // Match the same lookup the publish backend uses (readme.md / readme.mdx)
-  // by going through the shared upload-path normalizer so we see the exact
-  // path the server will see — including any shared-top-level-folder
-  // stripping. We pick the shallowest README so root-level READMEs win over
-  // ones nested in `examples/` etc.
-  const normalized = normalizePackageUploadFiles(files);
+function findReadmeFile(entries: PluginFileEntry[]): File | null {
   const candidates: Array<{ file: File; depth: number }> = [];
-  for (const entry of normalized) {
+  for (const entry of entries) {
     const lower = entry.path.toLowerCase();
     if (lower === "readme.md" || lower === "readme.mdx") {
       candidates.push({ file: entry.file, depth: 1 });
@@ -131,7 +121,9 @@ const EMPTY_README_ASSET_REPORT: RelativeReadmeAssetReport = {
   unresolvableTotal: 0,
 };
 
-async function scanReadmeRelativeAssets(files: File[]): Promise<RelativeReadmeAssetReport> {
+async function scanReadmeRelativeAssets(
+  files: PluginFileEntry[],
+): Promise<RelativeReadmeAssetReport> {
   const readme = findReadmeFile(files);
   if (!readme) return EMPTY_README_ASSET_REPORT;
   try {
@@ -149,21 +141,71 @@ type PluginPublishResult = {
 };
 
 function parsePluginPublishResult(result: unknown): PluginPublishResult {
-  if (result === null || typeof result !== "object") {
-    return { isPending: false, hasPluginPage: false, packageName: null };
+  if (
+    !result ||
+    typeof result !== "object" ||
+    !("ok" in result) ||
+    result.ok !== true ||
+    !(
+      ("releaseId" in result && typeof result.releaseId === "string") ||
+      ("status" in result &&
+        result.status === "pending" &&
+        "attemptId" in result &&
+        typeof result.attemptId === "string")
+    )
+  ) {
+    throw new Error("ClawHub did not return a release receipt.");
   }
   return {
-    isPending: "status" in result && result.status === "pending",
+    isPending:
+      ("status" in result && result.status === "pending") ||
+      ("publicationStatus" in result && result.publicationStatus === "pending"),
     hasPluginPage: "packageId" in result && typeof result.packageId === "string",
     packageName:
       "packageName" in result && typeof result.packageName === "string" ? result.packageName : null,
   };
 }
 
-function PluginPublishError({ message }: { message: string }) {
+type PortalStage = "Preparation" | "Upload setup" | "Upload" | "Release";
+type PortalFailure = { stage: PortalStage; message: string; reference: string };
+const EMPTY_ENTRIES: PluginFileEntry[] = [];
+
+function portalFailure(stage: PortalStage, error: unknown, reference: string): PortalFailure {
+  // Correlate browser-only failures (including a dropped storage request) without logging URLs or contents.
+  console.warn("plugin_portal_upload", { stage, reference, outcome: "failed" });
+  return { stage, message: formatPublishError(error), reference };
+}
+
+function PluginPublishError({ error }: { error: PortalFailure }) {
+  const [copyStatus, setCopyStatus] = useState("");
   return (
     <div className="plugin-publish-error-text" role="alert">
-      {message}
+      <p>
+        <strong>{error.stage} failed.</strong> {error.message}
+      </p>
+      <p>
+        {error.stage === "Release"
+          ? "Your archive is uploaded. For a temporary failure, retry the release without uploading it again."
+          : error.stage !== "Preparation"
+            ? "Your archive is ready. Retry the upload without selecting it again."
+            : "Check the package and choose it again."}
+      </p>
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span>
+          Support reference: <code>{error.reference}</code>
+        </span>
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          onClick={async () => {
+            const ok = await copyText(error.reference).catch(() => false);
+            setCopyStatus(ok ? "Copied" : "Copy failed — select the reference above");
+          }}
+        >
+          {copyStatus || "Copy reference"}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -179,10 +221,8 @@ export function PublishPluginRoute() {
     api.packages.getManageContext,
     me && search.name ? { name: search.name } : "skip",
   );
-  const generateUploadUrl = useMutation(api.uploads.generateUploadUrl);
-  const publishRelease = useAction(apiRefs.packages.publishRelease as never) as unknown as (args: {
-    payload: unknown;
-  }) => Promise<unknown>;
+  const beginUpload = useMutation(api.pluginPortalUploads.begin);
+  const publishRelease = useAction(api.pluginPortalUploads.publish);
   const generateChangelogPreview = useAction(
     apiRefs.packages.generateChangelogPreview as never,
   ) as unknown as (args: {
@@ -208,17 +248,25 @@ export function PublishPluginRoute() {
   const [sourceCommit, setSourceCommit] = useState("");
   const [sourceRef, setSourceRef] = useState("");
   const [sourcePath, setSourcePath] = useState(".");
-  const [bundleFormat, setBundleFormat] = useState("");
   const [hostTargets, setHostTargets] = useState("");
-  const [files, setFiles] = useState<File[]>([]);
-  const [packageSourceKind, setPackageSourceKind] = useState<PackagePickSource | null>(null);
-  const [ignoredPaths, setIgnoredPaths] = useState<string[]>([]);
+  const [selection, setSelection] = useState<
+    (PluginPortalSelection & { reference: string }) | null
+  >(null);
+  const [staged, setStaged] = useState<{
+    ticket: Id<"pluginPortalUploads">;
+    storageId: Id<"_storage">;
+  } | null>(null);
+  const bundleFormat = selection?.prefill.bundleFormat;
+  const entries = selection?.entries ?? EMPTY_ENTRIES;
+  const [stage, setStage] = useState<PortalStage | null>(null);
+  const busy = useRef(false);
+  const received = useRef(false);
   const [readmeAssetReport, setReadmeAssetReport] =
     useState<RelativeReadmeAssetReport>(EMPTY_README_ASSET_REPORT);
-  const [codePluginFieldIssues, setCodePluginFieldIssues] = useState<string[]>([]);
+  const codePluginFieldIssues = selection?.prefill.missingRequiredFields;
   const [status, setStatus] = useState<string | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const isSubmitting = stage !== null;
+  const [error, setError] = useState<PortalFailure | null>(null);
   const [submittedPlugin, setSubmittedPlugin] = useState<SubmittedPlugin | null>(null);
   const showChangelogField = Boolean(search.name);
 
@@ -232,27 +280,13 @@ export function PublishPluginRoute() {
     return findPublisherMembership(publishers, ownerHandle)?.publisher ?? null;
   }, [ownerHandle, publishers]);
 
-  const totalBytes = useMemo(() => files.reduce((sum, file) => sum + file.size, 0), [files]);
-  const normalizedPaths = useMemo(
-    () => normalizePackageUploadFiles(files).map((entry) => entry.path),
-    [files],
+  const totalBytes = useMemo(
+    () => entries.reduce((sum, { file }) => sum + file.size, 0),
+    [entries],
   );
-  const oversizedFiles = useMemo(
-    () => files.filter((file) => file.size > MAX_PUBLISH_FILE_BYTES),
-    [files],
-  );
-  const oversizedFileNames = useMemo(
-    () => oversizedFiles.slice(0, 3).map((file) => file.name),
-    [oversizedFiles],
-  );
-  const validationError =
-    oversizedFiles.length > 0
-      ? `Each file must be 10MB or smaller: ${oversizedFileNames.join(", ")}`
-      : totalBytes > MAX_PUBLISH_TOTAL_BYTES
-        ? "Total file size exceeds 50MB."
-        : null;
-  const isMetadataLocked = files.length === 0;
-  const isNewPluginPublishEmpty = files.length === 0 && !search.name;
+  const normalizedPaths = useMemo(() => entries.map(({ path }) => path), [entries]);
+  const isMetadataLocked = entries.length === 0;
+  const isNewPluginPublishEmpty = entries.length === 0 && !search.name;
   const metadataDisabled = isMetadataLocked || isSubmitting;
   const sourceFieldsRequired = family === "code-plugin";
   const ownerScopeError = useMemo(() => {
@@ -271,14 +305,21 @@ export function PublishPluginRoute() {
     }
     return blockers;
   }, [isMetadataLocked, name, sourceCommit, sourceFieldsRequired, sourceRepo, version]);
-  const hasPackageBlocker =
-    Boolean(validationError) || Boolean(ownerScopeError) || codePluginFieldIssues.length > 0;
+  const identityError =
+    name.trim() && !canonicalDraftName
+      ? "Choose a valid, non-reserved package name (for example @scope/plugin-name)."
+      : family === "code-plugin" && version.trim() && !semver.valid(version.trim())
+        ? "Code plugin versions must use semantic versioning (for example 1.2.3)."
+        : null;
+  const hasPackageBlocker = Boolean(
+    identityError || ownerScopeError || codePluginFieldIssues?.length,
+  );
   const hasPublished =
     status?.startsWith("Published.") || status?.startsWith("Publish received.") || false;
   const isPublisherLoading = me !== null && me !== undefined && publishers === undefined;
   const isExistingContextLoading = Boolean(me && search.name && existing === undefined);
   const isPluginPageLookupLoading = Boolean(
-    me && files.length > 0 && canonicalDraftName && existingPluginPage === undefined,
+    me && entries.length > 0 && canonicalDraftName && existingPluginPage === undefined,
   );
   const isPublishDisabled =
     !isAuthenticated ||
@@ -301,9 +342,9 @@ export function PublishPluginRoute() {
     if (!ownerHandle) return "Select a publisher to publish.";
     if (!selectedPublisher) return "Select an available publisher to publish.";
     if (isMetadataLocked) return "Complete plugin files to publish.";
-    if (validationError) return `Fix: ${validationError}`;
+    if (identityError) return identityError;
     if (ownerScopeError) return `Fix: ${ownerScopeError}`;
-    if (codePluginFieldIssues.length > 0) {
+    if (codePluginFieldIssues?.length) {
       return `Fix package metadata: ${formatInlineList(codePluginFieldIssues)}.`;
     }
     const missing = submitBlockers.flatMap(missingPluginPublishLabel);
@@ -314,6 +355,7 @@ export function PublishPluginRoute() {
     return null;
   }, [
     codePluginFieldIssues,
+    identityError,
     isAuthenticated,
     isExistingContextLoading,
     isMetadataLocked,
@@ -324,7 +366,6 @@ export function PublishPluginRoute() {
     ownerScopeError,
     selectedPublisher,
     submitBlockers,
-    validationError,
   ]);
 
   const readmeAssetWarning = useMemo(() => {
@@ -364,47 +405,48 @@ export function PublishPluginRoute() {
     };
   }, [readmeAssetReport, sourceRepo, sourceCommit, sourcePath]);
 
-  const onPickFiles = async (selected: File[], sourceKind: PackagePickSource) => {
-    const expanded = await expandFilesWithReport(selected);
-    const filtered = await filterIgnoredPackageFiles(expanded.files);
-    const normalized = normalizePackageUploadFiles(filtered.files);
-    const nextIgnoredPaths = [
-      ...new Set([...expanded.ignoredLocalMetadataPaths, ...filtered.ignoredPaths]),
-    ];
-    setFiles(filtered.files);
-    setPackageSourceKind(sourceKind);
-    setIgnoredPaths(nextIgnoredPaths);
+  const resetSelection = () => {
+    setSelection(null);
+    setStaged(null);
+    received.current = false;
     invalidateChangelog();
-    setError(null);
-    setStatus(null);
-    setSubmittedPlugin(null);
-    setReadmeAssetReport(await scanReadmeRelativeAssets(filtered.files));
-    const prefill = await derivePluginPrefill(normalized);
-    setCodePluginFieldIssues(prefill.missingRequiredFields ?? []);
-    if (prefill.family === "code-plugin") setFamily(prefill.family);
-    if (prefill.name) setName(prefill.name);
-    if (prefill.displayName) setDisplayName(prefill.displayName);
-    if (prefill.version) setVersion(prefill.version);
-    if (prefill.sourceRepo) setSourceRepo(prefill.sourceRepo);
-    if (prefill.bundleFormat) setBundleFormat(prefill.bundleFormat);
-    if (prefill.hostTargets) setHostTargets(prefill.hostTargets);
-  };
-
-  const clearSelectedFiles = () => {
-    setFiles([]);
-    setPackageSourceKind(null);
-    setIgnoredPaths([]);
-    setCodePluginFieldIssues([]);
-    invalidateChangelog();
-    // Without this reset the README warning Badge keeps showing the previous
-    // package's relative-asset findings until the next pick's async scan
-    // finishes — which is misleading both while no package is selected and
-    // during the brief window between setFiles() and setReadmeAssetReport()
-    // inside onPickFiles().
     setReadmeAssetReport(EMPTY_README_ASSET_REPORT);
     setError(null);
     setStatus(null);
     setSubmittedPlugin(null);
+  };
+
+  const onPickFiles = async (
+    selected: File[] | (() => Promise<File[]>),
+    sourceKind: PackagePickSource,
+  ) => {
+    if (busy.current) return;
+    busy.current = true;
+    resetSelection();
+    setStage("Preparation");
+    const reference = crypto.randomUUID();
+    try {
+      const prepared = await preparePluginPortalSelection(
+        typeof selected === "function" ? await selected() : selected,
+        sourceKind,
+      );
+      const { prefill } = prepared;
+      const report = await scanReadmeRelativeAssets(prepared.entries);
+      setSelection({ ...prepared, reference });
+      setReadmeAssetReport(report);
+      setFamily(prefill.family);
+      if (prefill.name) setName(prefill.name);
+      if (prefill.displayName) setDisplayName(prefill.displayName);
+      if (prefill.version || prefill.family === "bundle-plugin")
+        setVersion(prefill.version ?? search.nextVersion ?? "");
+      if (prefill.sourceRepo) setSourceRepo(prefill.sourceRepo);
+      setHostTargets(prefill.hostTargets ?? "");
+    } catch (cause) {
+      setError(portalFailure("Preparation", cause, reference));
+    } finally {
+      busy.current = false;
+      setStage(null);
+    }
   };
 
   useEffect(() => {
@@ -440,7 +482,7 @@ export function PublishPluginRoute() {
     const packageName = name.trim();
     const packageVersion = version.trim();
     if (!packageName || !semver.valid(packageVersion)) return;
-    const readmeFile = findReadmeFile(files);
+    const readmeFile = findReadmeFile(entries);
     if (!readmeFile) return;
 
     const key = [
@@ -467,7 +509,7 @@ export function PublishPluginRoute() {
     void preview?.promise.catch(() => {});
   }, [
     family,
-    files,
+    entries,
     generateChangelogPreview,
     isMetadataLocked,
     name,
@@ -476,6 +518,131 @@ export function PublishPluginRoute() {
     startChangelogPreview,
     version,
   ]);
+
+  const submit = async () => {
+    if (busy.current || received.current || isPublishDisabled || !selection || !selectedPublisher)
+      return;
+    busy.current = true;
+    let activeStage: PortalStage = staged ? "Release" : "Upload setup";
+    const operation = captureAnalyticsOperation("plugin_publish");
+    setError(null);
+    setStage(activeStage);
+    try {
+      emitAnalytics("form_attempt", { form_id: "plugin_publish", ui_location: "publish" });
+      let upload = staged;
+      if (!upload) {
+        const binding = await beginUpload({
+          format: selection.format,
+          size: selection.archive.size,
+          sha256: selection.sha256,
+          reference: selection.reference,
+        });
+        activeStage = "Upload";
+        setStage(activeStage);
+        const storageId = await uploadPluginArchive(
+          binding.uploadUrl,
+          binding.contentType,
+          selection.archive,
+        );
+        upload = { ticket: binding.ticket, storageId };
+        setStaged(upload);
+      }
+      activeStage = "Release";
+      setStage(activeStage);
+      const result = await publishRelease({
+        ...upload,
+        metadata: {
+          name: name.trim(),
+          displayName: displayName.trim() || undefined,
+          ownerHandle: selectedPublisher.handle,
+          family,
+          version: version.trim(),
+          changelog: changelog.trim(),
+          ...(hasCatalogTopicInput(topics) || topicsTouchedRef.current
+            ? { topics: getCatalogTopicLabels(topics) }
+            : {}),
+          ...(sourceRepo.trim() && sourceCommit.trim()
+            ? {
+                source: {
+                  kind: "github" as const,
+                  repo: sourceRepo.trim(),
+                  url: sourceRepo.trim().startsWith("http")
+                    ? sourceRepo.trim()
+                    : `https://github.com/${sourceRepo.trim().replace(/^\/+|\/+$/g, "")}`,
+                  ref: sourceRef.trim() || sourceCommit.trim(),
+                  commit: sourceCommit.trim(),
+                  path: sourcePath.trim() || ".",
+                  importedAt: Date.now(),
+                },
+              }
+            : {}),
+          ...(family === "bundle-plugin"
+            ? {
+                bundle: {
+                  format: bundleFormat,
+                  hostTargets: hostTargets
+                    .split(",")
+                    .map((entry) => entry.trim())
+                    .filter(Boolean),
+                },
+              }
+            : {}),
+        },
+      });
+      const publishResult = parsePluginPublishResult(result);
+      received.current = true;
+      // The server has accepted the artifact, not confirmed a public release.
+      operation?.emit("resource_action", {
+        action: "publish",
+        content_type: "plugin",
+        action_result: "accepted",
+        ui_location: "publish",
+      });
+      const submittedPackageName = publishResult.packageName ?? canonicalDraftName;
+      const existingPluginHasPage = Boolean(
+        submittedPackageName &&
+        (existingPluginPage?.package?.name === submittedPackageName ||
+          existing?.package?.name === submittedPackageName),
+      );
+      const hasSubmittedPluginPage = publishResult.hasPluginPage || existingPluginHasPage;
+      if (publishResult.isPending) {
+        if (hasSubmittedPluginPage) {
+          setStatus("Publish received. Security checks are running.");
+        } else {
+          setStatus("Publish received. Security checks are running.");
+          void navigate({ to: "/dashboard" });
+        }
+      } else {
+        setStatus("Published. Pending security checks and verification before public listing.");
+      }
+      if (hasSubmittedPluginPage) {
+        setSubmittedPlugin({
+          name: displayName.trim() || displayPluginPackageName(submittedPackageName ?? name.trim()),
+          path: buildPluginDetailHref(submittedPackageName ?? name.trim(), {
+            ownerHandle: selectedPublisher.handle,
+          }),
+          publisher: {
+            displayName: selectedPublisher.displayName,
+            handle: selectedPublisher.handle,
+          },
+        });
+      }
+    } catch (cause) {
+      operation?.emit("resource_action", {
+        action: "publish",
+        content_type: "plugin",
+        action_result: "error",
+        ui_location: "publish",
+      });
+      const failure = portalFailure(activeStage, cause, selection.reference);
+      setError(failure);
+      toast.error(failure.message);
+      setStatus(null);
+    } finally {
+      busy.current = false;
+      setStage(null);
+    }
+  };
 
   if (isAuthLoading) {
     return <PublishFormSkeleton />;
@@ -551,32 +718,29 @@ export function PublishPluginRoute() {
           </div>
         </header>
 
-        {SHOW_CLAWPACK_ONBOARDING_BANNER ? (
-          <Card className="mb-5 border-[rgba(255,107,74,0.3)] bg-[rgba(255,107,74,0.06)]">
-            <p className="text-sm font-medium text-[color:var(--ink)]">
-              ClawPack publishing is moving to npm-pack .tgz uploads.
-            </p>
-            <p className="mt-1 text-sm text-[color:var(--ink-soft)]">
-              Use the CLI for exact ClawPack bytes while the web uploader remains on the legacy
-              compatibility path.
-            </p>
-          </Card>
-        ) : null}
-
         <PackageSourceChooser
-          files={files}
+          fileCount={entries.length}
+          disabled={isSubmitting}
           totalBytes={totalBytes}
           normalizedPaths={normalizedPaths}
-          selectedSourceKind={packageSourceKind}
-          ignoredPaths={ignoredPaths}
+          selectedSourceKind={selection?.sourceKind ?? null}
+          repackDownload={selection?.repackDownload ?? false}
+          ignoredPaths={selection?.ignoredPaths ?? []}
           family={family}
-          validationError={validationError}
-          codePluginFieldIssues={codePluginFieldIssues}
+          codePluginFieldIssues={codePluginFieldIssues ?? []}
           onPickFiles={onPickFiles}
-          onClearFiles={clearSelectedFiles}
+          onClearFiles={() => {
+            if (!busy.current) resetSelection();
+          }}
           emptyStateLayout={isNewPluginPublishEmpty}
         />
 
+        {stage === "Preparation" ? (
+          <p role="status">Checking plugin files and preparing the archive…</p>
+        ) : null}
+        {error?.stage === "Preparation" ? (
+          <PluginPublishError key={error.reference} error={error} />
+        ) : null}
         {!isNewPluginPublishEmpty ? (
           <div className="contents">
             <Card
@@ -599,7 +763,7 @@ export function PublishPluginRoute() {
                       id="pluginName"
                       placeholder="Plugin name"
                       value={name}
-                      disabled={metadataDisabled}
+                      disabled={metadataDisabled || Boolean(staged)}
                       onChange={(event) => setName(event.target.value)}
                     />
                   </div>
@@ -622,7 +786,7 @@ export function PublishPluginRoute() {
                       id="pluginVersion"
                       placeholder="Version"
                       value={version}
-                      disabled={metadataDisabled}
+                      disabled={metadataDisabled || Boolean(staged)}
                       onValueChange={setVersion}
                     />
                   </div>
@@ -654,9 +818,8 @@ export function PublishPluginRoute() {
                         <Input
                           id="pluginBundleFormat"
                           placeholder="Bundle format"
-                          value={bundleFormat}
-                          disabled={metadataDisabled}
-                          onChange={(event) => setBundleFormat(event.target.value)}
+                          value={bundleFormat ?? ""}
+                          readOnly
                         />
                       </div>
                       <div className="flex flex-col gap-2">
@@ -690,7 +853,7 @@ export function PublishPluginRoute() {
                       id="pluginOwner"
                       value={ownerHandle}
                       memberships={publishers}
-                      disabled={metadataDisabled}
+                      disabled={metadataDisabled || Boolean(staged)}
                       onValueChange={setOwnerHandle}
                     />
                   </div>
@@ -862,7 +1025,9 @@ export function PublishPluginRoute() {
 
             <div className="mt-5 flex items-center justify-between gap-4">
               <div className="flex flex-col gap-2">
-                {error ? <PluginPublishError message={error} /> : null}
+                {error && error.stage !== "Preparation" ? (
+                  <PluginPublishError key={error.reference} error={error} />
+                ) : null}
                 {status ? (
                   <div className="text-sm text-[color:var(--ink-soft)]">{status}</div>
                 ) : null}
@@ -884,150 +1049,20 @@ export function PublishPluginRoute() {
                 type="button"
                 disabled={isPublishDisabled}
                 loading={isSubmitting}
-                onClick={() => {
-                  startTransition(() => {
-                    void (async () => {
-                      const operation = captureAnalyticsOperation("plugin_publish");
-                      try {
-                        emitAnalytics("form_attempt", {
-                          form_id: "plugin_publish",
-                          ui_location: "publish",
-                        });
-                        if (validationError) {
-                          emitAnalytics("form_validation_error", {
-                            form_id: "plugin_publish",
-                            field_name: "form",
-                            error_code: "invalid",
-                          });
-                          toast.error(validationError);
-                          return;
-                        }
-                        if (!selectedPublisher) {
-                          toast.error("Select an available publisher to publish.");
-                          return;
-                        }
-                        if (ownerScopeError) {
-                          toast.error(ownerScopeError);
-                          return;
-                        }
-                        if (family === "code-plugin" && codePluginFieldIssues.length > 0) {
-                          toast.error(
-                            `Missing required OpenClaw package metadata: ${codePluginFieldIssues.join(", ")}`,
-                          );
-                          return;
-                        }
-                        setIsSubmitting(true);
-                        setError(null);
-                        const uploaded = await buildPackageUploadEntries(files, {
-                          generateUploadUrl,
-                          hashFile,
-                          uploadFile,
-                        });
-                        const result = await publishRelease({
-                          payload: {
-                            name: name.trim(),
-                            displayName: displayName.trim() || undefined,
-                            ownerHandle: selectedPublisher.handle,
-                            family,
-                            version: version.trim(),
-                            changelog: changelog.trim(),
-                            ...(hasCatalogTopicInput(topics) || topicsTouchedRef.current
-                              ? { topics: getCatalogTopicLabels(topics) }
-                              : {}),
-                            ...(sourceRepo.trim() && sourceCommit.trim()
-                              ? {
-                                  source: {
-                                    kind: "github" as const,
-                                    repo: sourceRepo.trim(),
-                                    url: sourceRepo.trim().startsWith("http")
-                                      ? sourceRepo.trim()
-                                      : `https://github.com/${sourceRepo.trim().replace(/^\/+|\/+$/g, "")}`,
-                                    ref: sourceRef.trim() || sourceCommit.trim(),
-                                    commit: sourceCommit.trim(),
-                                    path: sourcePath.trim() || ".",
-                                    importedAt: Date.now(),
-                                  },
-                                }
-                              : {}),
-                            ...(family === "bundle-plugin"
-                              ? {
-                                  bundle: {
-                                    format: bundleFormat.trim() || undefined,
-                                    hostTargets: hostTargets
-                                      .split(",")
-                                      .map((entry) => entry.trim())
-                                      .filter(Boolean),
-                                  },
-                                }
-                              : {}),
-                            files: uploaded,
-                          },
-                        });
-                        const publishResult = parsePluginPublishResult(result);
-                        // The server has accepted the artifact, not confirmed a public release.
-                        operation?.emit("resource_action", {
-                          action: "publish",
-                          content_type: "plugin",
-                          action_result: "accepted",
-                          ui_location: "publish",
-                        });
-                        const submittedPackageName =
-                          publishResult.packageName ?? canonicalDraftName;
-                        const existingPluginHasPage = Boolean(
-                          submittedPackageName &&
-                          (existingPluginPage?.package?.name === submittedPackageName ||
-                            existing?.package?.name === submittedPackageName),
-                        );
-                        const hasSubmittedPluginPage =
-                          publishResult.hasPluginPage || existingPluginHasPage;
-                        if (publishResult.isPending) {
-                          if (hasSubmittedPluginPage) {
-                            setStatus("Publish received. Security checks are running.");
-                          } else {
-                            setStatus(null);
-                            void navigate({ to: "/dashboard" });
-                          }
-                        } else {
-                          setStatus(
-                            "Published. Pending security checks and verification before public listing.",
-                          );
-                        }
-                        if (hasSubmittedPluginPage) {
-                          setSubmittedPlugin({
-                            name:
-                              displayName.trim() ||
-                              displayPluginPackageName(submittedPackageName ?? name.trim()),
-                            path: buildPluginDetailHref(submittedPackageName ?? name.trim(), {
-                              ownerHandle: selectedPublisher.handle,
-                            }),
-                            publisher: {
-                              displayName: selectedPublisher.displayName,
-                              handle: selectedPublisher.handle,
-                            },
-                          });
-                        }
-                      } catch (publishError) {
-                        operation?.emit("resource_action", {
-                          action: "publish",
-                          content_type: "plugin",
-                          action_result: "error",
-                          ui_location: "publish",
-                        });
-                        const message = formatPublishError(publishError);
-                        setError(message);
-                        toast.error(message);
-                        setStatus(null);
-                      } finally {
-                        setIsSubmitting(false);
-                      }
-                    })();
-                  });
-                }}
+                onClick={() => void submit()}
               >
                 {isPublishDisabled && !isSubmitting ? (
                   <Lock className="h-4 w-4" aria-hidden="true" />
                 ) : null}
-                Publish plugin
+                {stage === "Release"
+                  ? "Submitting release…"
+                  : stage === "Upload" || stage === "Upload setup"
+                    ? "Uploading archive…"
+                    : error?.stage === "Release"
+                      ? "Retry release"
+                      : error?.stage === "Upload" || error?.stage === "Upload setup"
+                        ? "Retry upload"
+                        : "Publish plugin"}
               </Button>
             </div>
           </div>

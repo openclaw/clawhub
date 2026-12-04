@@ -2,6 +2,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { loadSmokeSkillFixture } from "../scripts/lib/smokeSkillFixture";
+import { buildPluginDetailHref } from "../src/lib/pluginRoutes";
 import { stubExternalMediaInVitePreview } from "./helpers/externalMedia";
 import { expectHealthyPage, trackRuntimeErrors, waitForHydration } from "./helpers/runtimeErrors";
 
@@ -14,6 +15,7 @@ type SeedFixtures = {
   plugin: {
     displayName: string;
     name: string;
+    ownerHandle?: string | null;
   };
 };
 
@@ -22,14 +24,6 @@ type PublicRouteCase = {
   path: (fixtures: SeedFixtures) => string;
   assert: (page: Page, fixtures: SeedFixtures) => Promise<void>;
 };
-
-function pluginDetailPath(name: string) {
-  const scopedMatch = /^@([^/]+)\/([^/]+)$/.exec(name.trim());
-  if (scopedMatch) {
-    return `/plugins/@${encodeURIComponent(scopedMatch[1]!)}/${encodeURIComponent(scopedMatch[2]!)}`;
-  }
-  return `/plugins/${encodeURIComponent(name.trim())}`;
-}
 
 function seedApiUrl(path: string) {
   const convexSiteUrl = process.env.VITE_CONVEX_SITE_URL?.trim();
@@ -107,7 +101,11 @@ async function fetchSeedFixtures(request: APIRequestContext): Promise<SeedFixtur
     `seed plugin catalog ${pluginPath} returned ${pluginResponse.status()}`,
   ).toBe(true);
   const pluginPayload = (await pluginResponse.json()) as {
-    items?: Array<{ displayName?: string | null; name?: string | null }>;
+    items?: Array<{
+      displayName?: string | null;
+      name?: string | null;
+      ownerHandle?: string | null;
+    }>;
   };
   const plugin = pluginPayload.items?.find((item) => item.name?.trim() && item.displayName?.trim());
   expect(plugin, "seed plugin catalog needs at least one public plugin").toBeTruthy();
@@ -121,6 +119,7 @@ async function fetchSeedFixtures(request: APIRequestContext): Promise<SeedFixtur
     plugin: {
       displayName: plugin!.displayName!.trim(),
       name: plugin!.name!.trim(),
+      ownerHandle: plugin!.ownerHandle,
     },
   };
 }
@@ -202,7 +201,7 @@ function publicRouteCases(): PublicRouteCase[] {
     },
     {
       label: "plugin detail",
-      path: (fixtures) => pluginDetailPath(fixtures.plugin.name),
+      path: ({ plugin }) => buildPluginDetailHref(plugin.name, plugin),
       assert: async (page, fixtures) => {
         await expect(
           page.getByRole("heading", { name: fixtures.plugin.displayName }).first(),
@@ -211,7 +210,7 @@ function publicRouteCases(): PublicRouteCase[] {
     },
     {
       label: "plugin security audit",
-      path: (fixtures) => `${pluginDetailPath(fixtures.plugin.name)}/security-audit`,
+      path: ({ plugin }) => `${buildPluginDetailHref(plugin.name, plugin)}/security-audit`,
       assert: async (page) => {
         await expect(
           page.getByText(/Security Audit|Security audit is unavailable/i).first(),
@@ -282,7 +281,7 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
-test("plugin catalog rail keeps browse links and audit reachable at phone and desktop widths", async ({
+test("plugin header install menu and catalog rail stay usable at phone and desktop widths", async ({
   page,
 }) => {
   const errors = trackRuntimeErrors(page);
@@ -291,19 +290,51 @@ test("plugin catalog rail keeps browse links and audit reachable at phone and de
   await waitForHydration(page);
   const detail = page.locator(".catalog-detail");
   const rail = detail.locator("aside");
-  const install = rail.getByRole("article", { name: "Install" });
-  await expect(detail.getByRole("button", { name: /^(Add|Install)$/ })).toHaveCount(0);
+  const header = detail.locator("header").filter({ has: page.getByRole("heading", { level: 1 }) });
+  const install = header.getByRole("link", { name: "Install in OpenClaw" });
+  const more = header.getByRole("button", { name: "More install options" });
+  await expect(install).toHaveAttribute(
+    "href",
+    "openclaw://plugins/install?name=%40openclaw%2Fcodex",
+  );
+  await expect(install).toHaveAccessibleDescription("Requires OpenClaw desktop app");
+  await expect(header.getByRole("link", { name: "OpenClaw desktop app" })).toHaveAttribute(
+    "href",
+    "https://openclaw.ai/install",
+  );
+  await expect(rail.getByRole("article", { name: "Install" })).toHaveCount(0);
   await expect(rail.getByLabel("Categories").getByRole("link").first()).toBeVisible();
   await expect(rail.getByLabel("Topics").getByRole("link").first()).toBeVisible();
   for (const width of [320, 600, 1280]) {
     await page.setViewportSize({ width, height: 900 });
-    await expect(install).toBeVisible();
+    await expect(install).toBeInViewport();
+    await expect(install).toHaveCSS("background-color", "rgb(209, 60, 60)");
+    await expect(more).toBeInViewport();
+    await more.click();
+    const menu = page.getByRole("menu");
+    const command = menu.getByRole("menuitem", { name: "Copy CLI command" }).locator("code");
+    await expect(command).toBeVisible();
+    await expect(command).toHaveText("openclaw plugins install clawhub:@openclaw/codex");
+    await expect(command).toHaveCSS("white-space", "nowrap");
+    await expect(command).toHaveCSS("text-overflow", "ellipsis");
+    await expect(menu.getByRole("menuitem")).toHaveAccessibleDescription(
+      "openclaw plugins install clawhub:@openclaw/codex",
+    );
+    const menuBounds = await menu.boundingBox();
+    expect(menuBounds!.x).toBeGreaterThanOrEqual(0);
+    expect(menuBounds!.x + menuBounds!.width).toBeLessThanOrEqual(width + 1);
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
     const main = await detail.locator(".catalog-detail__main").boundingBox();
     const facts = await rail.boundingBox();
     expect(main).not.toBeNull();
     expect(facts).not.toBeNull();
     if (width <= 600) expect(facts!.y).toBeGreaterThanOrEqual(main!.y + main!.height - 1);
-    else expect(facts!.x).toBeGreaterThanOrEqual(main!.x + main!.width);
+    else {
+      expect(facts!.x).toBeGreaterThanOrEqual(main!.x + main!.width);
+      expect(facts!.width).toBe(248);
+      expect(main!.width).toBeGreaterThan(facts!.width);
+    }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width + 1,
     );

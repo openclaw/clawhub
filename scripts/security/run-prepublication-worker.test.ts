@@ -1065,6 +1065,7 @@ describe("pre-publication worker", () => {
         fakeClawScan,
         `#!/usr/bin/env bash
 set -euo pipefail
+test "$SKILLSPECTOR_TP4_MAX_BATCHES/$SKILLSPECTOR_TP4_BOUNDED_APPLICABILITY/$SKILLSPECTOR_MAX_WORKFLOW_SECONDS" = "64/1/600" || exit 73
 printf '%s\n' "$@" > "${workspace}/clawscan-args.txt"
 printf '%s\n' "\${SECURITY_SCAN_WORKER_TOKEN-}" > "${workspace}/clawscan-worker-token.txt"
 printf '%s\n' "\${DEFAULT_BASE_URL-}" > "${workspace}/clawscan-default-base-url.txt"

@@ -358,6 +358,19 @@ describe("Settings", () => {
     });
   });
 
+  it("restores the requested organization on return from GitHub instead of the first membership", () => {
+    const second = {
+      ...orgMembership,
+      publisher: { ...orgMembership.publisher, _id: "publisher_second", handle: "second-org" },
+    };
+    mockSignedInSettings({
+      search: { view: "organizations", ownerHandle: "second-org" },
+      memberships: [orgMembership, second],
+    });
+    render(<Settings />);
+    expect(screen.getByLabelText("Manage organization").textContent).toContain("@second-org");
+  });
+
   it("connects GitHub from organization settings when memberships are unavailable", () => {
     const signIn = vi.fn().mockResolvedValue(undefined);
     useAuthActionsMock.mockReturnValue({

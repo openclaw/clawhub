@@ -3863,15 +3863,15 @@ describe("packages public queries", () => {
 
   it.each([
     {
-      name: "uses a family-and-official installs index for official plugin pages",
+      name: "uses the full family installs index for inherited Official plugin pages",
       sort: "installs",
-      indexName: "by_active_family_official_installs",
+      indexName: "by_active_family_installs",
       stats: { downloads: 100, installs: 200, stars: 0, versions: 1 },
     },
     {
-      name: "uses a family-and-official downloads index for official plugin pages",
+      name: "uses the full family downloads index for inherited Official plugin pages",
       sort: "downloads",
-      indexName: "by_active_family_official_downloads",
+      indexName: "by_active_family_downloads",
       stats: { downloads: 200, installs: 100, stars: 0, versions: 1 },
     },
   ] as const)("$name", async ({ sort, indexName, stats }) => {
@@ -3912,7 +3912,6 @@ describe("packages public queries", () => {
         filters: [
           { field: "softDeletedAt", value: undefined },
           { field: "family", value: "code-plugin" },
-          { field: "isOfficial", value: true },
         ],
       },
     ]);
@@ -4027,7 +4026,7 @@ describe("packages public queries", () => {
     expect(paginate).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps new official downloads cursors on the family-and-official index", async () => {
+  it("keeps new Official downloads cursors on the full family index", async () => {
     const { ctx, indexNames } = makeDigestCtx({
       packagePages: [
         {
@@ -4078,10 +4077,7 @@ describe("packages public queries", () => {
 
     expect(first.page.map((entry) => entry.name)).toEqual(["official-code-plugin-1"]);
     expect(second.page.map((entry) => entry.name)).toEqual(["official-code-plugin-2"]);
-    expect(indexNames).toEqual([
-      "by_active_family_official_downloads",
-      "by_active_family_official_downloads",
-    ]);
+    expect(indexNames).toEqual(["by_active_family_downloads", "by_active_family_downloads"]);
   });
 
   it("keeps legacy official downloads cursors on the family downloads index", async () => {
@@ -5050,7 +5046,7 @@ describe("packages public queries", () => {
     expect(result.page.map((entry) => entry.name)).toEqual(["official-demo"]);
   });
 
-  it("uses the official index for official-only listings without a family filter", async () => {
+  it("walks current packages for Official-only listings without a family filter", async () => {
     const { ctx, indexNames, paginate } = makeDigestCtx({
       pages: [
         {
@@ -5067,7 +5063,7 @@ describe("packages public queries", () => {
     });
 
     expect(result.page.map((entry) => entry.name)).toEqual(["official-late"]);
-    expect(indexNames).toEqual(["by_active_official_updated"]);
+    expect(indexNames).toEqual(["by_active_updated"]);
     expect(paginate).toHaveBeenCalledTimes(1);
   });
 
@@ -5823,7 +5819,7 @@ describe("packages public queries", () => {
     expect(indexNames).toEqual(["by_active_channel_category_downloads"]);
   });
 
-  it("uses family-aware official category sort indexes for official-first sources", async () => {
+  it("uses a family-aware category sort index without excluding inherited Official results", async () => {
     const { ctx, indexNames } = makeDigestCtx({
       categoryPages: [
         {
@@ -5849,7 +5845,7 @@ describe("packages public queries", () => {
       paginationOpts: { cursor: null, numItems: 10 },
     });
 
-    expect(indexNames).toEqual(["by_active_family_official_category_installs"]);
+    expect(indexNames).toEqual(["by_active_family_category_installs"]);
   });
 
   it("resumes legacy category digest cursors on the updated index", async () => {
@@ -6313,7 +6309,7 @@ describe("packages public queries", () => {
     expect(result.isDone).toBe(false);
     expect(result.continueCursor).toMatch(/^pkgofficialfirst:/);
     expect(paginate).not.toHaveBeenCalled();
-    expect(take).toHaveBeenCalledTimes(2);
+    expect(take).toHaveBeenCalledTimes(1);
     expect(take).toHaveBeenCalledWith(200);
   });
 
@@ -6455,7 +6451,7 @@ describe("packages public queries", () => {
     },
   );
 
-  it("checks official-first category community availability without a second paginate", async () => {
+  it("keeps an Official-first continuation without a second paginate", async () => {
     const officialDigest = makeDigest("official-security", {
       isOfficial: true,
       pluginCategory: "security",
@@ -6488,7 +6484,7 @@ describe("packages public queries", () => {
     expect(result.isDone).toBe(false);
     expect(result.continueCursor).toMatch(/^pkgofficialfirst:/);
     expect(paginate).not.toHaveBeenCalled();
-    expect(take).toHaveBeenCalledTimes(2);
+    expect(take).toHaveBeenCalledTimes(1);
   });
 
   it("uses plugin category digests for category-filtered search", async () => {
@@ -7128,7 +7124,7 @@ describe("packages public queries", () => {
     expect(take).toHaveBeenCalledWith(200);
   });
 
-  it("uses the official index for no-family official search filters", async () => {
+  it("recalls explicit endorsements and scans current ownership for Official search", async () => {
     const { ctx, indexNames } = makeDigestCtx({
       pages: [
         {
@@ -7147,9 +7143,10 @@ describe("packages public queries", () => {
 
     expect(result.map((entry) => entry.package.name)).toEqual(["official-demo"]);
     expect(indexNames).toEqual([
-      "by_active_topic_updated",
-      "by_active_topic_updated",
       "by_active_official_updated",
+      "by_active_topic_updated",
+      "by_active_topic_updated",
+      "by_active_updated",
     ]);
   });
 
@@ -7178,7 +7175,7 @@ describe("packages public queries", () => {
     ]);
   });
 
-  it("uses the combined channel and official index when both filters are set", async () => {
+  it("recalls explicit endorsements without treating the channel as the badge filter", async () => {
     const { ctx, indexNames } = makeDigestCtx({
       pages: [
         {
@@ -7203,9 +7200,10 @@ describe("packages public queries", () => {
 
     expect(result.map((entry) => entry.package.name)).toEqual(["official-community-demo"]);
     expect(indexNames).toEqual([
-      "by_active_topic_updated",
-      "by_active_topic_updated",
       "by_active_channel_official_updated",
+      "by_active_topic_updated",
+      "by_active_topic_updated",
+      "by_active_channel_updated",
     ]);
   });
 
@@ -13300,142 +13298,142 @@ describe("packages public queries", () => {
           files: [],
         },
       }),
-    ).rejects.toThrow("requires exactly one supported bundle manifest");
+    ).rejects.toThrow("requires a supported bundle manifest");
   });
 
-  it.each(["publishRelease", "publishPackageForUserInternal"] as const)(
-    "stages %s as a pending release before pre-publication checks",
-    async (entryPoint) => {
-      vi.mocked(getAuthUserId).mockResolvedValue("users:owner" as never);
-      const storedFiles = new Map<string, string>([
-        [
-          "storage:package",
-          JSON.stringify({
-            name: "staged-plugin",
-            openclaw: {
-              extensions: ["./dist/index.js"],
-              compat: { pluginApi: "^1.0.0" },
-              build: { openclawVersion: "2026.3.14" },
-              configSchema: { type: "object" },
-            },
-          }),
-        ],
-        ["storage:manifest", JSON.stringify({ id: "staged.plugin" })],
-        ["storage:code", "export default {};"],
-      ]);
-      const owner = {
-        _id: "users:owner",
-        role: "user",
-        githubCreatedAt: Date.now() - 20 * 24 * 60 * 60 * 1000,
-      };
-      const runQuery = vi.fn(async (ref: FunctionReference<"query">) => {
+  it("refuses unbound storage IDs from old portal clients", async () => {
+    await expect(
+      publishReleaseHandler({} as never, { payload: { family: "bundle-plugin", files: [] } }),
+    ).rejects.toThrow("Refresh the publish page");
+  });
+
+  it("stages server-prepared user publish requests as pending releases before pre-publication security checks", async () => {
+    vi.mocked(getAuthUserId).mockResolvedValue("users:owner" as never);
+    const storedFiles = new Map<string, string>([
+      [
+        "storage:package",
+        JSON.stringify({
+          name: "staged-plugin",
+          openclaw: {
+            extensions: ["./dist/index.js"],
+            compat: { pluginApi: "^1.0.0" },
+            build: { openclawVersion: "2026.3.14" },
+            configSchema: { type: "object" },
+          },
+        }),
+      ],
+      ["storage:manifest", JSON.stringify({ id: "staged.plugin" })],
+      ["storage:code", "export default {};"],
+    ]);
+    const owner = {
+      _id: "users:owner",
+      role: "user",
+      githubCreatedAt: Date.now() - 20 * 24 * 60 * 60 * 1000,
+    };
+    const runQuery = vi.fn(async (ref: FunctionReference<"query">) => {
+      const name = getFunctionName(ref);
+      if (name === "users:getByIdInternal") return owner;
+      if (name === "publishers:getByIdInternal") {
+        return {
+          _id: "publishers:owner",
+          kind: "user",
+          handle: "owner",
+          linkedUserId: owner._id,
+        };
+      }
+      return null;
+    });
+    const runMutation = vi.fn(
+      async (ref: FunctionReference<"mutation">, args: Record<string, unknown>) => {
         const name = getFunctionName(ref);
-        if (name === "users:getByIdInternal") return owner;
-        if (name === "publishers:getByIdInternal") {
+        if (name === "publishers:resolvePublishTargetForUserInternal") {
+          return { publisherId: "publishers:owner", linkedUserId: owner._id };
+        }
+        if (name === "packages:insertReleaseInternal") {
           return {
-            _id: "publishers:owner",
-            kind: "user",
-            handle: "owner",
-            linkedUserId: owner._id,
+            ok: true,
+            packageId: "packages:staged",
+            releaseId: "packageReleases:staged",
+            publicationStatus: args.publicationStatus,
+            createdNewParent: true,
           };
         }
+        if (name === "publishAttempts:createPackagePublishAttemptInternal") {
+          return STAGED_PACKAGE_ATTEMPT;
+        }
         return null;
-      });
-      const runMutation = vi.fn(
-        async (ref: FunctionReference<"mutation">, args: Record<string, unknown>) => {
-          const name = getFunctionName(ref);
-          if (name === "publishers:resolvePublishTargetForUserInternal") {
-            return { publisherId: "publishers:owner", linkedUserId: owner._id };
-          }
-          if (name === "packages:insertReleaseInternal") {
-            return {
-              ok: true,
-              packageId: "packages:staged",
-              releaseId: "packageReleases:staged",
-              publicationStatus: args.publicationStatus,
-              createdNewParent: true,
-            };
-          }
-          if (name === "publishAttempts:createPackagePublishAttemptInternal") {
-            return STAGED_PACKAGE_ATTEMPT;
-          }
-          return null;
+      },
+    );
+    const ctx = {
+      runQuery,
+      runMutation,
+      runAction: makePublishRunActionMock(),
+      scheduler: { runAfter: vi.fn() },
+      storage: {
+        get: vi.fn(async (storageId: string) => {
+          const content = storedFiles.get(storageId);
+          return content ? new Blob([content]) : null;
+        }),
+        store: vi.fn(async () => "storage:legacy-zip"),
+      },
+    };
+    const payload = {
+      name: "staged-plugin",
+      displayName: "Staged Plugin",
+      family: "code-plugin",
+      version: "1.0.0",
+      changelog: "init",
+      source: {
+        kind: "github",
+        url: "https://github.com/openclaw/staged-plugin",
+        repo: "openclaw/staged-plugin",
+        ref: "refs/tags/v1.0.0",
+        commit: "abc123",
+        path: ".",
+        importedAt: Date.now(),
+      },
+      files: [
+        { path: "package.json", size: 1, storageId: "storage:package", sha256: "package" },
+        {
+          path: "openclaw.plugin.json",
+          size: 1,
+          storageId: "storage:manifest",
+          sha256: "manifest",
         },
-      );
-      const ctx = {
-        runQuery,
-        runMutation,
-        runAction: makePublishRunActionMock(),
-        scheduler: { runAfter: vi.fn() },
-        storage: {
-          get: vi.fn(async (storageId: string) => {
-            const content = storedFiles.get(storageId);
-            return content ? new Blob([content]) : null;
-          }),
-          store: vi.fn(async () => "storage:legacy-zip"),
-        },
-      };
-      const payload = {
-        name: "staged-plugin",
-        displayName: "Staged Plugin",
-        family: "code-plugin",
-        version: "1.0.0",
-        changelog: "init",
-        source: {
-          kind: "github",
-          url: "https://github.com/openclaw/staged-plugin",
-          repo: "openclaw/staged-plugin",
-          ref: "refs/tags/v1.0.0",
-          commit: "abc123",
-          path: ".",
-          importedAt: Date.now(),
-        },
-        files: [
-          { path: "package.json", size: 1, storageId: "storage:package", sha256: "package" },
-          {
-            path: "openclaw.plugin.json",
-            size: 1,
-            storageId: "storage:manifest",
-            sha256: "manifest",
-          },
-          { path: "dist/index.js", size: 1, storageId: "storage:code", sha256: "code" },
-        ],
-      };
+        { path: "dist/index.js", size: 1, storageId: "storage:code", sha256: "code" },
+      ],
+    };
 
-      const result =
-        entryPoint === "publishRelease"
-          ? await publishReleaseHandler(ctx as never, { payload })
-          : await publishPackageForUserInternalHandler(ctx as never, {
-              actorUserId: owner._id,
-              payload,
-            });
+    const result = await publishPackageForUserInternalHandler(ctx as never, {
+      actorUserId: owner._id,
+      payload,
+    });
 
-      expect(result).toEqual({
-        ok: true,
-        status: "pending",
-        packageId: "packages:staged",
-        releaseId: "packageReleases:staged",
-        publicationStatus: "pending",
-        attemptId: STAGED_PACKAGE_ATTEMPT.attemptId,
-        packageName: "staged-plugin",
-        version: "1.0.0",
-      });
-      const mutationNames = runMutation.mock.calls.map(([ref]) => getFunctionName(ref));
-      expect(mutationNames).toEqual([
-        "publishers:resolvePublishTargetForUserInternal",
-        "packages:insertReleaseInternal",
-        "publishAttempts:createPackagePublishAttemptInternal",
-      ]);
-      expect(runMutation.mock.calls[1]?.[1]).toMatchObject({ publicationStatus: "pending" });
-      expect(runMutation.mock.calls[2]?.[1]).toMatchObject({
-        packageId: "packages:staged",
-        packageReleaseId: "packageReleases:staged",
-        artifactFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
-      });
-      // Nothing is published, scanned post-hoc, or announced before the checks finish.
-      expect(ctx.scheduler.runAfter).not.toHaveBeenCalled();
-    },
-  );
+    expect(result).toEqual({
+      ok: true,
+      status: "pending",
+      packageId: "packages:staged",
+      releaseId: "packageReleases:staged",
+      publicationStatus: "pending",
+      attemptId: STAGED_PACKAGE_ATTEMPT.attemptId,
+      packageName: "staged-plugin",
+      version: "1.0.0",
+    });
+    const mutationNames = runMutation.mock.calls.map(([ref]) => getFunctionName(ref));
+    expect(mutationNames).toEqual([
+      "publishers:resolvePublishTargetForUserInternal",
+      "packages:insertReleaseInternal",
+      "publishAttempts:createPackagePublishAttemptInternal",
+    ]);
+    expect(runMutation.mock.calls[1]?.[1]).toMatchObject({ publicationStatus: "pending" });
+    expect(runMutation.mock.calls[2]?.[1]).toMatchObject({
+      packageId: "packages:staged",
+      packageReleaseId: "packageReleases:staged",
+      artifactFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
+    // Nothing is published, scanned post-hoc, or announced before the checks finish.
+    expect(ctx.scheduler.runAfter).not.toHaveBeenCalled();
+  });
 
   it("allows package names that match an unrelated skill slug", async () => {
     const storedFiles = new Map<string, string>([
@@ -16333,7 +16331,7 @@ describe("packages public queries", () => {
           files: [],
         },
       }),
-    ).rejects.toThrow("requires exactly one supported bundle manifest");
+    ).rejects.toThrow("requires a supported bundle manifest");
 
     expect(runMutation).toHaveBeenCalledWith(
       expect.anything(),
@@ -16379,7 +16377,7 @@ describe("packages public queries", () => {
           files: [],
         },
       }),
-    ).rejects.toThrow("requires exactly one supported bundle manifest");
+    ).rejects.toThrow("requires a supported bundle manifest");
 
     expect(runMutation).toHaveBeenCalledWith(
       expect.anything(),
@@ -16656,6 +16654,7 @@ describe("packages public queries", () => {
           return null;
         }),
         query: vi.fn((table: string) => {
+          if (table === "officialPublishers") return indexedUnique(() => null);
           if (table !== "packages") throw new Error(`Unexpected table ${table}`);
           return indexedUnique(() => makePackageDoc({ scanStatus: "pending" }));
         }),
@@ -16679,6 +16678,7 @@ describe("packages public queries", () => {
             return null;
           }),
           query: vi.fn((table: string) => {
+            if (table === "officialPublishers") return indexedUnique(() => null);
             if (table !== "packages") throw new Error(`Unexpected table ${table}`);
             return indexedUnique(() =>
               makePackageDoc({

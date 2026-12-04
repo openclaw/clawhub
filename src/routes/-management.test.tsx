@@ -1,7 +1,7 @@
 /* @vitest-environment jsdom */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Management, Route } from "./management";
 
@@ -9,9 +9,12 @@ const useQueryMock = vi.fn();
 const usePaginatedQueryMock = vi.fn();
 const useMutationMock = vi.fn();
 const useActionMock = vi.fn();
-const convexClientMock = { query: vi.fn() };
+const convexClientMock = { query: vi.fn(), watchQuery: vi.fn() };
 const navigateMock = vi.fn();
+const useAuthStatusMock = vi.fn();
+const signInMock = vi.fn();
 let searchState: Record<string, unknown> = {};
+let historyIndex = 0;
 let authUser: { _id: string; handle: string; role: "admin" | "moderator" | "user" } = {
   _id: "users:admin",
   handle: "admin",
@@ -250,7 +253,9 @@ vi.mock("@tanstack/react-router", () => ({
     useSearch: () => searchState,
   }),
   Link: ({
+    "aria-current": current,
     children,
+    onClick,
     search,
     to,
   }: {
@@ -258,16 +263,36 @@ vi.mock("@tanstack/react-router", () => ({
     to: string;
     params?: Record<string, string>;
     search?: unknown;
-  }) => <a href={linkHref(to, search)}>{children}</a>,
+  } & Pick<ComponentProps<"a">, "aria-current" | "onClick">) => (
+    <a
+      aria-current={current}
+      href={linkHref(to, search)}
+      onClick={(event) => {
+        onClick?.(event);
+        event.preventDefault();
+      }}
+    >
+      {children}
+    </a>
+  ),
+  useLocation: ({
+    select,
+  }: {
+    select: (location: { searchStr: string; state: { __TSR_index: number } }) => unknown;
+  }) =>
+    select({
+      searchStr: linkHref("/management", searchState).slice("/management".length),
+      state: { __TSR_index: historyIndex },
+    }),
   useNavigate: () => navigateMock,
 }));
 
 vi.mock("../lib/useAuthStatus", () => ({
-  useAuthStatus: () => ({
-    me: authUser,
-    isAuthenticated: true,
-    isLoading: false,
-  }),
+  useAuthStatus: () => useAuthStatusMock(),
+}));
+
+vi.mock("@convex-dev/auth/react", () => ({
+  useAuthActions: () => ({ signIn: signInMock }),
 }));
 
 describe("Management", () => {
@@ -277,7 +302,14 @@ describe("Management", () => {
     useMutationMock.mockReset();
     useActionMock.mockReset();
     navigateMock.mockReset();
+    useAuthStatusMock.mockReset().mockImplementation(() => ({
+      me: authUser,
+      isAuthenticated: true,
+      isLoading: false,
+    }));
+    signInMock.mockReset().mockResolvedValue({ signingIn: true });
     searchState = {};
+    historyIndex = 0;
     authUser = {
       _id: "users:admin",
       handle: "admin",
@@ -302,6 +334,37 @@ describe("Management", () => {
       if (name === "users:list") return { items: [], total: 0 };
       return undefined;
     });
+  });
+
+  it("offers GitHub sign-in with a return to the current management URL to signed-out visitors", () => {
+    useAuthStatusMock.mockReturnValue({ me: null, isAuthenticated: false, isLoading: false });
+    const previousUrl = window.location.href;
+    window.history.replaceState(null, "", "/management?view=users");
+
+    try {
+      render(<Management />);
+
+      expect(screen.getByRole("heading", { name: "Sign in to access management" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
+      expect(signInMock).toHaveBeenCalledWith("github", { redirectTo: "/management?view=users" });
+      expect(screen.queryByRole("navigation", { name: "Management sections" })).toBeNull();
+    } finally {
+      window.history.replaceState(null, "", previousUrl);
+    }
+  });
+
+  it("offers signed-in non-staff users a way back without loading staff data", () => {
+    authUser = { _id: "users:reader", handle: "reader", role: "user" };
+    searchState = { view: "users", skill: "owned-skill", plugin: "owned-plugin" };
+
+    render(<Management />);
+
+    expect(screen.getByRole("heading", { name: "Management is for ClawHub staff" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Back to ClawHub" }).getAttribute("href")).toBe("/");
+    expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Management sections" })).toBeNull();
+    expect(useQueryMock.mock.calls.every(([, args]) => args === "skip")).toBe(true);
+    expect(usePaginatedQueryMock.mock.calls.every(([, args]) => args === "skip")).toBe(true);
   });
 
   it("renders the publisher abuse review dashboard for staff", () => {
@@ -397,6 +460,45 @@ describe("Management", () => {
 
     expect(screen.getByText("Showing 1 of 1 nominations")).toBeTruthy();
     expect(screen.queryByText("Showing 1 of 25+ nominations")).toBeNull();
+  });
+
+  it("announces a search miss in the recent resolved nominations without moving focus", () => {
+    searchState = { view: "abuse", tab: "resolved" };
+    const item = makePublisherAbuseItem({ handle: "recently-cleared", status: "false_positive" });
+    usePaginatedQueryMock.mockImplementation((query, args) => ({
+      results:
+        getFunctionName(query) === "publisherAbuse:listReviewItemsPage" && args?.tab === "resolved"
+          ? [item]
+          : [],
+      status: "Exhausted",
+      loadMore: vi.fn(),
+    }));
+
+    render(<Management />);
+
+    const queue = within(screen.getByRole("tabpanel", { name: /^Resolved/ }));
+    const filter = queue.getByRole("searchbox", { name: "Filter nominations" });
+    expect(queue.getByRole("button", { name: "Open details for recently-cleared" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Resolved 1" })).toBeTruthy();
+    expect(queue.getByText("Showing 1 of 1 nominations")).toBeTruthy();
+    const status = queue.getByRole("status");
+    expect(status.textContent).toBe("");
+    filter.focus();
+
+    fireEvent.change(filter, { target: { value: "missing-publisher" } });
+
+    expect(queue.getByRole("status")).toBe(status);
+    expect(within(status).getByText("No matches in recent resolved nominations")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Resolved 1" })).toBeTruthy();
+    expect(queue.getByText("Showing 0 of 1 nominations")).toBeTruthy();
+    expect(queue.queryByRole("button", { name: "Load more" })).toBeNull();
+    expect(document.activeElement).toBe(filter);
+
+    fireEvent.change(filter, { target: { value: "" } });
+
+    expect(status.textContent).toBe("");
+    expect(queue.getByRole("button", { name: "Open details for recently-cleared" })).toBeTruthy();
+    expect(queue.getByText("Showing 1 of 1 nominations")).toBeTruthy();
   });
 
   it("shows only the active publisher abuse tab rows", () => {
@@ -999,6 +1101,16 @@ describe("Management", () => {
     expect(screen.queryByText("Loading publisher abuse nominations…")).toBeNull();
   });
 
+  it("shows the empty Potential ban queue without a horizontally scrolling table", () => {
+    render(<Management />);
+
+    const panel = within(screen.getByRole("tabpanel", { name: /Potential ban/ }));
+    expect(panel.getByText("Queue clear")).toBeTruthy();
+    expect(panel.getByText("No publishers in this view from the latest scoring run.")).toBeTruthy();
+    expect(panel.getByText("Showing 0 of 0 nominations")).toBeTruthy();
+    expect(panel.queryByRole("table")).toBeNull();
+  });
+
   it("uses Signal-first loading placeholders on the Signals tab", () => {
     searchState = { view: "abuse", tab: "signals" };
     usePaginatedQueryMock.mockImplementation((query, args) => ({
@@ -1337,6 +1449,39 @@ describe("Management", () => {
     ).toBe("skip");
   });
 
+  it.each(["Escape", "Cancel"])(
+    "restores the exact Users ban launcher after unfocused activation and %s",
+    async (dismissal) => {
+      searchState = { view: "users" };
+      const staff = makeManagementUser("users:member", "member");
+      const banUser = vi.fn();
+      useQueryMock.mockImplementation((query, args) => {
+        if (args === "skip") return undefined;
+        if (getFunctionName(query) === "users:list") return { items: [staff], total: 1 };
+        return undefined;
+      });
+      useMutationMock.mockImplementation((mutation) =>
+        getFunctionName(mutation) === "users:banUser" ? banUser : vi.fn(),
+      );
+
+      render(<Management />);
+
+      const launcher = screen.getByRole("button", { name: /^Ban user/ });
+      const search = screen.getByRole("searchbox");
+      search.focus();
+      expect(document.activeElement).toBe(search);
+      // fireEvent.click activates the button without first moving DOM focus to it.
+      fireEvent.click(launcher);
+      const dialog = screen.getByRole("dialog", { name: "Ban @member?" });
+      if (dismissal === "Escape") fireEvent.keyDown(dialog, { key: "Escape" });
+      else fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+      await waitFor(() => expect(document.activeElement).toBe(launcher));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(banUser).not.toHaveBeenCalled();
+    },
+  );
+
   it("shows users while unrelated management queues are still loading", () => {
     searchState = { view: "users" };
     useQueryMock.mockImplementation((query, args) => {
@@ -1350,6 +1495,94 @@ describe("Management", () => {
 
     expect(screen.getByRole("heading", { name: "Users" })).toBeTruthy();
     expect(screen.queryByText("Loading management console…")).toBeNull();
+  });
+
+  it("labels the Users filter and announces only settled results without moving focus", () => {
+    searchState = { view: "users" };
+    const alice = { _id: "users:alice", _creationTime: 1, handle: "alice", role: "user" };
+    const bob = { _id: "users:bob", _creationTime: 2, handle: "bob", role: "user" };
+    const results = new Map<string | undefined, { items: (typeof alice)[]; total: number }>();
+    useQueryMock.mockImplementation((query, args) => {
+      if (args !== "skip" && getFunctionName(query) === "users:list") {
+        return results.get(args.search);
+      }
+      return undefined;
+    });
+    vi.useFakeTimers();
+    try {
+      const finishDebounce = () => {
+        act(() => {
+          vi.advanceTimersByTime(250);
+        });
+      };
+      const finishAnnouncement = () => {
+        act(() => {
+          vi.advanceTimersByTime(100);
+        });
+      };
+      const { rerender } = render(<Management />);
+      const filter = screen.getByRole("searchbox", { name: "Filter users" });
+      expect(screen.getByLabelText("Filter users", { selector: "input" })).toBe(filter);
+      const description = screen.getByText(/enter an exact handle for older accounts/);
+      expect(filter.getAttribute("aria-describedby")).toBe(description.id);
+      const emptyHint = "Try an exact handle to find an older account.";
+      const status = screen.getByRole("status");
+      expect(status.textContent).toBe("");
+      expect(screen.getByText("Loading users…")).toBeTruthy();
+
+      results.set(undefined, { items: [alice, bob], total: 2 });
+      rerender(<Management />);
+      finishAnnouncement();
+      expect(status.textContent).toBe("Showing 2 recent users");
+      filter.focus();
+      fireEvent.change(filter, { target: { value: "alice" } });
+      expect(status.textContent).toBe("");
+      expect(screen.getByText("Updating users…")).toBeTruthy();
+      expect(screen.getByText("@bob")).toBeTruthy();
+      finishDebounce();
+      expect(status.textContent).toBe("");
+      expect(screen.getByText("@bob")).toBeTruthy();
+      expect(screen.queryByText(emptyHint)).toBeNull();
+
+      results.set("alice", { items: [alice], total: 1 });
+      rerender(<Management />);
+      finishAnnouncement();
+      expect(status.textContent).toBe("1 match found");
+      expect(screen.queryByText("@bob")).toBeNull();
+      expect(document.activeElement).toBe(filter);
+
+      results.set("bob", { items: [bob], total: 1 });
+      fireEvent.change(filter, { target: { value: "bob" } });
+      expect(status.textContent).toBe("");
+      finishDebounce();
+      finishAnnouncement();
+      expect(screen.getByRole("status")).toBe(status);
+      expect(status.textContent).toBe("1 match found");
+      expect(screen.getByText("@bob")).toBeTruthy();
+      expect(screen.queryByText("@alice")).toBeNull();
+      expect(document.activeElement).toBe(filter);
+
+      results.set("missing", { items: [], total: 0 });
+      fireEvent.change(filter, { target: { value: "missing" } });
+      expect(status.textContent).toBe("");
+      expect(screen.queryByText(emptyHint)).toBeNull();
+      finishDebounce();
+      finishAnnouncement();
+      expect(status.textContent).toBe("No matches found");
+      expect(screen.getByText(emptyHint)).toBeTruthy();
+
+      fireEvent.change(filter, { target: { value: "" } });
+      expect(status.textContent).toBe("");
+      expect(screen.queryByText(emptyHint)).toBeNull();
+      finishDebounce();
+      finishAnnouncement();
+      expect(screen.getByRole("status")).toBe(status);
+      expect(status.textContent).toBe("Showing 2 recent users");
+      expect(screen.getByText("@bob")).toBeTruthy();
+      expect(document.activeElement).toBe(filter);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("routes sidebar links to separate management views", () => {
@@ -1389,7 +1622,9 @@ describe("Management", () => {
     ["system", "System"],
     ["settings", "Settings"],
   ])("preserves the %s URL and breadcrumb label", async (view, label) => {
-    if (view === "downloads") convexClientMock.query.mockResolvedValue(null);
+    if (view === "downloads") {
+      convexClientMock.watchQuery.mockReturnValueOnce({ onUpdate: () => () => {} });
+    }
     if (view === "search-insights") {
       useMutationMock.mockReturnValue(
         vi.fn().mockResolvedValue({ reportId: "report:1", status: "pending" }),
@@ -1401,6 +1636,11 @@ describe("Management", () => {
 
     const { container } = render(<Management />);
 
+    if (view === "downloads") {
+      expect(getFunctionName(convexClientMock.watchQuery.mock.lastCall?.[0])).toBe(
+        "downloadAnalytics:getSummary",
+      );
+    }
     await waitFor(() =>
       expect(container.querySelector(".management-breadcrumb strong")?.textContent).toBe(label),
     );
@@ -1469,6 +1709,9 @@ describe("Management", () => {
     authUser = { ...authUser, role };
     render(<Management />);
     const nav = screen.getByRole("navigation", { name: "Management sections" });
+    fireEvent.click(
+      within(nav).getByRole("button", { name: "Management section Publisher abuse" }),
+    );
     const expectedViews = ["abuse", "reports", "duplicates", "recent"];
     if (role === "admin") expectedViews.push("downloads");
     expectedViews.push("search-insights");
@@ -1484,6 +1727,38 @@ describe("Management", () => {
         (group) => group.textContent,
       ),
     ).toEqual(["Review", "Queues", "Staff tools"]);
+  });
+
+  it("uses the resolved deep-link section and restores focus when the picker closes", () => {
+    searchState = { view: "reports", plugin: "example-plugin" };
+    render(<Management />);
+    const nav = within(screen.getByRole("navigation", { name: "Management sections" }));
+    const picker = nav.getByRole("button", { name: "Management section Plugins" });
+    const plugins = nav.getByRole("link", { name: "Plugins" });
+    const reports = nav.getByRole("link", { name: "Content reports" });
+
+    expect(picker.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      document.getElementById(picker.getAttribute("aria-controls") ?? "")?.contains(plugins),
+    ).toBe(true);
+    expect(plugins.getAttribute("aria-current")).toBe("page");
+    expect(reports.hasAttribute("aria-current")).toBe(false);
+    expect(reports.getAttribute("href")).toBe("/management?view=reports");
+
+    fireEvent.click(picker);
+    expect(picker.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(reports, { ctrlKey: true });
+    expect(picker.getAttribute("aria-expanded")).toBe("true");
+    reports.focus();
+    fireEvent.keyDown(reports, { key: "Escape" });
+    expect(picker.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(picker);
+
+    fireEvent.click(picker);
+    plugins.focus();
+    fireEvent.click(plugins);
+    expect(picker.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(picker);
   });
 
   it.each([undefined, 0, 2])("keeps queue badge visibility for count %j", (count) => {
@@ -1656,6 +1931,136 @@ describe("Management", () => {
     expect(setAutobanEnabled).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])("labels the plugin curation action for featured=%s", (featured) => {
+    searchState = { view: "plugins", plugin: "example-plugin" };
+    const setBatch = vi.fn().mockResolvedValue(undefined);
+    useMutationMock.mockImplementation((ref) =>
+      getFunctionName(ref) === "packages:setBatch" ? setBatch : vi.fn(),
+    );
+    useQueryMock.mockImplementation((ref, args) =>
+      args !== "skip" && getFunctionName(ref) === "packages:getByNameForStaff"
+        ? {
+            package: {
+              _id: "packages:example",
+              name: "example-plugin",
+              displayName: "Example",
+              family: "code-plugin",
+              channel: "community",
+              updatedAt: 1,
+            },
+            owner: { handle: "composio", kind: "org", official: true },
+            highlighted: featured ? { at: 1 } : null,
+          }
+        : undefined,
+    );
+    render(<Management />);
+    expect(screen.getByText(featured ? /^Featured \d/ : "Not featured")).toBeTruthy();
+    expect(screen.getByText("Official", { exact: true })).toBeTruthy();
+    expect(screen.getByText("community", { exact: true })).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: `${featured ? "Unfeature" : "Feature"} example-plugin` }),
+    );
+    expect(setBatch).toHaveBeenCalledWith({
+      packageId: "packages:example",
+      batch: featured ? undefined : "highlighted",
+    });
+  });
+
+  it.each([
+    { view: "skills", key: "skill", label: "Skill" },
+    { view: "plugins", key: "plugin", label: "Package" },
+  ])("restores the $view lookup when navigating to the same selection", ({ view, key, label }) => {
+    searchState = { [key]: "selected-item" };
+    const { rerender } = render(<Management />);
+    const lookup = screen.getByRole("searchbox", { name: label });
+    expect(lookup).toHaveProperty("value", "selected-item");
+
+    historyIndex = 1;
+    searchState = { view, [key]: "selected-item" };
+    rerender(<Management />);
+    fireEvent.change(lookup, { target: { value: "unsubmitted-draft" } });
+    rerender(<Management />);
+    expect(lookup).toHaveProperty("value", "unsubmitted-draft");
+
+    historyIndex = 0;
+    searchState = { [key]: "selected-item" };
+    rerender(<Management />);
+    expect(lookup).toHaveProperty("value", "selected-item");
+
+    // Consecutive history entries can even share a URL.
+    fireEvent.change(lookup, { target: { value: "another-draft" } });
+    historyIndex = 1;
+    rerender(<Management />);
+    expect(lookup).toHaveProperty("value", "selected-item");
+  });
+
+  it.each([
+    { view: "skills", otherView: "plugins", label: "Skill" },
+    { view: "plugins", otherView: "skills", label: "Package" },
+  ])(
+    "restores the empty $view lookup when returning from another view",
+    ({ view, otherView, label }) => {
+      searchState = { view };
+      const { rerender } = render(<Management />);
+      fireEvent.change(screen.getByRole("searchbox", { name: label }), {
+        target: { value: "unsubmitted-draft" },
+      });
+
+      historyIndex = 1;
+      searchState = { view: otherView };
+      rerender(<Management />);
+
+      historyIndex = 0;
+      searchState = { view };
+      rerender(<Management />);
+      expect(screen.getByRole("searchbox", { name: label })).toHaveProperty("value", "");
+    },
+  );
+
+  it("labels the skill lookup and submits a trimmed slug from Manage", () => {
+    searchState = { view: "skills" };
+
+    render(<Management />);
+
+    const lookup = screen.getByRole("searchbox", { name: "Skill" });
+    fireEvent.change(lookup, { target: { value: "  owned-skill  " } });
+    fireEvent.click(screen.getByRole("button", { name: /^Manage$/ }));
+
+    expect(navigateMock).toHaveBeenCalledExactlyOnceWith({
+      to: "/management",
+      search: { view: "skills", skill: "owned-skill", plugin: undefined },
+    });
+  });
+
+  it("does not navigate when submitting a blank skill lookup", () => {
+    searchState = { view: "skills" };
+
+    render(<Management />);
+
+    const lookup = screen.getByRole("searchbox", { name: "Skill" });
+    const manage = screen.getByRole("button", { name: /^Manage$/ });
+    fireEvent.change(lookup, { target: { value: "   " } });
+    expect(manage).toHaveProperty("disabled", true);
+    expect(manage).toHaveProperty("type", "submit");
+    const form = lookup.closest("form");
+    if (!form) throw new Error("Expected the skill lookup to belong to a form");
+    expect(fireEvent.submit(form)).toBe(false);
+
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it("leaves Enter during IME composition to the browser", () => {
+    searchState = { view: "skills" };
+
+    render(<Management />);
+
+    const lookup = screen.getByPlaceholderText("skill-slug");
+    fireEvent.change(lookup, { target: { value: "owned-skill" } });
+    expect(fireEvent.keyDown(lookup, { key: "Enter", isComposing: true })).toBe(true);
+
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
   it("keeps owner search available in the skill tools view", async () => {
     searchState = { view: "skills", skill: "owned-skill" };
     const currentOwner = makeManagementUser("users:owner", "owner");
@@ -1781,6 +2186,25 @@ describe("Management", () => {
     expect(screen.getByText("Triage note")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Ban user" })).toBeTruthy();
     expect(screen.getByPlaceholderText("Why are you taking this action? (optional)")).toBeTruthy();
+  });
+
+  it("labels the pending publisher abuse nomination's triage note textarea", () => {
+    const item = makePublisherAbuseItem();
+    usePaginatedQueryMock.mockImplementation((query, args) => ({
+      results:
+        getFunctionName(query) === "publisherAbuse:listReviewItemsPage" && args !== "skip"
+          ? [item]
+          : [],
+      status: "Exhausted",
+      loadMore: vi.fn(),
+    }));
+
+    render(<Management />);
+    fireEvent.click(screen.getByRole("button", { name: "Open details for spammy-pub" }));
+
+    const sheet = within(screen.getByRole("dialog", { name: "spammy-pub" }));
+    const textarea = sheet.getByRole<HTMLTextAreaElement>("textbox", { name: "Triage note" });
+    expect(textarea.labels?.item(0)).toBe(sheet.getByText("Triage note", { exact: true }));
   });
 
   it("closes the abuse drawer when search hides the selected nomination", async () => {

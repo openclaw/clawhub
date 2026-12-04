@@ -1,11 +1,13 @@
 import { useMutation, useQuery } from "convex/react";
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import {
   FEATURED_EDITORIAL_SLOTS,
   type EditorialSelection,
 } from "../../../convex/lib/featuredSelections";
+import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
+import { getUserFacingConvexError } from "../../lib/convexError";
 import { insightTime as date } from "./insightTime";
 
 export function FeaturedEditorial({
@@ -23,6 +25,34 @@ export function FeaturedEditorial({
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const pendingFocus = useRef<{
+    index: number;
+    control: "pluginName" | "moveUp" | "moveDown";
+  } | null>(null);
+  const slotRows = useRef<Array<HTMLFieldSetElement | null>>([]);
+  const addChoiceRef = useRef<HTMLButtonElement>(null);
+  const saveErrorRef = useRef<HTMLDivElement>(null);
+  const saveControlsRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const next = pendingFocus.current;
+    if (!next || !draft) return;
+    pendingFocus.current = null;
+    const row = slotRows.current[Math.min(next.index, draft.items.length - 1)];
+    if (!row) {
+      addChoiceRef.current?.focus();
+      return;
+    }
+    const control = row.elements.namedItem(next.control);
+    // At an end, the same move is disabled. Focus the slot so Enter cannot undo the move.
+    if (control instanceof HTMLButtonElement && control.disabled) row.focus();
+    else if (control instanceof HTMLElement) control.focus();
+  }, [draft]);
+  useEffect(() => {
+    if (!error) return;
+    // Reveal the retry controls as well as restoring focus after a rejected save.
+    saveControlsRef.current?.scrollIntoView?.({ block: "nearest" });
+    saveErrorRef.current?.focus({ preventScroll: true });
+  }, [error]);
   if (!state) return <p role="status">Loading saved Featured selections…</p>;
   const published = state.published;
   const editing = artifactKind === "plugin" && draft !== null;
@@ -41,6 +71,10 @@ export function FeaturedEditorial({
     );
   }
   function move(index: number, direction: -1 | 1) {
+    pendingFocus.current = {
+      index: index + direction,
+      control: direction === -1 ? "moveUp" : "moveDown",
+    };
     setDraft((current) => {
       if (!current) return null;
       const items = [...current.items];
@@ -60,9 +94,7 @@ export function FeaturedEditorial({
         "Editorial choices saved. Refresh the recommendation report to use this revision. Public Featured has not changed.",
       );
     } catch (failure) {
-      setError(
-        failure instanceof Error ? failure.message : "Editorial choices could not be saved.",
-      );
+      setError(getUserFacingConvexError(failure, "Try saving again."));
     } finally {
       setSaving(false);
     }
@@ -156,11 +188,19 @@ export function FeaturedEditorial({
           <ol className="featured-editorial-list">
             {draft.items.map((item, index) => (
               <li key={index}>
-                <fieldset disabled={saving} className="featured-editorial-row">
+                <fieldset
+                  ref={(row) => {
+                    slotRows.current[index] = row;
+                  }}
+                  tabIndex={-1}
+                  disabled={saving}
+                  className="featured-editorial-row"
+                >
                   <legend>Editorial slot {index + 1}</legend>
                   <label>
                     Plugin name
                     <input
+                      name="pluginName"
                       required
                       maxLength={200}
                       value={item.name}
@@ -192,6 +232,7 @@ export function FeaturedEditorial({
                     <Button
                       type="button"
                       variant="outline"
+                      name="moveUp"
                       disabled={index === 0}
                       onClick={() => move(index, -1)}
                       aria-label={`Move slot ${index + 1} up`}
@@ -201,6 +242,7 @@ export function FeaturedEditorial({
                     <Button
                       type="button"
                       variant="outline"
+                      name="moveDown"
                       disabled={index === draft.items.length - 1}
                       onClick={() => move(index, 1)}
                       aria-label={`Move slot ${index + 1} down`}
@@ -210,15 +252,16 @@ export function FeaturedEditorial({
                     <Button
                       type="button"
                       variant="outline"
-                      onClick={() =>
+                      onClick={() => {
+                        pendingFocus.current = { index, control: "pluginName" };
                         setDraft(
                           (current) =>
                             current && {
                               ...current,
                               items: current.items.filter((_, i) => i !== index),
                             },
-                        )
-                      }
+                        );
+                      }}
                     >
                       Clear slot {index + 1}
                     </Button>
@@ -227,13 +270,23 @@ export function FeaturedEditorial({
               </li>
             ))}
           </ol>
-          <div className="featured-editorial-actions">
+          <div ref={saveControlsRef} className="featured-editorial-actions">
+            {error ? (
+              <Alert ref={saveErrorRef} tabIndex={-1} variant="destructive">
+                <AlertDescription>
+                  <strong>Could not save editorial choices.</strong> {error}
+                </AlertDescription>
+              </Alert>
+            ) : null}
             {draft.items.length < FEATURED_EDITORIAL_SLOTS ? (
               <Button
+                ref={addChoiceRef}
                 type="button"
                 variant="outline"
                 disabled={saving}
-                onClick={() =>
+                onClick={() => {
+                  // The new input is before Add in tab order, and Add disappears at the limit.
+                  pendingFocus.current = { index: draft.items.length, control: "pluginName" };
                   setDraft(
                     (current) =>
                       current && {
@@ -243,8 +296,8 @@ export function FeaturedEditorial({
                           { id: "plugin:", name: "", displayName: "", reason: "" },
                         ],
                       },
-                  )
-                }
+                  );
+                }}
               >
                 Add editorial choice
               </Button>
@@ -292,7 +345,6 @@ export function FeaturedEditorial({
           </ol>
         </details>
       ) : null}
-      {error ? <p role="alert">{error}</p> : null}
       {message ? <p role="status">{message}</p> : null}
     </section>
   );

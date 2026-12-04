@@ -2,9 +2,6 @@
  * ui/src/styles/templates-catalog.css and the capability/readme blocks in plugins.css. */
 .template-catalog-detail .catalog-detail__icon {
   padding: 5px;
-  border-radius: calc(18px * var(--detail-radius-scale));
-  background: color-mix(in srgb, var(--detail-text) 5%, transparent);
-  box-shadow: none;
 }
 .template-catalog-detail .catalog-detail__icon .marketplace-icon {
   width: 100%;
@@ -87,19 +84,12 @@
   border-radius: calc(16px * var(--detail-radius-scale));
   background: var(--detail-tone);
 }
-.template-catalog-well-body[data-clamped="true"]:not(:focus-within) {
+.template-catalog-well-body[data-expanded="false"] {
   max-height: var(--template-readme-clamp);
   overflow: hidden;
-  mask-image: linear-gradient(black 62%, transparent 100%);
 }
-.template-catalog-well-body > p {
-  margin: 0;
-  max-width: 680px;
-  color: var(--detail-text);
-  font-size: 14.5px;
-  line-height: 1.65;
-  overflow-wrap: anywhere;
-  white-space: pre-line;
+.template-catalog-well-body[data-expanded="false"][data-overflowing="true"] {
+  mask-image: linear-gradient(black 62%, transparent 100%);
 }
 .template-catalog-toggle {
   display: inline-flex;
@@ -284,13 +274,6 @@
 .template-catalog-job-message {
   margin: 0;
   white-space: pre-wrap;
-}
-.template-catalog-file-dialog[data-slot="dialog-content"] {
-  grid-template-columns: minmax(0, 1fr);
-  overflow-wrap: anywhere;
-  width: min(720px, calc(100vw - 32px));
-  max-height: 84dvh;
-  overflow-y: auto;
 }
 .template-catalog-plugin-info a {
   text-decoration: underline;

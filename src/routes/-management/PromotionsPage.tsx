@@ -1,9 +1,13 @@
-import { useState, type ReactNode } from "react";
+import { ConvexError } from "convex/values";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { toast } from "sonner";
+import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { Textarea } from "../../components/ui/textarea";
+import { getUserFacingConvexError } from "../../lib/convexError";
 import {
   formatTimestamp,
   type PromotionEntry,
@@ -18,8 +22,9 @@ type PromotionFormState = {
   sponsor: string;
   provider: string;
   authChoiceId: string;
-  startsAt: string;
-  endsAt: string;
+  // Keep saved instants as numbers: a local input string cannot distinguish the two autumn hours.
+  startsAt: number | string;
+  endsAt: number | string;
   pluginNames: string;
   models: string;
   signupUrl: string;
@@ -28,6 +33,11 @@ type PromotionFormState = {
 };
 
 type PromotionPageStatus = "LoadingFirstPage" | "CanLoadMore" | "LoadingMore" | "Exhausted";
+const paginationFocusClass =
+  "scroll-mt-[calc(var(--site-header-height)+var(--space-2))] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--oc-focus-ring)]";
+type PromotionFormError =
+  | { kind: "validation"; message: string }
+  | { kind: "save"; message: string; submitButton: HTMLButtonElement };
 
 const EMPTY_FORM: PromotionFormState = {
   slug: "",
@@ -52,6 +62,14 @@ function toDatetimeLocal(value: number) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
     date.getHours(),
   )}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${milliseconds}`;
+}
+
+function scheduleInputValue(value: number | string) {
+  return typeof value === "number" ? toDatetimeLocal(value) : value;
+}
+
+function scheduleTimestamp(value: number | string) {
+  return typeof value === "number" ? value : new Date(value).getTime();
 }
 
 function escapeModelField(value: string) {
@@ -88,8 +106,8 @@ function promotionToForm(promotion: PromotionEntry): PromotionFormState {
     sponsor: promotion.sponsor ?? "",
     provider: promotion.provider ?? "",
     authChoiceId: promotion.authChoiceId ?? "",
-    startsAt: toDatetimeLocal(promotion.startsAt),
-    endsAt: toDatetimeLocal(promotion.endsAt),
+    startsAt: promotion.startsAt,
+    endsAt: promotion.endsAt,
     pluginNames: (promotion.pluginNames ?? []).join(", "),
     models: promotion.models
       .map((model) => {
@@ -108,8 +126,8 @@ function promotionToForm(promotion: PromotionEntry): PromotionFormState {
 }
 
 function parseForm(form: PromotionFormState): { input: PromotionInput } | { error: string } {
-  const startsAt = form.startsAt ? new Date(form.startsAt).getTime() : Number.NaN;
-  const endsAt = form.endsAt ? new Date(form.endsAt).getTime() : Number.NaN;
+  const startsAt = scheduleTimestamp(form.startsAt);
+  const endsAt = scheduleTimestamp(form.endsAt);
   if (!Number.isFinite(startsAt) || !Number.isFinite(endsAt)) {
     return { error: "Start and end times are required." };
   }
@@ -168,6 +186,37 @@ function statusBadgeLabel(promotion: PromotionEntry, now: number) {
   return "active";
 }
 
+// One timer for the list, even when several promotions change at the same instant.
+function usePromotionWindowClock(promotions: PromotionEntry[] | undefined) {
+  const [, refresh] = useReducer((tick: number) => tick + 1, 0);
+  const now = Date.now();
+  let next = Infinity;
+  for (const promotion of promotions ?? []) {
+    if (promotion.status !== "active") continue;
+    if (now < promotion.startsAt) next = Math.min(next, promotion.startsAt);
+    else if (now <= promotion.endsAt) next = Math.min(next, promotion.endsAt + 1);
+  }
+
+  useEffect(() => {
+    if (!Number.isFinite(next)) return undefined;
+    let timer: ReturnType<typeof setTimeout>;
+    const check = () => {
+      clearTimeout(timer);
+      const remaining = next - Date.now();
+      if (remaining <= 0) refresh();
+      // Delays above the signed 32-bit browser limit wrap instead of waiting.
+      else timer = setTimeout(check, Math.min(remaining, 2_147_483_647));
+    };
+    check();
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [next]);
+  return now;
+}
+
 export function PromotionsPage({
   promotions,
   pageStatus = promotions === undefined ? "LoadingFirstPage" : "Exhausted",
@@ -178,16 +227,112 @@ export function PromotionsPage({
 }: {
   promotions: PromotionEntry[] | undefined;
   pageStatus?: PromotionPageStatus;
-  onCreate: (input: PromotionInput) => Promise<boolean>;
+  onCreate: (input: PromotionInput) => Promise<void>;
   onLoadMore?: () => void;
-  onUpdate: (targetSlug: string, input: PromotionInput) => Promise<boolean>;
-  onSetStatus: (slug: string, status: PromotionStatus) => void;
+  onUpdate: (targetSlug: string, input: PromotionInput) => Promise<void>;
+  onSetStatus: (
+    slug: string,
+    ...change:
+      | [status: "active", opener: HTMLButtonElement]
+      | [status: Exclude<PromotionStatus, "active">]
+  ) => void;
 }) {
   const [form, setForm] = useState<PromotionFormState>(EMPTY_FORM);
-  const [editingSlug, setEditingSlug] = useState<string | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ slug: string; trigger: HTMLButtonElement } | null>(null);
+  const editingSlug = editing?.slug ?? null;
+  const promotionsHeadingRef = useRef<HTMLHeadingElement>(null);
+  const editorHeadingRef = useRef<HTMLHeadingElement>(null);
+  const formErrorRef = useRef<HTMLDivElement>(null);
+  const [formError, setFormError] = useState<PromotionFormError | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const now = Date.now();
+  const [pageRequest, setPageRequest] = useState<
+    { after: PromotionEntry["_id"] | null; rows: PromotionEntry[] } | "complete" | null
+  >(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const loadMoreRef = useRef<HTMLButtonElement>(null);
+  const paginationStatusRef = useRef<HTMLParagraphElement>(null);
+  const nextPromotionRef = useRef<HTMLHeadingElement>(null);
+  const previousPageStatus = useRef(pageStatus);
+  const promotionCount = promotions?.length ?? 0;
+  const pendingRequest = pageRequest === "complete" ? null : pageRequest;
+  const previousLastId = pendingRequest?.after;
+  // Anchor to the previous last row even if a new draft arrives at the top while loading.
+  const boundaryIndex = previousLastId
+    ? promotions?.findIndex((promotion) => promotion._id === previousLastId)
+    : undefined;
+  const nextPromotionId =
+    previousLastId === null
+      ? promotions?.[0]?._id
+      : boundaryIndex !== undefined && boundaryIndex >= 0
+        ? promotions?.[boundaryIndex + 1]?._id
+        : undefined;
+  const canLoadMore = pageStatus === "CanLoadMore" && !pendingRequest;
+  const loadingMore =
+    pageStatus === "LoadingMore" || (!!pendingRequest && pageStatus !== "Exhausted");
+  // Keep the prior rows mounted for the reset layout effect, which hands off focus before paint.
+  const displayedPromotions = promotions ?? pendingRequest?.rows;
+  const showPager = canLoadMore || loadingMore || pendingRequest;
+  const countText = `${promotionCount} ${promotionCount === 1 ? "promotion" : "promotions"} shown.`;
+  let paginationStatus = "";
+  if (pageStatus === "LoadingFirstPage") {
+    if (pageRequest) paginationStatus = "Reloading promotions…";
+  } else if (showPager || pageRequest) {
+    const pendingText = loadingMore ? "Loading more promotions… " : "";
+    const exhaustedText = pageStatus === "Exhausted" ? " No more promotions." : "";
+    paginationStatus = pendingText + countText + exhaustedText;
+  }
+  const now = usePromotionWindowClock(displayedPromotions);
+  const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const scheduleHint = `Browser time zone: ${browserTimeZone}`;
+
+  useLayoutEffect(() => {
+    const wasLoadingMore = previousPageStatus.current === "LoadingMore";
+    previousPageStatus.current = pageStatus;
+    if (!pendingRequest) return;
+    if (pageStatus === "LoadingMore") {
+      if (promotions && promotions !== pendingRequest.rows) {
+        setPageRequest({ ...pendingRequest, rows: promotions });
+      }
+      return;
+    }
+    if (pageStatus === "CanLoadMore" && !wasLoadingMore && !nextPromotionId) return;
+
+    // A Convex cursor reset invalidates the old list boundary, not just the next page.
+    const restarted = pageStatus === "LoadingFirstPage";
+    const button = loadMoreRef.current;
+    const activeElement = button?.ownerDocument.activeElement;
+    // Preserve focus on surviving controls; only the pager and, on a reset, the rows go away.
+    if (
+      button &&
+      (activeElement === button || (restarted && listRef.current?.contains(activeElement ?? null)))
+    ) {
+      const target = restarted
+        ? promotionsHeadingRef.current
+        : (nextPromotionRef.current ?? paginationStatusRef.current);
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: "nearest" });
+    }
+    setPageRequest("complete");
+  }, [nextPromotionId, pendingRequest, pageStatus, promotions]);
+
+  useEffect(() => {
+    const heading = editorHeadingRef.current;
+    if (!editing || !heading) return;
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView({ block: "center" });
+  }, [editing]);
+
+  useEffect(() => {
+    const alert = formErrorRef.current;
+    if (!formError || !alert) return;
+    if (formError.kind === "save") {
+      const { activeElement, body } = alert.ownerDocument;
+      // Keep the alert visible without stealing focus if the user moved on during the save.
+      if (activeElement !== formError.submitButton && activeElement !== body) return;
+    }
+    alert.focus({ preventScroll: true });
+    alert.scrollIntoView({ block: "center" });
+  }, [formError]);
 
   const setField = (field: keyof PromotionFormState) => (value: string) => {
     setForm((previous) => ({ ...previous, [field]: value }));
@@ -195,44 +340,90 @@ export function PromotionsPage({
 
   const resetForm = () => {
     setForm(EMPTY_FORM);
-    setEditingSlug(null);
+    setEditing(null);
     setFormError(null);
   };
 
-  const submit = () => {
+  const cancelEdit = () => {
+    const trigger = editing?.trigger;
+    const target =
+      trigger?.isConnected && !trigger.disabled ? trigger : promotionsHeadingRef.current;
+    // Move focus before resetting the form unmounts the focused Cancel button.
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "center" });
+    resetForm();
+  };
+
+  const submit = async (submitButton: HTMLButtonElement) => {
+    if (submitting) return;
     const parsed = parseForm(form);
     if ("error" in parsed) {
-      setFormError(parsed.error);
+      // Keep each failed attempt distinct so repeating the same error returns focus to it.
+      setFormError({ kind: "validation", message: parsed.error });
       return;
     }
     setFormError(null);
     setSubmitting(true);
-    const request = editingSlug ? onUpdate(editingSlug, parsed.input) : onCreate(parsed.input);
-    void request
-      .then((ok) => {
-        if (ok) resetForm();
-      })
-      .finally(() => setSubmitting(false));
+    try {
+      if (editingSlug) await onUpdate(editingSlug, parsed.input);
+      else await onCreate(parsed.input);
+      resetForm();
+    } catch (error) {
+      // Only explicit application error data is intended for display, not transport errors or stacks.
+      const detail = getUserFacingConvexError(
+        error instanceof ConvexError ? { data: error.data } : null,
+        "Try again.",
+      );
+      const message = `Could not save this promotion. ${detail}`;
+      // If the user left Promotions while saving, there is no editor to show the failure.
+      if (!submitButton.isConnected) toast.error(message);
+      else setFormError({ kind: "save", message, submitButton });
+    } finally {
+      setSubmitting(false);
+    }
   };
+
+  const errorAlert = formError ? (
+    <Alert
+      ref={formErrorRef}
+      variant="destructive"
+      tabIndex={-1}
+      className="mt-3 focus:outline-2 focus:outline-offset-2 focus:outline-[color:var(--oc-focus-ring)]"
+    >
+      <AlertDescription>{formError.message}</AlertDescription>
+    </Alert>
+  ) : null;
 
   return (
     <div className="management-view">
-      <h2 className="section-title text-[1.2rem] m-0">Promotions</h2>
+      <h2
+        ref={promotionsHeadingRef}
+        tabIndex={-1}
+        className={`section-title text-[1.2rem] m-0 ${paginationFocusClass}`}
+      >
+        Promotions
+      </h2>
       <p className="section-subtitle m-0 mt-1">
         Promotional offers surfaced to the OpenClaw CLI at runtime. New promotions start as drafts;
         only active promotions inside their window are visible publicly.
       </p>
 
-      <div className="management-list">
-        {promotions === undefined ? (
+      <div ref={listRef} className="management-list">
+        {displayedPromotions === undefined ? (
           <div className="management-empty">Loading promotions…</div>
-        ) : promotions.length === 0 ? (
+        ) : displayedPromotions.length === 0 ? (
           <div className="management-empty">No promotions yet. Create the first one below.</div>
         ) : (
-          promotions.map((promotion) => (
+          displayedPromotions.map((promotion) => (
             <div key={promotion._id} className="management-item">
               <div className="management-item-main">
-                <strong>{promotion.title}</strong>
+                <h3
+                  ref={promotion._id === nextPromotionId ? nextPromotionRef : undefined}
+                  tabIndex={-1}
+                  className={`m-0 w-fit text-inherit font-bold ${paginationFocusClass}`}
+                >
+                  {promotion.title}
+                </h3>
                 <div className="section-subtitle m-0">
                   {promotion.slug}
                   {promotion.sponsor ? ` · ${promotion.sponsor}` : ""}
@@ -253,9 +444,12 @@ export function PromotionsPage({
                 <Button
                   className="management-action-btn"
                   type="button"
-                  onClick={() => {
+                  disabled={submitting}
+                  aria-label={`Edit ${promotion.title} (${promotion.slug})`}
+                  onClick={(event) => {
                     setForm(promotionToForm(promotion));
-                    setEditingSlug(promotion.slug);
+                    // Each click should return to the editor, even for the same draft.
+                    setEditing({ slug: promotion.slug, trigger: event.currentTarget });
                     setFormError(null);
                   }}
                 >
@@ -265,7 +459,8 @@ export function PromotionsPage({
                   <Button
                     className="management-action-btn"
                     type="button"
-                    onClick={() => onSetStatus(promotion.slug, "active")}
+                    aria-label={`Activate ${promotion.title} (${promotion.slug})`}
+                    onClick={(event) => onSetStatus(promotion.slug, "active", event.currentTarget)}
                   >
                     Activate
                   </Button>
@@ -274,6 +469,7 @@ export function PromotionsPage({
                   <Button
                     className="management-action-btn"
                     type="button"
+                    aria-label={`End ${promotion.title} (${promotion.slug})`}
                     onClick={() => onSetStatus(promotion.slug, "ended")}
                   >
                     End
@@ -284,23 +480,44 @@ export function PromotionsPage({
           ))
         )}
       </div>
-      {onLoadMore && (pageStatus === "CanLoadMore" || pageStatus === "LoadingMore") ? (
-        <div className="mt-3 flex justify-end">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={pageStatus === "LoadingMore"}
-            onClick={onLoadMore}
+      {onLoadMore ? (
+        <div
+          className={
+            paginationStatus ? "mt-3 flex flex-wrap items-center justify-between gap-2" : undefined
+          }
+        >
+          <p
+            ref={paginationStatusRef}
+            role="status"
+            tabIndex={-1}
+            className={`section-subtitle m-0 ${paginationFocusClass}`}
           >
-            {pageStatus === "LoadingMore" ? "Loading..." : "Load more"}
-          </Button>
+            {paginationStatus}
+          </p>
+          {showPager ? (
+            <Button
+              ref={loadMoreRef}
+              type="button"
+              variant="outline"
+              aria-disabled={!canLoadMore || undefined}
+              className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+              onClick={() => {
+                if (!canLoadMore || !promotions) return;
+                setPageRequest({ after: promotions.at(-1)?._id ?? null, rows: promotions });
+                onLoadMore();
+              }}
+            >
+              {loadingMore ? "Loading…" : "Load more"}
+            </Button>
+          ) : null}
         </div>
       ) : null}
 
-      <h3 className="section-title text-[1.05rem] m-0 mt-6">
+      <h3 ref={editorHeadingRef} tabIndex={-1} className="section-title text-[1.05rem] m-0 mt-6">
         {editingSlug ? `Edit "${editingSlug}"` : "Create promotion"}
       </h3>
-      <div className="promotion-form-grid">
+      {formError?.kind === "validation" ? errorAlert : null}
+      <fieldset className="promotion-form-grid min-w-0" disabled={submitting}>
         <PromotionField id="promotion-slug" label="Slug *">
           <Input
             id="promotion-slug"
@@ -335,21 +552,23 @@ export function PromotionsPage({
             onChange={(event) => setField("blurb")(event.target.value)}
           />
         </PromotionField>
-        <PromotionField id="promotion-starts" label="Starts *">
+        <PromotionField id="promotion-starts" label="Starts *" hint={scheduleHint}>
           <Input
             id="promotion-starts"
             type="datetime-local"
             step="0.001"
-            value={form.startsAt}
+            aria-describedby="promotion-starts-hint"
+            value={scheduleInputValue(form.startsAt)}
             onChange={(event) => setField("startsAt")(event.target.value)}
           />
         </PromotionField>
-        <PromotionField id="promotion-ends" label="Ends *">
+        <PromotionField id="promotion-ends" label="Ends *" hint={scheduleHint}>
           <Input
             id="promotion-ends"
             type="datetime-local"
             step="0.001"
-            value={form.endsAt}
+            aria-describedby="promotion-ends-hint"
+            value={scheduleInputValue(form.endsAt)}
             onChange={(event) => setField("endsAt")(event.target.value)}
           />
         </PromotionField>
@@ -424,16 +643,19 @@ export function PromotionsPage({
             onChange={(event) => setField("launchPageUrl")(event.target.value)}
           />
         </PromotionField>
-      </div>
-      {formError ? (
-        <p className="section-subtitle m-0 mt-3 text-status-error-fg">{formError}</p>
-      ) : null}
+      </fieldset>
+      {formError?.kind === "save" ? errorAlert : null}
       <div className="mt-4 flex items-center gap-2">
-        <Button type="button" onClick={submit} disabled={submitting}>
+        <Button
+          type="button"
+          className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+          onClick={(event) => void submit(event.currentTarget)}
+          aria-disabled={submitting || undefined}
+        >
           {editingSlug ? "Save changes" : "Create draft"}
         </Button>
         {editingSlug ? (
-          <Button type="button" variant="outline" onClick={resetForm} disabled={submitting}>
+          <Button type="button" variant="outline" onClick={cancelEdit} disabled={submitting}>
             Cancel edit
           </Button>
         ) : null}
@@ -459,7 +681,11 @@ function PromotionField({
     <div className={className ? `promotion-form-field ${className}` : "promotion-form-field"}>
       <Label htmlFor={id}>{label}</Label>
       {children}
-      {hint ? <p className="promotion-form-hint">{hint}</p> : null}
+      {hint ? (
+        <p id={`${id}-hint`} className="promotion-form-hint">
+          {hint}
+        </p>
+      ) : null}
     </div>
   );
 }

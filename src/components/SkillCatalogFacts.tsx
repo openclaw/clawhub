@@ -34,9 +34,9 @@ export function SkillCatalogFacts({
   const Score = auditHref ? "a" : "span";
   if (!verdict && !version && !updated && !license && !platforms?.length) return null;
   return (
-    <div className="skill-catalog-facts" role="group" aria-label="Skill metadata">
+    <div className="catalog-detail__facts" role="group" aria-label="Skill metadata">
       {verdict && (
-        <CatalogDetailFact label="Security check">
+        <CatalogDetailFact label="Security check" wide>
           <Score
             className="skill-catalog-security-score"
             href={auditHref}

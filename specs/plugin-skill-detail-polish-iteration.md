@@ -191,25 +191,11 @@ This note preserves the complete UI direction established during the June 2026 d
 
 ## Identity-only native Install handoff
 
-Public Skill, Plugin and Template details show one inline install card at the top of the metadata rail (stacked on small screens). There is no install action in the header or intermediate install dialog. Blocked Templates keep their repair guidance and cannot offer a native handoff.
+Eligible plugins, hosted skills and templates use one split install button in the shared detail header, with no duplicate in the metadata rail. It sits beside the listing title on wide screens and wraps beneath it on narrow screens, above the divider in both layouts. The primary link opens the selected identity in OpenClaw. The chevron shows the full CLI command; selecting it copies the command without launching the app. The caption links only “OpenClaw desktop app” to https://openclaw.ai/install. There is no intermediate dialog, installation detection or automatic redirect.
 
 The audit verdict and its meter are one hoverable, keyboard-focusable link to the listing’s actual public report. Public listing pages do not expose a generic release-file browser. On a Skill page, show the publisher’s SKILL.md followed by Related skills in the footer; do not substitute a generated Skill Card or put recommendations in a dialog. Version history and authorized release management are separate from browsing files.
 
-For eligible hosted listings, the card opens on **CLI** and the **Desktop**
-tab holds the text-only **Install in OpenClaw** link. CLI comes first because
-the website cannot detect whether the installed app supports the handoff. Keep
-the flat CLI | Desktop toggle and the command shell with its `$` marker and
-inline copy icon; do not add a separate Copy bar or secondary download CTA.
-CLI commands stay on one line and truncate with an ellipsis;
-hover or keyboard focus shows the full command in a viewport-bounded tooltip.
-Copy always uses the complete command. Switching tabs does not launch the app
-or install anything. The Desktop button and the one-line CLI command share one
-row height (44px) at every width, so switching tabs never changes the card's
-height or moves the content below it; the loading placeholder uses the same row.
-
-Unavailable app handoffs retain the existing CLI/source fallback; external
-source cards keep their source-specific command choices rather than gaining an
-invented hosted Desktop identity.
+Unavailable app handoffs retain the existing CLI/source fallback in the metadata rail. External source cards keep their source-specific command choices rather than gaining an invented hosted Desktop identity. Blocked templates retain their repair guidance and cannot offer a native handoff.
 
 The website sends identity only, encoded with `URLSearchParams`:
 
@@ -241,6 +227,6 @@ consent. They contain no action/authority parameters. Native routing, resolving,
 review and explicit installation belong to OpenClaw (desktop handling:
 openclaw/openclaw#198571); the website neither performs installation nor
 detects whether an installed app handles the link. Apps without that handler
-ignore it, and the CLI tab remains the fallback. The Template CLI fallback
+ignore it. The plugin menu or the skill/template CLI tab provides the fallback. The Template CLI fallback
 remains `openclaw templates add <@publisher/slug>`; this UI change does not
 establish that every released CLI supports that command.

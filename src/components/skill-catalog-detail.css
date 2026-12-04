@@ -1,8 +1,5 @@
 /* Skill-specific parts of Control UI's skills/clawhub-skill-page.tsx. The page grid,
  * breadcrumb, hero, rail fact rows and theme are shared by CatalogDetailLayout. */
-.skill-catalog-detail .catalog-detail__icon {
-  background: color-mix(in srgb, var(--detail-card) 50%, light-dark(#f8f8f8, #0e1015));
-}
 .skill-catalog-detail .skill-catalog-tile {
   corner-shape: inherit;
   display: grid;
@@ -11,8 +8,7 @@
   place-items: center;
   overflow: hidden;
   border-radius: inherit;
-  background: var(--detail-tone);
-  color: color-mix(in srgb, var(--detail-text) 42%, transparent);
+  color: var(--detail-muted);
 }
 .skill-catalog-detail .skill-catalog-tile > img {
   width: 60%;
@@ -48,13 +44,6 @@
 }
 .skill-catalog-detail .skill-catalog-add:hover {
   background: light-dark(#aa3d2b, #c22e2e);
-}
-.skill-catalog-detail .skill-catalog-facts {
-  display: flex;
-  margin: 0;
-  flex-direction: column;
-  gap: 22px;
-  min-width: 0;
 }
 .skill-catalog-detail .skill-catalog-chip {
   display: inline-flex;
@@ -284,26 +273,10 @@
     grid-area: main;
   }
 }
-@container (max-width:768px) {
-  .skill-catalog-detail .skill-catalog-facts {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 18px 16px;
-  }
-  .skill-catalog-detail
-    .skill-catalog-facts
-    > :has(.skill-catalog-chip, .skill-catalog-security-score) {
-    grid-column: 1/-1;
-  }
-}
 @container (max-width:560px) {
   .skill-catalog-detail a.skill-catalog-security-score {
     margin-block: -7px;
     padding-block: 7px;
-  }
-  .skill-catalog-detail .catalog-detail__hero {
-    flex-wrap: nowrap;
-    align-items: center;
   }
   .skill-catalog-detail .catalog-detail__actions .skill-catalog-add {
     width: auto;

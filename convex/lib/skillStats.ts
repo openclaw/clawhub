@@ -73,6 +73,26 @@ export function readCanonicalStat(
   return typeof skill[topLevelKey] === "number" ? skill[topLevelKey]! : (skill.stats[field] ?? 0);
 }
 
+export function readSkillStats(
+  skill: Pick<
+    Doc<"skills">,
+    "stats" | "statsDownloads" | "statsStars" | "statsInstallsCurrent" | "statsInstallsAllTime"
+  >,
+): Doc<"skills">["stats"] {
+  return {
+    ...skill.stats,
+    downloads: readCanonicalStat(skill, "downloads"),
+    stars: readCanonicalStat(skill, "stars"),
+    // Preserve absent legacy install keys unless a canonical value supplies them.
+    ...(typeof skill.statsInstallsCurrent === "number"
+      ? { installsCurrent: readCanonicalStat(skill, "installsCurrent") }
+      : {}),
+    ...(typeof skill.statsInstallsAllTime === "number"
+      ? { installsAllTime: readCanonicalStat(skill, "installsAllTime") }
+      : {}),
+  };
+}
+
 export function readSkillMetricSources(skill: SkillStatReadable) {
   return {
     clawHubDownloads: readCanonicalStat(skill, "downloads"),

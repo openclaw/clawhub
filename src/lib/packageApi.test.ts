@@ -1003,6 +1003,23 @@ describe("fetchTemplateCatalog", () => {
     expect(fetchMock.mock.calls[1]).toEqual(fetchMock.mock.calls[0]);
   });
 
+  it("requests the caller's row count, defaulting to the catalog page size", async () => {
+    vi.stubEnv("VITE_CONVEX_URL", "https://registry.example");
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () =>
+        Response.json({ status: "success", value: { items: [], nextCursor: null } }),
+      );
+    const signal = new AbortController().signal;
+    await fetchTemplateCatalog({ q: "brief", limit: 5, signal });
+    await fetchTemplateCatalog({ q: "brief", signal });
+    const limits = fetchMock.mock.calls.map(([, opts]) => {
+      if (typeof opts?.body !== "string") throw new Error("Expected a JSON request body");
+      return JSON.parse(opts.body).args[0].limit;
+    });
+    expect(limits).toEqual([5, 20]);
+  });
+
   it.each([401, 403, 429, 500])("does not retry terminal search status %d", async (status) => {
     vi.stubEnv("VITE_CONVEX_URL", "https://registry.example");
     const fetchMock = vi

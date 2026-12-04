@@ -20,6 +20,10 @@ function formatActivityValue(value: number, unitLabel: string) {
   return `${formatCompactStat(rounded)} ${unitLabel}${rounded === 1 ? "" : "s"}`;
 }
 
+function formatPointLabel(point: MetricTrendPoint, unitLabel: string) {
+  return `${formatActivityDate(point.day)} · ${formatActivityValue(point.value, unitLabel)}`;
+}
+
 function buildSparkline(points: MetricTrendPoint[]) {
   const values = points.map((point) => clampPointValue(point.value));
   const max = Math.max(1, ...values);
@@ -69,7 +73,12 @@ export function MetricTrendCard({
   hideIdlePeriodLabel?: boolean;
 }) {
   const descriptionId = useId();
-  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+  const [focusIndex, setFocusIndex] = useState<number | null>(null);
+  const lastIndex = trend.points.length - 1;
+  const pickerIndex = Math.min(focusIndex ?? lastIndex, lastIndex);
+  const pickerPoint = trend.points[pickerIndex];
+  const activeIndex = hoverIndex ?? (focusIndex === null ? null : pickerIndex);
   const chart = useMemo(() => buildSparkline(trend.points), [trend.points]);
   const activePoint =
     activeIndex !== null && activeIndex >= 0 && activeIndex < trend.points.length
@@ -80,13 +89,13 @@ export function MetricTrendCard({
       ? chart.coords[activeIndex]
       : null;
   const activeLabel = activePoint
-    ? `${formatActivityDate(activePoint.day)} · ${formatActivityValue(activePoint.value, unitLabel)}`
+    ? formatPointLabel(activePoint, unitLabel)
     : (periodLabel ?? `${trend.days} days`);
-  const showPointLabel = activeIndex !== null || !hideIdlePeriodLabel;
+  const showPointLabel = Boolean(activePoint) || !hideIdlePeriodLabel;
 
   function showNearestPoint(event: PointerEvent<SVGSVGElement> | MouseEvent<SVGSVGElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
-    setActiveIndex(
+    setHoverIndex(
       getNearestPointIndex({
         clientX: event.clientX,
         left: rect.left,
@@ -94,10 +103,6 @@ export function MetricTrendCard({
         pointCount: trend.points.length,
       }),
     );
-  }
-
-  function showLatestPoint() {
-    setActiveIndex(Math.max(0, trend.points.length - 1));
   }
 
   return (
@@ -114,41 +119,77 @@ export function MetricTrendCard({
           </span>
         )}
       </div>
-      <svg
-        className="metric-trend-chart"
-        viewBox="0 0 100 34"
-        role="img"
-        aria-label={ariaLabel}
-        aria-describedby={descriptionId}
-        preserveAspectRatio="none"
-        tabIndex={0}
-        onFocus={showLatestPoint}
-        onBlur={() => setActiveIndex(null)}
-        onMouseEnter={showNearestPoint}
-        onMouseMove={showNearestPoint}
-        onPointerEnter={showNearestPoint}
-        onPointerMove={showNearestPoint}
-        onPointerLeave={() => setActiveIndex(null)}
-      >
-        <path className="metric-trend-area" d={chart.area} aria-hidden="true" />
-        <polyline
-          className="metric-trend-line"
-          points={chart.line}
-          vectorEffect="non-scaling-stroke"
-          aria-hidden="true"
-        />
-        {activeCoord ? (
+      <div className="relative has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-3 has-[:focus-visible]:outline-[var(--input-focus-border)]">
+        {pickerPoint && (
+          <input
+            className="pointer-events-none absolute inset-0 h-full w-full opacity-0"
+            type="range"
+            min={0}
+            max={lastIndex}
+            value={pickerIndex}
+            aria-label={ariaLabel}
+            aria-valuetext={formatPointLabel(pickerPoint, unitLabel)}
+            onFocus={() => {
+              setHoverIndex(null);
+              setFocusIndex(lastIndex);
+            }}
+            onKeyDown={(event) => {
+              // A range key at an endpoint does not emit a change event.
+              if (
+                [
+                  "ArrowLeft",
+                  "ArrowRight",
+                  "ArrowUp",
+                  "ArrowDown",
+                  "Home",
+                  "End",
+                  "PageUp",
+                  "PageDown",
+                ].includes(event.key)
+              ) {
+                setHoverIndex(null);
+              }
+            }}
+            onChange={(event) => {
+              setHoverIndex(null);
+              setFocusIndex(event.currentTarget.valueAsNumber);
+            }}
+            onBlur={() => setFocusIndex(null)}
+          />
+        )}
+        <svg
+          className="metric-trend-chart"
+          viewBox="0 0 100 34"
+          role="img"
+          aria-label={ariaLabel}
+          aria-describedby={descriptionId}
+          preserveAspectRatio="none"
+          onMouseEnter={showNearestPoint}
+          onMouseMove={showNearestPoint}
+          onPointerEnter={showNearestPoint}
+          onPointerMove={showNearestPoint}
+          onPointerLeave={() => setHoverIndex(null)}
+        >
+          <path className="metric-trend-area" d={chart.area} aria-hidden="true" />
+          <polyline
+            className="metric-trend-line"
+            points={chart.line}
+            vectorEffect="non-scaling-stroke"
+            aria-hidden="true"
+          />
+          {/* Removing a node during blur can make the dialog's focus trap interrupt Tab. */}
           <line
             className="metric-trend-marker-line"
-            x1={activeCoord.x}
-            x2={activeCoord.x}
+            visibility={activeCoord ? "visible" : "hidden"}
+            x1={activeCoord?.x ?? 0}
+            x2={activeCoord?.x ?? 0}
             y1="2"
             y2="32"
             vectorEffect="non-scaling-stroke"
             aria-hidden="true"
           />
-        ) : null}
-      </svg>
+        </svg>
+      </div>
     </div>
   );
 }

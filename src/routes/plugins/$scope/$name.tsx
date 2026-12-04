@@ -8,7 +8,7 @@ import {
 } from "../$name";
 import {
   buildPluginDetailHref,
-  buildPluginSecurityAuditHref,
+  buildLegacyPluginRedirectHref,
   packageNameFromScopedRoute,
 } from "../../../lib/pluginRoutes";
 
@@ -21,10 +21,7 @@ function packageNameFromParams(params: { scope: string; name: string }) {
 export const Route = createFileRoute("/plugins/$scope/$name")({
   beforeLoad: ({ location, params }) => {
     const packageName = packageNameFromParams(params);
-    const legacySecurityPrefix = `/plugins/${params.scope}/${params.name}/security`;
-    const href = location.pathname.startsWith(legacySecurityPrefix)
-      ? buildPluginSecurityAuditHref(packageName)
-      : buildPluginDetailHref(packageName);
+    const href = buildLegacyPluginRedirectHref(buildPluginDetailHref(packageName), location, 3);
 
     throw redirect({
       href,

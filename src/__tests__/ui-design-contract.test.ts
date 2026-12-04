@@ -448,6 +448,10 @@ describe("restored UI design contract", () => {
 
   it("keeps the public catalog hero full width and stacks its sidebar on narrow layouts", () => {
     const css = read("src/components/catalog-detail-layout.css");
+    expect(cssRule(css, ".catalog-detail__facts")).toContain(
+      "grid-template-columns: repeat(2, minmax(0, 1fr))",
+    );
+    expect(cssRule(css, ".catalog-detail__fact--wide")).toContain("grid-column: 1 / -1");
     expect(cssRule(css, ".catalog-detail")).toContain("grid-template-columns: minmax(0, 1fr)");
     expect(cssRule(css, ".catalog-detail__content")).toContain(
       "grid-template-columns: minmax(0, 1fr) 248px",

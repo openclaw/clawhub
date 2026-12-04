@@ -32,6 +32,7 @@ export async function getPublicCapabilitiesHandler(
       // Clients must use its unavailable/empty states instead of falling back
       // to legacy seven-day or lifetime popularity under a 24-hour label.
       canonicalTrendingEnabled: true,
+      officialOrganizationDirectory: true,
     },
     skillsSh: {
       mode: runtime.skillsSh.mode,

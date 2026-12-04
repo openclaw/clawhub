@@ -147,6 +147,7 @@ describe("user profile route", () => {
     expect(within(stats).getByText("42")).toBeTruthy();
     expect(within(stats).getByText(/downloads/i)).toBeTruthy();
     expect(within(stats).queryByText("installs")).toBeNull();
+    expect(within(stats).queryByText(/bookmarks/i)).toBeNull();
   });
 
   it("shows member identities and official badges without exposing roles to visitors", async () => {
@@ -349,6 +350,10 @@ describe("user profile route", () => {
     ).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "Sort" })).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "Sort" }).textContent).toMatch(/^Sort$/i);
+
+    fireEvent.click(screen.getByRole("combobox", { name: "Sort" }));
+    expect(screen.getByRole("option", { name: "Recent" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: "Bookmarks" })).toBeNull();
   });
 
   it("opens plugins tab when publisher has plugins but no skills", async () => {
@@ -405,7 +410,7 @@ describe("user profile route", () => {
     expect(screen.queryByRole("searchbox", { name: /catalog search/i })).toBeNull();
   });
 
-  it("hides official marks from skill rows on organization pages", async () => {
+  it("keeps Official marks on package rows in the Official organization catalog", async () => {
     paginatedQueryMock.mockReturnValue({
       loadMore: vi.fn(),
       results: [
@@ -427,8 +432,8 @@ describe("user profile route", () => {
 
     expect(screen.getByText("GPU Helper")).toBeTruthy();
     expect(
-      within(screen.getByLabelText("Publisher catalog")).queryByLabelText("Official"),
-    ).toBeNull();
+      within(screen.getByLabelText("Publisher catalog")).getByLabelText("Official"),
+    ).toBeTruthy();
   });
 
   it("keeps official marks on skill and plugin rows for unverified organizations", async () => {
@@ -459,7 +464,7 @@ describe("user profile route", () => {
                 kind: "plugin",
                 displayName: "Diagnostics",
                 summary: "Plugin diagnostics",
-                href: "/nvidia/plugins/diagnostics",
+                href: "/plugins/diagnostics",
               },
             ]
           : args.kind === "skill"
@@ -487,7 +492,9 @@ describe("user profile route", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /plugins 1/i }));
 
-    expect(within(catalog).getByText("Diagnostics")).toBeTruthy();
+    expect(
+      within(catalog).getByRole("link", { name: "Plugin: Diagnostics" }).getAttribute("href"),
+    ).toBe("/nvidia/plugins/diagnostics");
     expect(within(catalog).getByLabelText("Official")).toBeTruthy();
   });
 

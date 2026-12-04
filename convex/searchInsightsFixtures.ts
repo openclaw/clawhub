@@ -190,6 +190,7 @@ export const seedFeaturedLineup = internalAction({
     fixture: string;
     actorUserId: Id<"users">;
     editorialRevision: number;
+    ownerHandle: string;
     pluginIds: string[];
     skillIds: string[];
     periodEnd: number;
@@ -212,6 +213,7 @@ export const seedFeaturedLineup = internalAction({
       fixture: seeded.fixture,
       actorUserId: seeded.actorUserId,
       editorialRevision: saved.revision,
+      ownerHandle: seeded.ownerHandle,
       pluginIds: seeded.pluginIds,
       skillIds: seeded.skillIds,
       periodEnd: seeded.periodEnd,
@@ -223,8 +225,9 @@ export const seedFeaturedLineupInternal = internalMutation({
   handler: async (ctx, { storageId }) => {
     assertLocal();
     const now = Date.now();
+    const ownerHandle = `lineup-fixture-${now}`;
     const ownerId = await ctx.db.insert("users", {
-      handle: `lineup-fixture-${now}`,
+      handle: ownerHandle,
       role: "admin",
     });
     const file = { path: "index.js", size: 1, storageId, sha256: "a".repeat(64) };
@@ -237,7 +240,11 @@ export const seedFeaturedLineupInternal = internalMutation({
       const packageId = await ctx.db.insert("packages", {
         name,
         normalizedName: name,
-        displayName: `Local monthly tool ${index + 1}`,
+        // Two distinct ranked plugins deliberately share a title in the browser fixture.
+        displayName:
+          index === 5 || index === 6
+            ? "Local shared workspace tool"
+            : `Local monthly tool ${index + 1}`,
         summary: "Disposable monthly download evidence fixture.",
         ownerUserId: ownerId,
         family: "code-plugin",
@@ -334,6 +341,7 @@ export const seedFeaturedLineupInternal = internalMutation({
     return {
       fixture: "local-monthly-featured-lineup",
       actorUserId: ownerId,
+      ownerHandle,
       editorial,
       pluginIds,
       skillIds,

@@ -1,5 +1,5 @@
 import type { Doc } from "../_generated/dataModel";
-import { isSkillHighlighted } from "./badges";
+import { isEffectivelyOfficialSkill, isSkillHighlighted } from "./badges";
 import type { PublicPublisher, PublicSkill } from "./public";
 import { isCuratedSearchResult } from "./searchRanking";
 import { tokenize } from "./searchText";
@@ -94,6 +94,7 @@ export type CanonicalSkillSearchCandidate = {
     semanticScore: number;
   };
   official: boolean;
+  publisher?: { official: boolean } | null;
   featured: boolean;
   rolling60DayInstalls: number;
   bookmarks: number;
@@ -104,13 +105,16 @@ export function compareCanonicalSkillSearchPriority(
   left: CanonicalSkillSearchCandidate,
   right: CanonicalSkillSearchCandidate,
 ) {
+  // Preserve existing publisher reputation in ranking without identifying its skills as Official.
+  const rightRank = right.official || right.publisher?.official === true;
+  const leftRank = left.official || left.publisher?.official === true;
   return (
-    Number(isCuratedSearchResult({ isOfficial: right.official, featured: right.featured })) -
-      Number(isCuratedSearchResult({ isOfficial: left.official, featured: left.featured })) ||
+    Number(isCuratedSearchResult({ isOfficial: rightRank, featured: right.featured })) -
+      Number(isCuratedSearchResult({ isOfficial: leftRank, featured: left.featured })) ||
     left.relevance.tier - right.relevance.tier ||
     right.relevance.lexicalScore - left.relevance.lexicalScore ||
     right.relevance.semanticScore - left.relevance.semanticScore ||
-    Number(right.official) - Number(left.official) ||
+    Number(rightRank) - Number(leftRank) ||
     Number(right.featured) - Number(left.featured)
   );
 }
@@ -223,7 +227,7 @@ export function buildNativeCanonicalResult(
     semanticScore: entry.semanticScore,
   });
   if (!relevance) return null;
-  const official = Boolean(entry.owner?.official || entry.skill.badges?.official);
+  const official = isEffectivelyOfficialSkill(entry.skill, entry.owner);
   const featured = isSkillHighlighted(entry.skill);
   const canonicalUrl = `/${encodeURIComponent(ownerHandle ?? String(entry.skill.ownerPublisherId ?? entry.skill.ownerUserId))}/skills/${encodeURIComponent(entry.skill.slug)}`;
   const publisher = entry.owner
@@ -232,7 +236,7 @@ export function buildNativeCanonicalResult(
         handle: entry.owner.handle ?? null,
         displayName: entry.owner.displayName ?? null,
         image: entry.owner.image ?? null,
-        official,
+        official: entry.owner.official === true,
       }
     : null;
   return {

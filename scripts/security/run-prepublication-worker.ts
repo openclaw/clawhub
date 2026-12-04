@@ -58,7 +58,7 @@ import {
   validateClawScanArtifactForClawHubProfile,
   writeArtifactWorkspace,
 } from "./run-codex-scan-worker";
-import { securityScannerEnvironment } from "./securityModelPolicy";
+import { securityScannerEnvironment, workerScannerEnvironment } from "./securityModelPolicy";
 import { isAdjudicableSkillSpectorResult } from "./skillSpectorReportPolicy";
 
 type ClaimedPrePublicationAttempt = {
@@ -739,7 +739,7 @@ export async function runNativeClawScan(
           env: {
             ...restrictedChildEnvironment(workspace),
             ...clawScanDockerEnvironment(process.env),
-            ...securityScannerEnvironment(process.env),
+            ...workerScannerEnvironment(process.env),
           },
           timeoutMs: clawScanTimeoutMs(),
           onOutput: (captured) => {

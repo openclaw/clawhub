@@ -40,7 +40,13 @@ import {
   readArtifactReportStatus,
   appendSkillModerationEventLog,
 } from "./lib/artifactModeration";
-import { getSkillBadgeMap, getSkillBadgeMaps, isSkillHighlighted } from "./lib/badges";
+import {
+  getOfficialSkillOwner,
+  getSkillBadgeMap,
+  getSkillBadgeMaps,
+  isSkillHighlighted,
+  isSkillOfficial,
+} from "./lib/badges";
 import { upsertSkillBadge, removeSkillBadge, setSkillFeaturedForActor } from "./lib/badgeWrites";
 import { scheduleNextBatchIfNeeded } from "./lib/batching";
 import {
@@ -82,7 +88,7 @@ import {
   summarizeReasonCodes,
   verdictFromCodes,
 } from "./lib/moderationReasonCodes";
-import { hasOfficialPublisherRow, toPublicPublisherWithOfficial } from "./lib/officialPublishers";
+import { toPublicPublisherWithOfficial } from "./lib/officialPublishers";
 import {
   type HydratableSkill,
   type PublicPublisher,
@@ -141,6 +147,7 @@ import {
   isPublicSkillVersionAvailableForSkill,
 } from "./lib/skillFileAccess";
 import { canReadSkillVersionFiles } from "./lib/skillFileReadAccess";
+import { readSmallOfficialSkillPool, sortOfficialSkillPool } from "./lib/skillOfficialBrowse";
 import {
   resolveSkillBySlugOrAlias,
   skillSummaryFromSkillVersion,
@@ -149,6 +156,7 @@ import {
   resolveSkillBySlugOrAliasForOwner,
   isDirectSkillOwner,
   readSkillPageBySlug,
+  toPublicSkillDetailOwner,
   type PublicSkillVersionParsed,
 } from "./lib/skillPageRead";
 import { isHostedSkillPresentationIconPath } from "./lib/skillPresentation";
@@ -189,6 +197,7 @@ import {
   readCanonicalStat,
   readPublicDownloads,
   readSkillMetricSources,
+  readSkillStats,
 } from "./lib/skillStats";
 import { normalizeSkillTags } from "./lib/skillTags";
 import { fetchText } from "./lib/storageText";
@@ -2410,7 +2419,7 @@ export const getBySlugForStaff = query({
       ownerPublisherId: skill.ownerPublisherId,
       ownerUserId: skill.ownerUserId,
     });
-    const owner = toPublicPublisher(ownerPublisher);
+    const owner = await toPublicSkillDetailOwner(ctx, ownerPublisher, skill.ownerPublisherId);
     const badges = await getSkillBadgeMap(ctx, skill._id);
     const rawAuditLogs = await ctx.db
       .query("auditLogs")
@@ -4405,6 +4414,7 @@ type PublicSkillListPage = {
 };
 const OFFICIAL_FIRST_SKILL_CATEGORY_CURSOR_PREFIX = "skillofficialfirst:";
 const OFFICIAL_SKILL_CURSOR_PREFIX = "skillofficial:";
+const OFFICIAL_POOL_CURSOR_PREFIX = "skillofficialpool:";
 
 const SORT_INDEX_FIELD_COUNTS: Record<PublicListSort, number> = {
   recommended: 3,
@@ -4592,7 +4602,9 @@ function encodeOfficialSkillCursor(cursor: string) {
 }
 
 function decodeOfficialSkillCursor(raw: string | undefined) {
-  if (!raw) return { projection: "curated" as const, cursor: null };
+  if (!raw) return { projection: "auto" as const, cursor: null };
+  if (raw.startsWith(OFFICIAL_POOL_CURSOR_PREFIX))
+    return { projection: "pool" as const, cursor: raw.slice(OFFICIAL_POOL_CURSOR_PREFIX.length) };
   if (!raw.startsWith(OFFICIAL_SKILL_CURSOR_PREFIX)) {
     // Untagged cursors were emitted by the legacy projection. Keep that session on
     // the same table; fresh curated sessions tag every continuation cursor.
@@ -4634,11 +4646,11 @@ export const listPublicPageV4 = query({
       return { page: [], hasMore: false, nextCursor: null };
     }
     const officialFirstCursor =
-      args.officialFirst && categorySlug
+      args.officialFirst && !args.officialOnly && categorySlug
         ? decodeOfficialFirstSkillCategoryCursor(args.cursor)
         : null;
-    const publicListCursor = args.cursor;
     const officialCursor = args.officialOnly ? decodeOfficialSkillCursor(args.cursor) : null;
+    const publicListCursor = officialCursor?.cursor ?? args.cursor;
     const requestedSort = normalizePublicListSort(args.sort);
     const dir = resolvePublicListDir(requestedSort, args.dir);
     const numItems = clampInt(args.numItems ?? 25, 1, MAX_PUBLIC_LIST_LIMIT);
@@ -4647,7 +4659,7 @@ export const listPublicPageV4 = query({
     // Highlighted skills use a completely different path: query skillBadges
     // by kind to find highlighted skill IDs, then look up their digests.
     // This avoids scanning thousands of rows in the sort index.
-    if (args.highlightedOnly) {
+    if (args.highlightedOnly && !args.officialOnly) {
       return fetchHighlightedPage(ctx, {
         sort: requestedSort,
         dir,
@@ -4674,7 +4686,16 @@ export const listPublicPageV4 = query({
       });
     }
 
-    if (args.officialOnly && officialCursor?.projection === "curated") {
+    const officialPool =
+      officialCursor &&
+      (officialCursor.projection === "auto" || officialCursor.projection === "pool")
+        ? await readSmallOfficialSkillPool(ctx)
+        : null;
+    if (
+      officialCursor &&
+      (officialCursor.projection === "curated" ||
+        (officialCursor.projection === "auto" && officialPool === "curated"))
+    ) {
       const result = await listCuratedSkillPage(ctx, {
         cursor: officialCursor.cursor,
         sort: requestedSort,
@@ -4686,6 +4707,7 @@ export const listPublicPageV4 = query({
         excludeCategoryKeywords,
         nonSuspiciousOnly: args.nonSuspiciousOnly ?? false,
         officialOnly: true,
+        highlightedOnly: args.highlightedOnly,
         createdAfter: args.createdAfter,
       });
       return {
@@ -4694,7 +4716,7 @@ export const listPublicPageV4 = query({
       };
     }
 
-    if (topic && !officialFirstCursor) {
+    if (topic && !officialFirstCursor && !args.officialOnly) {
       return await listSkillTopicFilteredPage(ctx, {
         cursor: publicListCursor,
         dir,
@@ -4714,8 +4736,45 @@ export const listPublicPageV4 = query({
       nonSuspiciousOnly: args.nonSuspiciousOnly ?? false,
       eqPrefix,
     });
+    if (Array.isArray(officialPool)) {
+      const candidates = sortOfficialSkillPool(
+        officialPool,
+        indexName,
+        dir,
+        decodedCursor ?? undefined,
+      );
+      const items: PublicSkillEntry[] = [];
+      for (const [i, { digest, key }] of candidates.entries()) {
+        if (
+          (args.nonSuspiciousOnly && digest.isSuspicious !== false) ||
+          (args.highlightedOnly && !isSkillHighlighted(digest)) ||
+          (args.createdAfter !== undefined && digest.createdAt < args.createdAfter) ||
+          !digestPassesPublicListFilters(digest, {
+            categorySlug,
+            topic,
+            categoryKeywords,
+            excludeCategoryKeywords,
+          })
+        )
+          continue;
+        const item = await buildPublicSkillEntryFromDigest(ctx, digest);
+        if (!item) continue;
+        items.push(item);
+        if (items.length === numItems && i < candidates.length - 1)
+          return {
+            page: items,
+            hasMore: true,
+            nextCursor: `${OFFICIAL_POOL_CURSOR_PREFIX}${encodeIndexKey(indexName, key)}`,
+          };
+      }
+      return { page: items, hasMore: false, nextCursor: null };
+    }
     const isFirstPage = !decodedCursor;
-    const startIndexKey: IndexKey = decodedCursor ?? eqPrefix;
+    const startIndexKey: IndexKey =
+      decodedCursor ??
+      (sort === "newest" && dir === "asc" && args.createdAfter !== undefined
+        ? [...eqPrefix, args.createdAfter]
+        : eqPrefix);
 
     const hasDigestFilters =
       Boolean(categorySlug) ||
@@ -4794,14 +4853,15 @@ export const listPublicPageV4 = query({
           return { page: items, hasMore: false, nextCursor: null };
         }
         if (
-          (!args.officialOnly || isSkillCatalogOfficial(digest)) &&
+          (!args.highlightedOnly || isSkillHighlighted(digest)) &&
           (typeof args.createdAfter !== "number" || digest.createdAt >= args.createdAfter) &&
           digestPassesPublicListFilters(digest, {
             categorySlug,
             topic,
             categoryKeywords,
             excludeCategoryKeywords,
-          })
+          }) &&
+          (!args.officialOnly || (await isSkillCatalogOfficial(ctx, digest)))
         ) {
           const item = await buildPublicSkillEntryFromDigest(ctx, digest);
           if (item) items.push(item);
@@ -5223,8 +5283,18 @@ async function addOfficialStatusToOwnerInfo(
   publisherId?: Id<"publishers">,
 ) {
   if (!ctx?.db || !ownerInfo?.owner || !publisherId) return ownerInfo;
-  const official = await hasOfficialPublisherRow(ctx, publisherId);
-  return official ? { ...ownerInfo, owner: { ...ownerInfo.owner, official: true } } : ownerInfo;
+  const publisher = await getOfficialSkillOwner(ctx, publisherId);
+  return publisher
+    ? {
+        ...ownerInfo,
+        owner: {
+          ...ownerInfo.owner,
+          kind: publisher.kind,
+          linkedUserId: publisher.linkedUserId,
+          official: true,
+        },
+      }
+    : ownerInfo;
 }
 
 async function loadPublicLatestVersionForDigest(
@@ -5511,8 +5581,11 @@ function decodeSkillCatalogCursor(raw: string | null | undefined): SkillCatalogC
   }
 }
 
-function isSkillCatalogOfficial(digest: Doc<"skillSearchDigest">) {
-  return Boolean(digest.badges?.official);
+async function isSkillCatalogOfficial(ctx: Pick<QueryCtx, "db">, digest: Doc<"skillSearchDigest">) {
+  return (
+    isSkillOfficial(digest) ||
+    (await getOfficialSkillOwner(ctx, digest.ownerPublisherId))?.kind === "org"
+  );
 }
 
 function isCuratedSkillDigest(digest: Pick<Doc<"skillSearchDigest">, "badges">) {
@@ -5520,7 +5593,7 @@ function isCuratedSkillDigest(digest: Pick<Doc<"skillSearchDigest">, "badges">) 
 }
 
 function getSkillCatalogChannel(digest: Doc<"skillSearchDigest">): "official" | "community" {
-  return isSkillCatalogOfficial(digest) ? "official" : "community";
+  return isSkillOfficial(digest) ? "official" : "community";
 }
 
 function isVisibleSkillCatalogDigest(digest: Doc<"skillSearchDigest">) {
@@ -5530,7 +5603,8 @@ function isVisibleSkillCatalogDigest(digest: Doc<"skillSearchDigest">) {
   return Boolean(ownerInfo?.owner);
 }
 
-function skillCatalogMatchesFilters(
+async function skillCatalogMatchesFilters(
+  ctx: Pick<QueryCtx, "db">,
   digest: Doc<"skillSearchDigest">,
   args: {
     channel?: "official" | "community" | "private";
@@ -5542,9 +5616,12 @@ function skillCatalogMatchesFilters(
   if (!isVisibleSkillCatalogDigest(digest)) return false;
   if (shouldExcludeSkillFromPublicBrowse(digestToHydratableSkill(digest))) return false;
   if (args.channel === "private") return false;
-  const isOfficial = isSkillCatalogOfficial(digest);
   const channel = getSkillCatalogChannel(digest);
-  if (typeof args.isOfficial === "boolean" && isOfficial !== args.isOfficial) return false;
+  if (
+    typeof args.isOfficial === "boolean" &&
+    (await isSkillCatalogOfficial(ctx, digest)) !== args.isOfficial
+  )
+    return false;
   if (args.highlightedOnly && !isSkillHighlighted(digest)) return false;
   if (args.channel && channel !== args.channel) return false;
   if (args.topic && !getCatalogTopicSlugs(digest.topics).includes(args.topic)) return false;
@@ -5565,7 +5642,7 @@ async function toPublicSkillCatalogItem(
     family: "skill",
     runtimeId: null,
     channel: getSkillCatalogChannel(digest),
-    isOfficial: isSkillCatalogOfficial(digest),
+    isOfficial: await isSkillCatalogOfficial(ctx, digest),
     summary: digest.summary ?? null,
     categories: digest.categories,
     topics: digest.topics,
@@ -5645,7 +5722,7 @@ async function collectSkillPackageCatalogPage<TRow>(
     for (let index = offset; index < page.page.length; index += 1) {
       // Resolve lazily so filling a result page does not read the remaining topic rows.
       const digest = await source.loadDigest(page.page[index]);
-      if (!digest || !skillCatalogMatchesFilters(digest, args)) continue;
+      if (!digest || !(await skillCatalogMatchesFilters(ctx, digest, args))) continue;
       const item = await toPublicSkillCatalogItem(ctx, digest);
       if (!item) continue;
       collected.push(item);
@@ -5714,10 +5791,10 @@ function skillCatalogSearchMatch(
 // Skills have no verification tiers, so curated status + adoption are the
 // only trust signals feeding the shared squat gate.
 function skillTrustSignals(
-  pkg: Pick<PublicSkillCatalogItem, "isOfficial" | "featuredAt" | "stats">,
+  pkg: Pick<PublicSkillCatalogItem, "channel" | "featuredAt" | "stats">,
 ): SearchTrustSignals {
   return {
-    isOfficial: pkg.isOfficial,
+    isOfficial: pkg.channel === "official",
     featured: typeof pkg.featuredAt === "number",
     downloads: pkg.stats.downloads,
     installs: pkg.stats.installs,
@@ -5726,7 +5803,7 @@ function skillTrustSignals(
 
 function compareSkillCatalogSearchMatches<
   T extends SkillCatalogSearchMatch & {
-    package: Pick<PublicSkillCatalogItem, "isOfficial" | "featuredAt" | "updatedAt" | "stats">;
+    package: Pick<PublicSkillCatalogItem, "channel" | "featuredAt" | "updatedAt" | "stats">;
   },
 >(a: T, b: T) {
   return (
@@ -5734,7 +5811,7 @@ function compareSkillCatalogSearchMatches<
       rankedSearchKey(a, skillTrustSignals(a.package)),
       rankedSearchKey(b, skillTrustSignals(b.package)),
     ) ||
-    Number(b.package.isOfficial) - Number(a.package.isOfficial) ||
+    Number(b.package.channel === "official") - Number(a.package.channel === "official") ||
     b.package.updatedAt - a.package.updatedAt
   );
 }
@@ -5774,7 +5851,8 @@ export const listPackageCatalogPage = query({
           .query("skillSearchDigest")
           .withIndex("by_skill", (q) => q.eq("skillId", skill._id))
           .unique();
-        if (!digest || !skillCatalogMatchesFilters(digest, { ...args, topic })) continue;
+        if (!digest || !(await skillCatalogMatchesFilters(ctx, digest, { ...args, topic })))
+          continue;
         const item = await toPublicSkillCatalogItem(ctx, digest);
         if (item) page.push(item);
       }
@@ -5876,19 +5954,28 @@ async function searchPackageCatalogImpl(ctx: QueryCtx, args: SkillPackageCatalog
   // Curated rows have their own bounded projection, so recall them before the
   // result quota can be filled by recent community matches. Eligibility still
   // comes exclusively from the normal filters and text matcher below.
-  const curatedDigests = await ctx.db
-    .query("curatedSkillSearchDigest")
-    .withIndex("by_active_updated", (q) => q.eq("softDeletedAt", undefined))
-    .order("desc")
-    .take(MAX_SKILL_CATALOG_SEARCH_PAGE_SIZE);
-  for (const curatedDigest of curatedDigests) {
-    const digest = await ctx.db
-      .query("skillSearchDigest")
-      .withIndex("by_skill", (q) => q.eq("skillId", curatedDigest.skillId))
-      .unique();
-    if (!digest || !isCuratedSkillDigest(digest) || !skillCatalogMatchesFilters(digest, filters)) {
+  const officialPool = args.isOfficial === true ? await readSmallOfficialSkillPool(ctx) : null;
+  const candidates = Array.isArray(officialPool)
+    ? officialPool
+    : await ctx.db
+        .query("curatedSkillSearchDigest")
+        .withIndex("by_active_updated", (q) => q.eq("softDeletedAt", undefined))
+        .order("desc")
+        .take(MAX_SKILL_CATALOG_SEARCH_PAGE_SIZE);
+  for (const candidate of candidates) {
+    const digest =
+      "stats" in candidate
+        ? candidate
+        : await ctx.db
+            .query("skillSearchDigest")
+            .withIndex("by_skill", (q) => q.eq("skillId", candidate.skillId))
+            .unique();
+    if (
+      !digest ||
+      (!Array.isArray(officialPool) && !isCuratedSkillDigest(digest)) ||
+      !(await skillCatalogMatchesFilters(ctx, digest, filters))
+    )
       continue;
-    }
     const match = skillCatalogSearchMatch(digest, queryText);
     if (!match || seen.has(digest.skillId)) continue;
     const catalogItem = await toPublicSkillCatalogItem(ctx, digest);
@@ -5897,13 +5984,20 @@ async function searchPackageCatalogImpl(ctx: QueryCtx, args: SkillPackageCatalog
     matches.push({ ...match, package: catalogItem });
   }
 
+  if (Array.isArray(officialPool))
+    return matches.sort(compareSkillCatalogSearchMatches).slice(0, targetCount);
+
   const exactSkill = await resolveSkillBySlugOrAlias(ctx, queryText);
   if (exactSkill.skill) {
     const exactDigest = await ctx.db
       .query("skillSearchDigest")
       .withIndex("by_skill", (q) => q.eq("skillId", exactSkill.skill!._id))
       .unique();
-    if (exactDigest && skillCatalogMatchesFilters(exactDigest, filters)) {
+    if (
+      exactDigest &&
+      !seen.has(exactDigest.skillId) &&
+      (await skillCatalogMatchesFilters(ctx, exactDigest, filters))
+    ) {
       const match = skillCatalogSearchMatch(exactDigest, queryText);
       if (match) {
         seen.add(exactDigest.skillId);
@@ -5956,7 +6050,7 @@ async function searchPackageCatalogImpl(ctx: QueryCtx, args: SkillPackageCatalog
           .query("skillSearchDigest")
           .withIndex("by_skill", (q) => q.eq("skillId", topicDigest.skillId))
           .unique();
-        if (!digest || !skillCatalogMatchesFilters(digest, filters)) continue;
+        if (!digest || !(await skillCatalogMatchesFilters(ctx, digest, filters))) continue;
         const match = skillCatalogSearchMatch(digest, queryText);
         if (!match || seen.has(digest.skillId)) continue;
         seen.add(digest.skillId);
@@ -5999,7 +6093,7 @@ async function searchPackageCatalogImpl(ctx: QueryCtx, args: SkillPackageCatalog
     }
 
     for (const digest of candidateDigests) {
-      if (!skillCatalogMatchesFilters(digest, filters)) continue;
+      if (!(await skillCatalogMatchesFilters(ctx, digest, filters))) continue;
       const match = skillCatalogSearchMatch(digest, queryText);
       if (!match || seen.has(digest.skillId)) continue;
       seen.add(digest.skillId);
@@ -6052,7 +6146,10 @@ export const searchPackageCatalogForHttpInternal = internalQuery({
     topic: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    return await searchPackageCatalogImpl(ctx, args);
+    return (await searchPackageCatalogImpl(ctx, args)).map((entry) => ({
+      ...entry,
+      rankingOfficial: entry.package.channel === "official",
+    }));
   },
 });
 
@@ -6214,6 +6311,7 @@ type OfficialFirstSkillCategoryPageOptions = {
 type CuratedSkillPageOptions = Omit<OfficialFirstSkillCategoryPageOptions, "categorySlug"> & {
   categorySlug: ServerSkillCategorySlug | null;
   officialOnly?: boolean;
+  highlightedOnly?: boolean;
   createdAfter?: number;
 };
 
@@ -6292,7 +6390,8 @@ async function listCuratedSkillPage(
         if (
           digest &&
           isCuratedSkillDigest(digest) &&
-          (!opts.officialOnly || isSkillCatalogOfficial(digest)) &&
+          (!opts.highlightedOnly || isSkillHighlighted(digest)) &&
+          (!opts.officialOnly || (await isSkillCatalogOfficial(ctx, digest))) &&
           (typeof opts.createdAfter !== "number" || digest.createdAt >= opts.createdAfter) &&
           (!opts.nonSuspiciousOnly || !digest.isSuspicious) &&
           digestPassesPublicListFilters(digest, opts)
@@ -11717,7 +11816,10 @@ export const listByDateRange = internalQuery({
     }
 
     return {
-      page: result.page.filter(isExportableSkillDigest),
+      page: result.page.filter(isExportableSkillDigest).map((digest) => ({
+        ...digest,
+        stats: readSkillStats(digest),
+      })),
       nextCursor,
       hasMore: result.hasMore,
     };

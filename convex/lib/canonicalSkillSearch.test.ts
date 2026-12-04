@@ -193,6 +193,18 @@ const externalDigest: ExternalSkillSearchDigest = {
 };
 
 describe("canonical skill result projection", () => {
+  it("keeps existing personal publisher ranking separate from the artifact badge", () => {
+    const entry = nativeEntry();
+    entry.owner = { ...entry.owner!, kind: "user" };
+    const result = buildNativeCanonicalResult(entry, "calendar")!;
+    const community = candidate("clawhub:community", {
+      relevance: result.relevance,
+      bookmarks: 100,
+    });
+    expect(result.official).toBe(false);
+    expect(compareCanonicalSkillSearchCandidates(result, community)).toBeLessThan(0);
+  });
+
   it("uses native publisher identity and omits the bio without changing the input", () => {
     const entry = nativeEntry();
     const result = buildNativeCanonicalResult(entry, "calendar");

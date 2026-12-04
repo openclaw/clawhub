@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Skill archives: discard rejected storage response bodies without delaying or replacing the download error.
+
+- Skill exports: report stream failures without waiting for storage cleanup and release canceled transport readers.
+
+- Skill downloads: stop ZIP work after cancellation, release late sources, and preserve the original error when source cleanup fails.
+
+- Skill exports: use current canonical counters in archive metadata and manifests while retaining legacy values and absent optional install counts.
+
+- Skill details: show canonical counters on owners' non-public skill pages while preserving legacy values and absent optional install counts.
+
+- User statistics: use canonical skill stars and downloads when recomputing user totals, retaining legacy fallback for older skills.
+
+- Proof tooling: close launched browsers when preview or UI proof initialization and context cleanup fail.
+
+- Skill scans: update SkillSpector to 2.13.7 so reaching a scanner budget leaves a partial-coverage record without adding a HIGH finding against the skill. Content-related findings remain visible.
+
+- Pagination: ignore callbacks and requests from previous audit tabs or catalog searches so stale pages cannot mix into the current results.
+
 - Navigation: restore keyboard focus and selection in publisher member menus and the header's More menu.
 
 - Plugin validation: hide native package-entry warnings on bundle plugins, including retained findings from older scans. Applicable findings and scan history remain available.

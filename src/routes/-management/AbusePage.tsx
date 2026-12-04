@@ -12,7 +12,7 @@ import {
   ShieldOff,
   XCircle,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { MetricTrendCard, MetricTrendCardSkeleton } from "../../components/MetricTrendCard";
@@ -53,6 +53,7 @@ export function AbusePage({
   items,
   pageStatus,
   notes,
+  resolvedLoadedCount,
   search,
   selectedItem,
   selectedNominationId,
@@ -87,6 +88,7 @@ export function AbusePage({
   items: PublisherAbuseReviewItem[];
   pageStatus: string;
   notes: string;
+  resolvedLoadedCount: number;
   search: string;
   selectedItem: PublisherAbuseReviewItem | null;
   selectedNominationId: Id<"publisherAbuseReviewNominations"> | null;
@@ -95,18 +97,24 @@ export function AbusePage({
   signalPageStatus: string;
   signalScanCancelPending: boolean;
   tab: PublisherAbuseTab;
-  onBanOwner: (item: PublisherAbuseReviewItem) => void;
-  onCancelSignalScan: (runId: Id<"publisherAbuseScoreRuns">) => void;
+  onBanOwner: (item: PublisherAbuseReviewItem, opener: HTMLButtonElement) => void;
+  onCancelSignalScan: (runId: Id<"publisherAbuseScoreRuns">, opener: HTMLButtonElement) => void;
   onChangeNotes: (value: string) => void;
   onChangeSearch: (value: string) => void;
   onChangeTab: (value: PublisherAbuseTab) => void;
   onClose: () => void;
-  onMarkReviewed: (item: PublisherAbuseReviewItem) => void;
+  onMarkReviewed: (item: PublisherAbuseReviewItem, opener: HTMLButtonElement) => void;
   onLoadMore: () => void;
-  onRefresh: () => void;
+  onRefresh: (opener: HTMLButtonElement) => void;
   onSelect: (value: Id<"publisherAbuseReviewNominations">) => void;
-  onToggleAutoban: () => void;
+  onToggleAutoban: (opener: HTMLButtonElement) => void;
 }) {
+  const queueId = useId();
+  const triageNoteId = useId();
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [focusedTab, setFocusedTab] = useState<PublisherAbuseTab | null>(null);
+  const signalOpenerRef = useRef<HTMLButtonElement>(null);
+  const signalSheetContentRef = useRef<HTMLDivElement>(null);
   const [selectedSignalItem, setSelectedSignalItem] = useState<PublisherAbuseSignalEntry | null>(
     null,
   );
@@ -150,9 +158,8 @@ export function AbusePage({
     Math.max(dashboard?.latestRun?.reviewCount ?? 0, visibleReview);
   const totalPending =
     dashboard?.pendingCount ?? Math.max(potentialBan + review, visiblePending.length);
-  const resolvedVisibleCount = dashboard?.recentResolvedItems.length ?? 0;
   const resolved =
-    tab === "resolved" ? Math.max(items.length, resolvedVisibleCount) : resolvedVisibleCount;
+    tab === "resolved" ? resolvedLoadedCount : (dashboard?.recentResolvedItems.length ?? 0);
   const dashboardLoaded = dashboard !== undefined;
   const nominationPageLoaded = pageStatus !== "LoadingFirstPage";
   const loaded = dashboardLoaded && nominationPageLoaded;
@@ -173,6 +180,11 @@ export function AbusePage({
   const canLoadMore = pageStatus === "CanLoadMore";
   const loadingMore = pageStatus === "LoadingMore";
   const nominationPageHasMore = canLoadMore || loadingMore;
+  const searchActive = search.trim().length > 0;
+  const nominationEmptyState =
+    tab !== "signals" && loaded && items.length === 0
+      ? publisherAbuseNominationEmptyState(searchActive, pageStatus, tab)
+      : null;
   const potentialBanTabCount = Math.max(
     potentialBan,
     tab === "potential_ban_candidate" ? currentPageTotalForTab : 0,
@@ -216,6 +228,45 @@ export function AbusePage({
     allPendingTabHasMore,
   );
   const resolvedTabCountLabel = formatAbuseTabCountLabel(resolved, resolvedTabHasMore);
+  const queueTabs: {
+    value: PublisherAbuseTab;
+    label: string;
+    countLabel?: string;
+    loading: boolean;
+  }[] = [
+    {
+      value: "potential_ban_candidate",
+      label: "Potential ban",
+      countLabel: dashboardLoaded ? potentialBanTabCountLabel : undefined,
+      loading: !dashboardLoaded,
+    },
+    {
+      value: "review",
+      label: "On the brink",
+      countLabel: dashboardLoaded ? reviewTabCountLabel : undefined,
+      loading: !dashboardLoaded,
+    },
+    {
+      value: "all_pending",
+      label: "All flagged",
+      countLabel: dashboardLoaded ? allPendingTabCountLabel : undefined,
+      loading: !dashboardLoaded,
+    },
+    {
+      value: "resolved",
+      label: "Resolved",
+      countLabel: dashboardLoaded ? resolvedTabCountLabel : undefined,
+      loading: !dashboardLoaded,
+    },
+    {
+      value: "signals",
+      label: "Signals",
+      countLabel: dashboardLoaded || signalsLoaded ? signalTabCountLabel : undefined,
+      loading: tab === "signals" && !signalsLoaded,
+    },
+  ];
+  const tabId = (value: PublisherAbuseTab) => `${queueId}-tab-${value}`;
+  const panelId = (value: PublisherAbuseTab) => `${queueId}-panel-${value}`;
   const signalsCanLoadMore = signalPageStatus === "CanLoadMore";
   const signalsLoadingMore = signalPageStatus === "LoadingMore";
   const activeNominationHasMore =
@@ -333,7 +384,7 @@ export function AbusePage({
                 variant={autobanEnabled ? "destructive" : "primary"}
                 size="sm"
                 disabled={!admin || !autobanLoaded}
-                onClick={onToggleAutoban}
+                onClick={(event) => onToggleAutoban(event.currentTarget)}
               >
                 <Power size={14} />
                 {admin ? autobanToggleLabel : "Admins only"}
@@ -348,7 +399,7 @@ export function AbusePage({
                 size="sm"
                 disabled={scanRunning}
                 aria-label={tab === "signals" && scanRunning ? "Scanning signals" : undefined}
-                onClick={onRefresh}
+                onClick={(event) => onRefresh(event.currentTarget)}
               >
                 <RefreshCcw className={scanRunning ? "pa-scan-spin" : undefined} size={14} />
                 {scanRunning ? "Scanning…" : tab === "signals" ? "Rescan signals" : "Run new scan"}
@@ -359,7 +410,7 @@ export function AbusePage({
                   variant="destructive"
                   size="sm"
                   loading={signalScanCancelPending}
-                  onClick={() => onCancelSignalScan(runningSignalRunId)}
+                  onClick={(event) => onCancelSignalScan(runningSignalRunId, event.currentTarget)}
                 >
                   {signalScanCancelPending ? "Canceling…" : "Cancel scan"}
                 </Button>
@@ -412,73 +463,108 @@ export function AbusePage({
         </div>
       ) : null}
 
-      <div className="pa-tabs" role="tablist" aria-label="Publisher abuse queue">
-        <PublisherAbuseTabButton
-          active={tab === "potential_ban_candidate"}
-          count={dashboardLoaded ? potentialBanTabCount : undefined}
-          countLabel={dashboardLoaded ? potentialBanTabCountLabel : undefined}
-          label="Potential ban"
-          loading={!dashboardLoaded}
-          onClick={() => onChangeTab("potential_ban_candidate")}
-        />
-        <PublisherAbuseTabButton
-          active={tab === "review"}
-          count={dashboardLoaded ? reviewTabCount : undefined}
-          countLabel={dashboardLoaded ? reviewTabCountLabel : undefined}
-          label="On the brink"
-          loading={!dashboardLoaded}
-          onClick={() => onChangeTab("review")}
-        />
-        <PublisherAbuseTabButton
-          active={tab === "all_pending"}
-          count={dashboardLoaded ? allPendingTabCount : undefined}
-          countLabel={dashboardLoaded ? allPendingTabCountLabel : undefined}
-          label="All flagged"
-          loading={!dashboardLoaded}
-          onClick={() => onChangeTab("all_pending")}
-        />
-        <PublisherAbuseTabButton
-          active={tab === "resolved"}
-          count={dashboardLoaded ? resolved : undefined}
-          countLabel={dashboardLoaded ? resolvedTabCountLabel : undefined}
-          label="Resolved"
-          loading={!dashboardLoaded}
-          onClick={() => onChangeTab("resolved")}
-        />
-        <PublisherAbuseTabButton
-          active={tab === "signals"}
-          count={dashboardLoaded || signalsLoaded ? signalTabCount : undefined}
-          countLabel={dashboardLoaded || signalsLoaded ? signalTabCountLabel : undefined}
-          label="Signals"
-          loading={tab === "signals" && !signalsLoaded}
-          onClick={() => onChangeTab("signals")}
-        />
+      <div
+        className="pa-tabs"
+        role="tablist"
+        aria-label="Publisher abuse queue"
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setFocusedTab(null);
+        }}
+      >
+        {queueTabs.map(({ value, label, countLabel, loading }, index) => (
+          <button
+            key={value}
+            type="button"
+            role="tab"
+            id={tabId(value)}
+            aria-controls={panelId(value)}
+            aria-selected={tab === value}
+            tabIndex={(focusedTab ?? tab) === value ? 0 : -1}
+            className={tab === value ? "pa-tab is-active" : "pa-tab"}
+            ref={(node) => {
+              tabRefs.current[index] = node;
+            }}
+            onFocus={() => setFocusedTab(value)}
+            onClick={() => onChangeTab(value)}
+            onKeyDown={(event) => {
+              if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+              let next: number;
+              if (event.key === "ArrowRight") next = (index + 1) % queueTabs.length;
+              else if (event.key === "ArrowLeft")
+                next = (index + queueTabs.length - 1) % queueTabs.length;
+              else if (event.key === "Home") next = 0;
+              else if (event.key === "End") next = queueTabs.length - 1;
+              else return;
+              // Keep URL and queue loads on activation (native Enter/Space or click).
+              event.preventDefault();
+              tabRefs.current[next]?.focus();
+            }}
+          >
+            {label}{" "}
+            {loading ? (
+              <span className="pa-tab-count pa-count-loading" aria-label="Loading" />
+            ) : countLabel === undefined ? null : (
+              <span className="pa-tab-count">{countLabel}</span>
+            )}
+          </button>
+        ))}
       </div>
 
-      <Card className="pa-queue">
-        <label className="pa-search">
-          <Search size={16} />
-          <input
-            type="search"
-            placeholder={
-              tab === "signals"
-                ? "Search signal, skill, publisher, or user"
-                : "Search handle, user, ID, or reason"
-            }
-            value={search}
-            onChange={(event) => onChangeSearch(event.target.value)}
+      {/* Keep every aria-controls target available without remounting the shared search input. */}
+      {queueTabs.map(({ value }) =>
+        value === tab ? null : (
+          <div
+            key={value}
+            id={panelId(value)}
+            role="tabpanel"
+            aria-labelledby={tabId(value)}
+            hidden
           />
+        ),
+      )}
+      <Card className="pa-queue" id={panelId(tab)} role="tabpanel" aria-labelledby={tabId(tab)}>
+        <label className="flex min-w-0 flex-col gap-1.5">
+          <span className="text-sm font-medium">
+            {tab === "signals" ? "Filter signals" : "Filter nominations"}
+          </span>
+          <span className="pa-search">
+            <Search aria-hidden="true" size={16} />
+            <input
+              type="search"
+              placeholder={
+                tab === "signals"
+                  ? "Search signal, skill, publisher, or user"
+                  : "Search handle, user, ID, or reason"
+              }
+              value={search}
+              onChange={(event) => onChangeSearch(event.target.value)}
+            />
+          </span>
         </label>
+        {tab !== "signals" ? (
+          // Keep the status mounted before the filter changes so the update can be announced.
+          <div className={nominationEmptyState ? "pa-nomination-empty" : "sr-only"} role="status">
+            {nominationEmptyState ? (
+              <>
+                <strong>{nominationEmptyState.title}</strong>
+                {nominationEmptyState.body}
+              </>
+            ) : null}
+          </div>
+        ) : null}
         {tab === "signals" ? (
           <PublisherAbuseSignalsTable
             canLoadMore={signalsCanLoadMore || signalsLoadingMore}
             items={signalItems}
             loaded={signalsLoaded}
             selectedSignalId={selectedSignalItem?.signal._id ?? null}
-            searchActive={search.trim().length > 0}
-            onSelectSignal={setSelectedSignalItem}
+            searchActive={searchActive}
+            onSelectSignal={(item, opener) => {
+              signalOpenerRef.current = opener;
+              setSelectedSignalItem(item);
+            }}
           />
-        ) : (
+        ) : nominationEmptyState ? null : (
           <div className="pa-table-wrap">
             <table className="pa-table">
               <thead>
@@ -496,13 +582,6 @@ export function AbusePage({
                     columnWidths={[72, 148, 64, 124, 92]}
                     label="Loading publisher abuse nominations"
                   />
-                ) : items.length === 0 ? (
-                  <tr className="pa-empty-row">
-                    <td colSpan={5}>
-                      <strong>Queue clear</strong>
-                      No publishers in this view from the latest scoring run.
-                    </td>
-                  </tr>
                 ) : (
                   items.map((item) => {
                     const score = item.latestScore;
@@ -751,8 +830,11 @@ export function AbusePage({
                   </section>
                 ) : selectedItem.nomination.label === "potential_ban_candidate" ? (
                   <section className="pa-zone pa-review">
-                    <div className="pa-section-label">Triage note</div>
+                    <label className="pa-section-label" htmlFor={triageNoteId}>
+                      Triage note
+                    </label>
                     <Textarea
+                      id={triageNoteId}
                       maxLength={USER_BAN_REASON_MAX_LENGTH}
                       placeholder="Why are you taking this action? (optional)"
                       value={notes}
@@ -763,7 +845,7 @@ export function AbusePage({
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => onMarkReviewed(selectedItem)}
+                        onClick={(event) => onMarkReviewed(selectedItem, event.currentTarget)}
                       >
                         <XCircle size={14} />
                         Mark reviewed
@@ -774,7 +856,7 @@ export function AbusePage({
                         size="sm"
                         className="pa-ban"
                         disabled={!canBanSelectedUser}
-                        onClick={() => onBanOwner(selectedItem)}
+                        onClick={(event) => onBanOwner(selectedItem, event.currentTarget)}
                       >
                         <Ban size={14} />
                         Ban user
@@ -802,44 +884,25 @@ export function AbusePage({
           if (!open) setSelectedSignalItem(null);
         }}
       >
-        <SheetContent side="right" className="pa-sheet w-[600px] max-w-[92vw]">
+        <SheetContent
+          ref={signalSheetContentRef}
+          side="right"
+          className="pa-sheet w-[600px] max-w-[92vw]"
+          onCloseAutoFocus={(event) => {
+            // Radix defers this event until after unmount. A reopened sheet owns the new opener.
+            if (signalSheetContentRef.current) return;
+            // The selected signal drives this sheet; Radix has no SheetTrigger to restore.
+            const opener = signalOpenerRef.current;
+            signalOpenerRef.current = null;
+            if (!opener?.isConnected) return;
+            event.preventDefault();
+            opener.focus({ preventScroll: true });
+          }}
+        >
           {selectedSignalItem ? <PublisherAbuseSignalInspector item={selectedSignalItem} /> : null}
         </SheetContent>
       </Sheet>
     </section>
-  );
-}
-
-function PublisherAbuseTabButton({
-  active,
-  count,
-  countLabel,
-  label,
-  loading = false,
-  onClick,
-}: {
-  active: boolean;
-  count: number | undefined;
-  countLabel?: string;
-  label: string;
-  loading?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={active}
-      className={active ? "pa-tab is-active" : "pa-tab"}
-      onClick={onClick}
-    >
-      {label}{" "}
-      {loading ? (
-        <span className="pa-tab-count pa-count-loading" aria-label="Loading" />
-      ) : count === undefined ? null : (
-        <span className="pa-tab-count">{countLabel ?? formatWholeNumber(count)}</span>
-      )}
-    </button>
   );
 }
 
@@ -902,8 +965,9 @@ function PublisherAbuseSignalsTable({
   loaded: boolean;
   selectedSignalId: Id<"publisherAbuseSignals"> | null;
   searchActive: boolean;
-  onSelectSignal: (item: PublisherAbuseSignalEntry) => void;
+  onSelectSignal: (item: PublisherAbuseSignalEntry, opener: HTMLButtonElement) => void;
 }) {
+  const signalButtons = useRef(new Map<Id<"publisherAbuseSignals">, HTMLButtonElement>());
   const emptyState = publisherAbuseSignalEmptyState(searchActive, canLoadMore);
   return (
     <div className="pa-table-wrap">
@@ -938,10 +1002,18 @@ function PublisherAbuseSignalsTable({
                 <tr
                   key={item.signal._id}
                   className={selected ? "is-selected" : undefined}
-                  onClick={() => onSelectSignal(item)}
+                  onClick={() => {
+                    // The row itself isn't focusable; use its details button as the return target.
+                    const opener = signalButtons.current.get(item.signal._id);
+                    if (opener) onSelectSignal(item, opener);
+                  }}
                 >
                   <td>
                     <button
+                      ref={(button) => {
+                        if (button) signalButtons.current.set(item.signal._id, button);
+                        else signalButtons.current.delete(item.signal._id);
+                      }}
                       type="button"
                       className="pa-signal-summary pa-row-button"
                       aria-label={`Open details for ${
@@ -951,7 +1023,7 @@ function PublisherAbuseSignalsTable({
                       }`}
                       onClick={(event) => {
                         event.stopPropagation();
-                        onSelectSignal(item);
+                        onSelectSignal(item, event.currentTarget);
                       }}
                     >
                       <strong className="pa-signal-name">
@@ -1283,6 +1355,38 @@ function PublisherAbuseSignalEvidenceMetric({
       </small>
     </div>
   );
+}
+
+function publisherAbuseNominationEmptyState(
+  searchActive: boolean,
+  pageStatus: string,
+  tab: PublisherAbuseTab,
+) {
+  if (pageStatus === "CanLoadMore" || pageStatus === "LoadingMore") {
+    return {
+      title: searchActive ? "No matching nominations" : "No nominations loaded yet",
+      body:
+        pageStatus === "LoadingMore"
+          ? "Loading more nominations…"
+          : searchActive
+            ? "Load more to search additional nominations."
+            : "Load more to check for additional nominations.",
+    };
+  }
+  if (searchActive) {
+    return {
+      // The Resolved view only returns recent rows, even when its page is exhausted.
+      title:
+        tab === "resolved"
+          ? "No matches in recent resolved nominations"
+          : "No matching nominations",
+      body: "Try a different search or clear the filter.",
+    };
+  }
+  return {
+    title: "Queue clear",
+    body: "No publishers in this view from the latest scoring run.",
+  };
 }
 
 function publisherAbuseSignalEmptyState(searchActive: boolean, canLoadMore: boolean) {

@@ -3,9 +3,10 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { parseLastJsonObject } from "../helpers/convexOutput";
 import { localConvexDeployment } from "../helpers/localConvex";
+import { waitForHydration } from "../helpers/runtimeErrors";
 import { completeMockPrePublicationChecks, skillMd } from "./helpers";
 
 test.setTimeout(180_000);
@@ -14,6 +15,40 @@ test.skip(
   process.env.VITE_ENABLE_DEV_AUTH !== "1",
   "exact Template artifact proof requires the local dev auth runner",
 );
+
+async function expectHeaderInstall(page: Page, href: string, command: string) {
+  await waitForHydration(page);
+  const headerAction = page.locator(".catalog-detail__header-action");
+  const link = headerAction.getByRole("link", { name: "Install in OpenClaw" });
+  const more = headerAction.getByRole("button", { name: "More install options" });
+  await expect(link).toHaveAttribute("href", href);
+  await expect(page.getByRole("link", { name: "Install in OpenClaw" })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "More install options" })).toHaveCount(1);
+  await expect(page.getByRole("article", { name: "Install" })).toHaveCount(0);
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(link).toBeInViewport();
+    const hero = page.locator(".catalog-detail__hero");
+    const heading = await hero.locator("h1").boundingBox();
+    const action = await headerAction.boundingBox();
+    expect(heading!.width).toBeGreaterThan(0);
+    if (width === 390) {
+      expect(action!.y).toBeGreaterThanOrEqual(heading!.y + heading!.height);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      );
+    } else {
+      expect(action!.x).toBeGreaterThanOrEqual(heading!.x + heading!.width);
+    }
+    await more.click();
+    const menu = page.getByRole("menu");
+    await expect(
+      menu.getByRole("menuitem", { name: "Copy CLI command" }),
+    ).toHaveAccessibleDescription(command);
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+  }
+}
 
 function runDevSeed<T>(functionName: string, args: Record<string, unknown>) {
   const result = spawnSync(
@@ -313,8 +348,20 @@ test("publishes, polls, retries, and downloads the exact Template tarball", asyn
       mkdirSync(proofDir, { recursive: true });
       writeFileSync(path.join(proofDir, "bundled-template-downloaded.tgz"), downloadedBytes);
     }
-    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/cli-user/skills/${remoteSkillSlug}`);
+    await expectHeaderInstall(
+      page,
+      `openclaw://skills/install?name=${encodeURIComponent(remoteSkillRef)}`,
+      `openclaw skills install ${remoteSkillRef}`,
+    );
+
     await page.goto(`/cli-user/templates/${packageName}`);
+    const templateRef = "@cli-user/" + packageName;
+    await expectHeaderInstall(
+      page,
+      `openclaw://templates/install?name=${encodeURIComponent(templateRef)}`,
+      `openclaw templates add ${templateRef}`,
+    );
     await expect(page.getByRole("heading", { name: "Exact Template Proof" })).toBeVisible();
     const included = page.getByRole("region", { name: "Included in this release" });
     await expect(included.getByRole("button", { name: "Browse release files" })).toHaveCount(0);

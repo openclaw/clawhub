@@ -25,6 +25,8 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
   const [window, setWindow] = useState<7 | 30>(7);
   const [view, setView] = useState("all");
   const [refresh, setRefresh] = useState(0);
+  const [readAttempt, setReadAttempt] = useState(0);
+  const [failedReadId, setFailedReadId] = useState<string | null>(null);
   const [loadedReport, setReport] = useState<SearchInsightReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [job, setJob] = useState<(SearchReportStatus & { requestKey: string }) | null>(null);
@@ -71,6 +73,7 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
     setReport(null);
     setIntelligence(null);
     setError(null);
+    setFailedReadId(null);
     setJob(null);
     setNow(Date.now());
     const previous = lastRequest.current;
@@ -105,6 +108,7 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
     void getReport({ reportId })
       .then((value) => {
         if (!active) return;
+        setFailedReadId(null);
         if (value.status !== "ready") {
           setError(reportFailure(value.status, value.failureCode, source));
           return;
@@ -115,16 +119,22 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
         } else setReport(value.report);
       })
       .catch(() => {
-        if (active) setError("The completed report could not be loaded. Refresh to retry.");
+        if (!active) return;
+        // A status update can re-read a displayed result. Don't restore stale data during retry.
+        setReport(null);
+        setIntelligence(null);
+        setFailedReadId(reportId);
       });
     return () => {
       // Changing filters stops this view from consuming a shared generation;
       // it does not cancel work another staff member may be waiting for.
       active = false;
     };
-  }, [getReport, reportId, phase, source]);
+  }, [getReport, reportId, phase, source, readAttempt]);
+  const retryRead = phase === "ready" && failedReadId === reportId;
   const failure =
     error ??
+    (retryRead ? "The report is ready, but it could not be loaded." : null) ??
     (currentJob && status === null
       ? "This report is no longer available. Refresh to generate a new report."
       : null) ??
@@ -132,6 +142,15 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
       ? reportFailure(phase, status?.failureCode ?? currentJob?.failureCode ?? null, source)
       : null);
   const loading = !failure && !report;
+  const loadingMessage = !loading
+    ? null
+    : phase === "ready"
+      ? "Checking current eligibility…"
+      : phase === "running"
+        ? view === "featured"
+          ? "Analyzing ranking metrics and search context…"
+          : "Analyzing search demand…"
+        : "Waiting to generate the report…";
   const rows = report?.rows;
   return (
     <div className="search-insights">
@@ -143,14 +162,23 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
           </p>
         </div>
         <Button
+          type="button"
           variant="outline"
-          disabled={loading}
+          className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+          aria-disabled={loading || undefined}
           onClick={() => {
+            // Keep the button focusable, but don't admit another refresh while loading.
+            if (loading) return;
+            if (retryRead) {
+              setFailedReadId(null);
+              setReadAttempt((attempt) => attempt + 1);
+              return;
+            }
             if (status === null) lastRequest.current = null;
-            setRefresh((value) => value + 1);
+            setRefresh(refresh + 1);
           }}
         >
-          Refresh
+          {retryRead ? "Retry loading report" : "Refresh"}
         </Button>
       </header>
       <div className="search-insights-controls">
@@ -232,23 +260,17 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
         />
       ) : null}
       {failure ? <p role="alert">{failure}</p> : null}
-      {loading ? (
-        <div role="status" aria-live="polite">
-          <p>
-            {phase === "ready"
-              ? "Checking current eligibility…"
-              : phase === "running"
-                ? view === "featured"
-                  ? "Analyzing ranking metrics and search context…"
-                  : "Analyzing search demand…"
-                : "Waiting to generate the report…"}
-          </p>
+      <div className={loading ? undefined : "sr-only"}>
+        <p role="status" aria-label="Report progress" aria-live="polite">
+          {loadingMessage}
+        </p>
+        {loading ? (
           <p className="text-muted-foreground">
             Analysis runs in the background. You can change filters or leave this page while it
             finishes.
           </p>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
       {!failure && report ? (
         <>
           <p className="text-muted-foreground">
@@ -313,7 +335,11 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
             <FeaturedRecommendations report={intelligence} />
           ) : (
             <>
-              <div className="search-insights-table-wrap">
+              <section
+                className="search-insights-table-wrap"
+                aria-label="Search demand results"
+                tabIndex={0}
+              >
                 <table className="search-insights-table">
                   <thead>
                     <tr>
@@ -344,9 +370,11 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
                           {row.change7d >= 0 ? "+" : ""}
                           {row.change7d}
                           <small>
-                            {row.changePercent === null
-                              ? "New"
-                              : `${row.changePercent.toFixed(0)}%`}{" "}
+                            {row.changePercent !== null
+                              ? `${row.changePercent.toFixed(0)}%`
+                              : row.searches7d > 0
+                                ? "New"
+                                : "No change"}{" "}
                             vs previous 7d
                           </small>
                         </td>
@@ -380,7 +408,7 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </section>
               {!rows?.length ? (
                 <p role="status">
                   No matching search demand yet. Collection starts with manually entered searches;

@@ -30,6 +30,8 @@ export type GitHubSkillCatalogItem = {
   downloads: number;
   stars: number;
   isOfficial: boolean;
+  ownerOfficial?: boolean;
+  channel?: "official" | "community" | "private";
   updatedAt: number;
 };
 

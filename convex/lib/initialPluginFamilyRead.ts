@@ -2,6 +2,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import {
   canViewerReadPackage,
+  createPackageListReadCache,
   packageMatchesListFilters,
   type PackageListScanStatus,
   type PublicPackageListPage,
@@ -68,11 +69,12 @@ export async function readInitialPluginFamilyPage(
     .order("desc")
     .paginate({ cursor: null, numItems: scanPageSize });
   const page: PublicPackageListPage["page"] = [];
+  const readCache = createPackageListReadCache();
   for (let index = 0; index < result.page.length; index += 1) {
     const pkg = result.page[index];
     if (!(await canViewerReadPackage(ctx, pkg, undefined))) continue;
-    if (!packageMatchesListFilters(pkg, args)) continue;
-    page.push(await toPublicPackageListItemFromPackage(ctx, pkg));
+    if (!(await packageMatchesListFilters(ctx, pkg, args, readCache))) continue;
+    page.push(await toPublicPackageListItemFromPackage(ctx, pkg, readCache));
     if (page.length === 25) {
       const nextOffset = index + 1;
       const nextState = {

@@ -1,5 +1,6 @@
 import { type } from "arktype";
 import type { TemplateDependencyInventory, TemplateManifest } from "clawhub-schema";
+import { useQuery } from "convex/react";
 import {
   ChevronDown,
   ChevronRight,
@@ -10,46 +11,32 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { api } from "../../convex/_generated/api";
 import { sha256Hex } from "../../convex/lib/hash";
 import { fetchPackageFile } from "../lib/packageApi";
-import { buildPluginDetailHref } from "../lib/pluginRoutes";
+import { buildPluginDetailHref, parseScopedPackageName } from "../lib/pluginRoutes";
 import { publicApiUrl } from "../lib/publicApiUrl";
 import type { TemplateWorkspaceContents } from "../lib/templateDetail";
 import type { TemplateDisplayInventory } from "../lib/templateDisplayInventory";
+import { CatalogPreviewContent } from "./CatalogPreviewContent";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { stripFrontmatter } from "./skillDetailUtils";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "./ui/dialog";
 
-// Match the catalog's 2,048 character plain-text preview. Expansion uses the actual file.
-function excerpt(markdown: string) {
-  return markdown
-    .replace(/\x60{3}[\s\S]*?\x60{3}/g, " ")
-    .replace(/!?\[([^\]\n]*)\]\([^\s)]+\)/g, "$1")
-    .replace(/^[\t ]{0,3}(?:(?:>[\t ]*)+|(?:#{1,6}|[-+*]|\d+[.)])\s+)/gm, "")
-    .replace(/(\*\*|__|~~)(.+?)\1/g, "$2")
-    .replace(/\x60([^\x60]+)\x60/g, "$1")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 2048);
-}
-
 export function TemplatePersonality({ markdown }: { markdown: string }) {
   const [expanded, setExpanded] = useState(false);
-  const [clamped, setClamped] = useState(false);
+  const [overflowing, setOverflowing] = useState(false);
   const id = useId();
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const element = body.current;
     if (!element || expanded) return undefined;
-    const measure = () => {
-      const limit = Number.parseFloat(
-        getComputedStyle(element).getPropertyValue("--template-readme-clamp"),
-      );
-      setClamped(element.scrollHeight > limit + 24);
-    };
+    // CSS clamps the rendered document before hydration; measure to show the fade and toggle.
+    const measure = () => setOverflowing(element.scrollHeight > element.clientHeight);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
+    if (element.firstElementChild) observer.observe(element.firstElementChild);
     return () => observer.disconnect();
   }, [expanded, markdown]);
   return (
@@ -62,10 +49,9 @@ export function TemplatePersonality({ markdown }: { markdown: string }) {
               SOUL.md
             </button>
           </DialogTrigger>
-          <DialogContent className="template-catalog-file-dialog" aria-describedby={undefined}>
-            <DialogTitle>SOUL.md</DialogTitle>
+          <CatalogPreviewContent title="SOUL.md">
             <MarkdownPreview className="template-catalog-document">{markdown}</MarkdownPreview>
-          </DialogContent>
+          </CatalogPreviewContent>
         </Dialog>
       </div>
       <div className="template-catalog-well">
@@ -73,31 +59,23 @@ export function TemplatePersonality({ markdown }: { markdown: string }) {
           id={id}
           ref={body}
           className="template-catalog-well-body"
-          data-clamped={!expanded && clamped}
+          data-expanded={expanded}
+          data-overflowing={overflowing}
         >
-          {expanded ? (
-            <MarkdownPreview className="template-catalog-document">{markdown}</MarkdownPreview>
-          ) : (
-            <p>{excerpt(markdown)}</p>
-          )}
+          <MarkdownPreview className="template-catalog-document">{markdown}</MarkdownPreview>
         </div>
-        <button
-          className="template-catalog-toggle"
-          type="button"
-          aria-expanded={expanded}
-          aria-controls={id}
-          onClick={() => setExpanded(!expanded)}
-        >
-          {expanded ? (
-            <>
-              Show less <ChevronUp />
-            </>
-          ) : (
-            <>
-              Show more <ChevronDown />
-            </>
-          )}
-        </button>
+        {(expanded || overflowing) && (
+          <button
+            className="template-catalog-toggle"
+            type="button"
+            aria-expanded={expanded}
+            aria-controls={id}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded ? "Show less" : "Show more"}
+            {expanded ? <ChevronUp /> : <ChevronDown />}
+          </button>
+        )}
       </div>
     </section>
   );
@@ -204,6 +182,29 @@ function SkillDocument({ source }: { source: PreviewSource }) {
   );
 }
 
+function UnscopedPluginDependencyLink({ name }: { name: string }) {
+  // A bare dependency is an exact registry package, not an official web shortcut.
+  const result = useQuery(api.packages.getByName, { name });
+  const pkg = result?.package;
+  const ownerHandle =
+    pkg?.name === name && (pkg.family === "code-plugin" || pkg.family === "bundle-plugin")
+      ? result?.owner?.handle
+      : null;
+  if (!ownerHandle)
+    return (
+      <p>{result === undefined ? "Loading plugin listing…" : "Plugin listing unavailable."}</p>
+    );
+  return <PluginListingLink href={buildPluginDetailHref(name, { ownerHandle })} />;
+}
+
+function PluginListingLink({ href }: { href: string }) {
+  return (
+    <p>
+      <a href={href}>View plugin on ClawHub</a>
+    </p>
+  );
+}
+
 function CapabilitySection({
   label,
   icon: Icon,
@@ -257,17 +258,13 @@ function CapabilitySection({
                   <div className="template-automation-dialog-body">{row.details}</div>
                 </DialogContent>
               ) : (
-                <DialogContent
-                  className="template-catalog-file-dialog"
-                  aria-describedby={undefined}
-                >
-                  <DialogTitle>{row.name}</DialogTitle>
+                <CatalogPreviewContent title={row.name}>
                   {row.preview ? (
                     <SkillDocument source={row.preview} />
                   ) : (
                     <div className="template-catalog-plugin-info">{row.details}</div>
                   )}
-                </DialogContent>
+                </CatalogPreviewContent>
               )}
             </Dialog>
           ) : (
@@ -336,11 +333,12 @@ export function TemplateReleaseInventory({
           ) : (
             <>
               {kind === "plugin" ? "Plugin" : "Skill"} · {entry.version}
-              {kind === "plugin" && (
-                <p>
-                  <a href={buildPluginDetailHref(entry.ref)}>View plugin on ClawHub</a>
-                </p>
-              )}
+              {kind === "plugin" &&
+                (parseScopedPackageName(entry.ref) ? (
+                  <PluginListingLink href={buildPluginDetailHref(entry.ref)} />
+                ) : (
+                  <UnscopedPluginDependencyLink name={entry.ref} />
+                ))}
             </>
           ),
       }));
@@ -402,29 +400,23 @@ export function TemplateReleaseInventory({
         </>
       ),
     });
+  const skills = [...packages("skill"), ...workspaceRows("skills")];
+  const plugins = [
+    ...packages("plugin"),
+    ...workspaceRows("plugins"),
+    ...mcp.map((name) => ({
+      key: "mcp:" + name,
+      name,
+      description: "MCP",
+      details: "This Template declares this MCP server as an integration.",
+    })),
+  ];
+  if (!personality && !skills.length && !plugins.length && !automations.length) return null;
   return (
     <section className="template-catalog-panel" aria-label="Included in this release">
       {personality}
-      <CapabilitySection
-        label="Skills"
-        icon={Sparkles}
-        rows={[...packages("skill"), ...workspaceRows("skills")]}
-      />
-      <CapabilitySection
-        label="Plugins"
-        dialog="metadata"
-        icon={Plug}
-        rows={[
-          ...packages("plugin"),
-          ...workspaceRows("plugins"),
-          ...mcp.map((name) => ({
-            key: "mcp:" + name,
-            name,
-            description: "MCP",
-            details: "This Template declares this MCP server as an integration.",
-          })),
-        ]}
-      />
+      <CapabilitySection label="Skills" icon={Sparkles} rows={skills} />
+      <CapabilitySection label="Plugins" dialog="metadata" icon={Plug} rows={plugins} />
       <CapabilitySection label="Automations" dialog="automation" icon={Clock} rows={automations} />
     </section>
   );

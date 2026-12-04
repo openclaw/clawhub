@@ -134,6 +134,75 @@ It changes presentation metadata only, without changing release artifacts,
 versions, moderation, or download statistics. Keep it as maintenance tooling for
 imports created before portable icon support.
 
+### Recommended prompts
+
+Publication copies a manifest's `recommendedPrompts` into the release's
+`pluginManifestSummary` with OpenClaw's rules (max 3, 128 code points each); an
+invalid list is dropped whole and never blocks publication. OpenClaw's Gateway
+already reads this summary field for catalog plugins, so keep it the only copy.
+Existing releases gain prompts through the plugin manifest summary backfill.
+ClawHub example rows default to linking to the exact example. For older macOS
+desktop or Gateway versions, builds can opt out with
+`VITE_ENABLE_PLUGIN_PROMPT_DEEP_LINKS=0` and retain package-only links. Only the example rows change. The new
+link identifies the example by lowercase SHA-256 of the UTF-8 bytes of the
+normalized published prompt, never a row index or the prompt text. OpenClaw
+resolves the example and owns installation consent and the unsent draft.
+
+### Theme previews
+
+Publication reads each `themes[].source` JSON file declared in `openclaw.plugin.json`
+and stores a compact preview in `pluginManifestSummary.themes`: id, name, and per
+shipped mode only the palette keys ClawHub's chip and compact preview read (plus
+`font-sans`/`font-mono` when declared), stored in camelCase because Convex object
+validators reject hyphenated field names. The modes are the palettes present. Validation
+mirrors OpenClaw's portable theme rules (`convex/lib/pluginThemes.ts`): safe local id
+and `.json` source path, matching name and description, complete light and/or dark
+palettes with safe color and font values. It does not re-check OpenClaw's branding
+fields (mascot, brand icon, critters, hats, artwork), which the preview never reads, so a
+theme OpenClaw rejects for those can still be previewed here. Invalid themes are dropped
+one by one and never block publication. Values reach the page only as inline `--cu-*` and `--theme-chip-*` custom
+properties on the preview, so they must stay limited to those validated colors and fonts.
+
+A plugin is theme-only when it has themes and no contracts, providers, channels, MCP
+servers, or bundled skills. Every plugin whose release summary has themes shows the theme
+section on its detail page: a mini Control UI preview (ThemePreviewWindow) with a
+Light/Dark switch, then the pack's themes as Control UI Settings > Appearance cards
+(background, two foreground lines, accent pill, primary dot; openclaw/openclaw#197388).
+The preview follows the Control UI color rules: neutral selected rows and user bubble,
+accent links, primary buttons and send button, theme fonts, and the mode's background.
+Theme-only packs render as grid cards in plugin search and browse instead of list rows:
+the first theme's preview, the pack name and publisher, and one small chip per theme
+(background, accent dot, primary dot). Catalog cards never read release summaries, so
+the package's `latestVersionSummary` carries `themePreview` (the first theme, with
+backgrounds) and `themeChips` (per theme and mode: background, foreground, accent,
+primary). The plugin's list icon is unchanged.
+Declared theme `backgrounds` are hosted through the plugin icon path (content-addressed
+`skillPresentationAssets` store and `/api/v1/skill-icons/<sha256>`): 512 KiB cap like
+OpenClaw, sha256 match, PNG/JPEG/WebP structure from the extension, and a raster decode
+(at most 2048×2048 px). Only the hosted URL per mode is stored on the theme. An invalid
+image is dropped on its own; the theme stays (OpenClaw drops the whole theme instead).
+All new fields are optional, so rows written before this
+change stay valid. The plugin manifest summary backfill reads theme
+files like `SKILL.md` and refreshes both copies for existing releases.
+
+Themes is a canonical plugin category (slug `themes`, paintbrush icon), listed by
+`GET /api/v1/plugins/categories` and usable as `category=themes` on public plugin
+list/search routes. A non-empty manifest theme declaration with no other capabilities
+establishes the Themes purpose without a model, including old Other/Media declarations.
+This depends on declared themes, not successful palette extraction: an invalid preview
+must not turn a theme package into a different category. Mixed-capability plugins keep
+explicit single-category declarations or the normal main-purpose classifier. The shared
+classifier checks both the root and companion bundle manifest before calling a pack
+theme-only. No new table or endpoint is needed.
+
+Existing category state changes only via the existing reviewed plugin category refresh
+(`pluginCategoryRefresh.preview`, review/accept, apply/rollback in
+`docs/plugin-category-refresh.md`); a fresh run using classifier v9 updates the latest
+release summary, package category and trigger-maintained search/filter digests. Retained
+staff-reviewed assignments remain authoritative. The summary backfill intentionally
+preserves category ownership and does not perform this category refresh. Neither a
+production refresh nor a deployment is part of this PR.
+
 ### ClawHub today
 
 ClawHub is currently a text-bundle registry for skills.
@@ -294,8 +363,8 @@ Suggested storage model:
 New publication admission discriminates the existing `code-plugin` and
 `bundle-plugin` families before interpreting identity. Native manifests retain
 their required `id`, install-path grammar, config schema, entrypoint and source
-gates. Supported bundles have exactly one `.codex-plugin/plugin.json`,
-`.claude-plugin/plugin.json`, or `.cursor-plugin/plugin.json`; identity comes
+gates. Supported bundles select the first present host manifest in OpenClaw order:
+`.codex-plugin/plugin.json`, `.cursor-plugin/plugin.json`, `.claude-plugin/plugin.json`. Identity comes
 only from canonical name slugging. No missing-name directory fallback or
 upload-provided identity is permitted. Portable root Agent manifests are not
 part of this declared bundle support. Do not silently accept unknown formats.
@@ -304,7 +373,7 @@ Family and optional format/id claims must agree with artifact metadata. Native
 entrypoints belong to the native family. Explicit family selection can choose
 native versus bundle manifests in a mixed artifact. Native selection may retain
 multiple companion host manifests without interpreting their names as native
-identity. Bundle selection still requires exactly one supported bundle marker. The worker passes the exact
+identity. A bundle needs at least one supported marker; companion markers remain in the artifact. The worker passes the exact
 selected manifest to ClawScan, which resolves it back to the full artifact root.
 Legacy extracted artifacts are never relocated by a nested `package.json`.
 Bounded UTF-8 metadata reads must not escape the artifact. Never generate an id,
@@ -325,21 +394,22 @@ parent, preserving genuine bundle history and all original artifacts.
 
 Already-admitted scan jobs are distinct from new publication admission. Retained
 legacy bundles may contain several supported harness manifests or only a native
-envelope. Workers preserve deterministic Codex/Claude/Cursor precedence for those
-bundle scans, falling back to a retained native envelope when none is present.
+envelope. New bundle releases record the admitted host format; workers verify it
+against the artifact. Jobs predating this field keep their original Codex/Claude/Cursor
+precedence and native-envelope fallback.
 Native-family scans continue selecting the native envelope. ClawScan validates
 the selected manifest's identity and inspects every file in the original root;
 the worker never synthesizes an identity or edits the artifact to fit new rules.
 Directory ambiguity remains an error unless an exact manifest is selected.
 
 For new admission, this is the discriminated-family parsing pattern:
-select one known parser, validate its own identity, and reject ambiguity or
+select one known parser by deterministic precedence, validate its identity, and reject
 contradictory claims before staging. OpenClaw source revision
 `36bd762422b348173b951819eef29e7fb2d307c3`, `src/plugins/bundle-manifest.ts`
 (`slugifyPluginId`, `loadBundleManifest`, `detectBundleManifestFormat`) and
 `src/plugins/manifest.ts` (`loadPluginManifest`) anchor the separate contracts.
-ClawHub remains stricter about named bundles and unambiguous inventory, rather
-than relying on machine-dependent directory fallbacks or marker precedence.
+ClawHub requires a named bundle rather than relying on a machine-dependent
+directory name. Companion manifests alone do not make the inventory ambiguous.
 
 ClawHub should stay open to community publishing.
 

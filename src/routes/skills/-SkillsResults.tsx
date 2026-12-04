@@ -1,10 +1,12 @@
 import { Link } from "@tanstack/react-router";
 import { Download, ExternalLink, Plus } from "lucide-react";
+import { OfficialBadge } from "../../components/OfficialBadge";
 import { BrowseResultsSkeleton } from "../../components/skeletons/BrowseResultsSkeleton";
 import { SkillListItem } from "../../components/SkillListItem";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../components/ui/tooltip";
+import { hasOfficialBadge } from "../../lib/badges";
 import { formatCompactStat } from "../../lib/numberFormat";
 import { timeAgo } from "../../lib/timeAgo";
 import { truncateText } from "../../lib/truncateText";
@@ -43,6 +45,10 @@ function TrendingSkillListItem({ item }: { item: TrendingSkillListEntry }) {
               {truncateText(trending.displayName, 48)}
             </span>
             {owner ? <span className="skill-list-item-owner">@{owner}</span> : null}
+            {trending.source === "clawhub" &&
+            hasOfficialBadge(trending.official, trending.publisher?.official) ? (
+              <OfficialBadge />
+            ) : null}
           </span>
         </div>
         {trending.summary ? (

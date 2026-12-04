@@ -49,6 +49,52 @@
 .plugin-catalog-page .catalog-detail__summary p {
   margin: 0;
 }
+.plugin-recommended-prompts {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--detail-rule);
+  border-radius: calc(12px * var(--detail-radius-scale, 1));
+  background: var(--detail-tone);
+}
+.plugin-prompt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--detail-rule);
+  border-radius: calc(8px * var(--detail-radius-scale, 1));
+  background: var(--detail-card);
+  color: var(--detail-text);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+a.plugin-prompt-row:hover {
+  background: var(--detail-tone);
+  color: var(--detail-strong);
+  text-decoration: none;
+}
+a.plugin-prompt-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.plugin-prompt-row > svg {
+  flex: none;
+  color: var(--detail-muted);
+}
+.plugin-prompt-row strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--oc-accent-primary);
+  font-weight: 600;
+}
+.plugin-recommended-prompts small {
+  color: var(--detail-muted);
+}
 .plugin-catalog-page .plugin-catalog-utilities {
   display: flex;
   flex-wrap: wrap;
@@ -84,11 +130,6 @@
   ):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
-}
-.plugin-catalog-page .plugin-catalog-facts {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 22px;
 }
 .plugin-catalog-page .plugin-catalog-chips {
   display: flex;
@@ -205,20 +246,6 @@
 .plugin-catalog-loading .plugin-catalog-loading__fact {
   width: 72%;
   height: 14px;
-}
-@container (max-width:768px) {
-  .plugin-catalog-page .plugin-catalog-facts {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 18px 16px;
-  }
-  .plugin-catalog-page
-    .catalog-detail__fact:has(
-      .plugin-catalog-chips,
-      .plugin-catalog-repo,
-      a[href*="security-audit"]
-    ) {
-    grid-column: 1 / -1;
-  }
 }
 @container (max-width:560px) {
   .plugin-catalog-page .plugin-catalog-repo {

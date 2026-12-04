@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../convex/_generated/api";
 import { convexHttp } from "../convex/client";
 import { consumeManualCatalogSearch, type ManualCatalogSearch } from "./manualCatalogSearch";
-import { fetchPluginCatalog, type PackageListItem } from "./packageApi";
+import { fetchPluginCatalog, fetchTemplateCatalog, type PackageListItem } from "./packageApi";
 import type { PublicPublisher, PublicPublisherListItem, SkillListItemData } from "./publicUser";
 import { fetchSkillSearch } from "./skillSearchApi";
 import {
@@ -12,10 +12,11 @@ import {
   type SkillsShSearchResult,
 } from "./skillsShCatalog";
 
-export type UnifiedSearchType = "all" | "skills" | "plugins" | "creators";
+export type UnifiedSearchType = "all" | "skills" | "plugins" | "templates" | "creators";
 
 const MAX_UNIFIED_SEARCH_LIMIT = 100;
 const MAX_CREATOR_SEARCH_LIMIT = 50;
+const TEMPLATE_SEARCH_TIMEOUT_MS = 10_000;
 
 type UnifiedNativeSkillResult = {
   type: "skill";
@@ -48,17 +49,27 @@ export type UnifiedPluginResult = {
   plugin: PackageListItem;
 };
 
+export type UnifiedTemplateResult = {
+  type: "template";
+  template: PackageListItem<"template">;
+};
+
 export type UnifiedCreatorResult = {
   type: "creator";
   creator: PublicPublisherListItem;
 };
 
-type UnifiedResult = UnifiedSkillResult | UnifiedPluginResult | UnifiedCreatorResult;
+type UnifiedResult =
+  | UnifiedSkillResult
+  | UnifiedPluginResult
+  | UnifiedTemplateResult
+  | UnifiedCreatorResult;
 
 type PublishedSearchResults = {
   query: string;
   skillResults: UnifiedSkillResult[];
   pluginResults: UnifiedPluginResult[];
+  templateResults: UnifiedTemplateResult[];
   creatorResults: UnifiedCreatorResult[];
 };
 
@@ -67,10 +78,12 @@ export type UnifiedSearchInitialData = PublishedSearchResults & {
   limits: {
     skills: number;
     plugins: number;
+    templates: number;
     creators: number;
   };
   skillHasMore: boolean;
   pluginHasMore: boolean;
+  templateHasMore: boolean;
   creatorHasMore: boolean;
 };
 
@@ -85,6 +98,7 @@ type UnifiedSearchOptions = {
   limits?: {
     skills?: number;
     plugins?: number;
+    templates?: number;
     creators?: number;
   };
 };
@@ -126,6 +140,13 @@ export function useUnifiedSearch(query: string, options: UnifiedSearchOptions = 
     0,
     Math.min(options.limits?.plugins ?? 25, MAX_UNIFIED_SEARCH_LIMIT),
   );
+  const templateLimit = Math.max(
+    0,
+    Math.min(options.limits?.templates ?? 25, MAX_UNIFIED_SEARCH_LIMIT),
+  );
+  // The Template catalog rejects pages above the shared maximum, so the
+  // one-row lookahead that detects another page stops there.
+  const templateRequestLimit = Math.min(templateLimit + 1, MAX_UNIFIED_SEARCH_LIMIT);
   const creatorLimit = Math.max(
     0,
     Math.min(options.limits?.creators ?? 25, MAX_CREATOR_SEARCH_LIMIT),
@@ -138,6 +159,7 @@ export function useUnifiedSearch(query: string, options: UnifiedSearchOptions = 
     initialData.activeType === "all" &&
     initialData.limits.skills === skillLimit &&
     initialData.limits.plugins === pluginLimit &&
+    initialData.limits.templates === templateLimit &&
     initialData.limits.creators === creatorLimit
       ? initialData
       : null;
@@ -145,6 +167,7 @@ export function useUnifiedSearch(query: string, options: UnifiedSearchOptions = 
     query: trimmedQuery,
     skillResults: matchedInitialData?.skillResults ?? [],
     pluginResults: matchedInitialData?.pluginResults ?? [],
+    templateResults: matchedInitialData?.templateResults ?? [],
     creatorResults: matchedInitialData?.creatorResults ?? [],
   }));
   const hasCurrentResults = publishedResults.query === trimmedQuery;
@@ -152,6 +175,7 @@ export function useUnifiedSearch(query: string, options: UnifiedSearchOptions = 
     () => [
       ...publishedResults.pluginResults,
       ...publishedResults.skillResults,
+      ...publishedResults.templateResults,
       ...publishedResults.creatorResults,
     ],
     [publishedResults],
@@ -159,6 +183,9 @@ export function useUnifiedSearch(query: string, options: UnifiedSearchOptions = 
   const [skillHasMore, setSkillHasMore] = useState(() => matchedInitialData?.skillHasMore ?? false);
   const [pluginHasMore, setPluginHasMore] = useState(
     () => matchedInitialData?.pluginHasMore ?? false,
+  );
+  const [templateHasMore, setTemplateHasMore] = useState(
+    () => matchedInitialData?.templateHasMore ?? false,
   );
   const [creatorHasMore, setCreatorHasMore] = useState(
     () => matchedInitialData?.creatorHasMore ?? false,
@@ -168,6 +195,7 @@ export function useUnifiedSearch(query: string, options: UnifiedSearchOptions = 
   );
   const [skillSearchError, setSkillSearchError] = useState(false);
   const [pluginSearchError, setPluginSearchError] = useState(false);
+  const [templateSearchError, setTemplateSearchError] = useState(false);
 
   useEffect(() => {
     if (!matchedInitialData) return;
@@ -175,10 +203,12 @@ export function useUnifiedSearch(query: string, options: UnifiedSearchOptions = 
       query: matchedInitialData.query,
       skillResults: matchedInitialData.skillResults,
       pluginResults: matchedInitialData.pluginResults,
+      templateResults: matchedInitialData.templateResults,
       creatorResults: matchedInitialData.creatorResults,
     });
     setSkillHasMore(matchedInitialData.skillHasMore);
     setPluginHasMore(matchedInitialData.pluginHasMore);
+    setTemplateHasMore(matchedInitialData.templateHasMore);
     setCreatorHasMore(matchedInitialData.creatorHasMore);
     setIsSearching(false);
   }, [matchedInitialData]);
@@ -190,14 +220,17 @@ export function useUnifiedSearch(query: string, options: UnifiedSearchOptions = 
         ...current,
         skillResults: [],
         pluginResults: [],
+        templateResults: [],
         creatorResults: [],
       }));
       setSkillHasMore(false);
       setPluginHasMore(false);
+      setTemplateHasMore(false);
       setCreatorHasMore(false);
       setIsSearching(false);
       setPluginSearchError(false);
       setSkillSearchError(false);
+      setTemplateSearchError(false);
       return () => {};
     }
 
@@ -209,6 +242,7 @@ export function useUnifiedSearch(query: string, options: UnifiedSearchOptions = 
     setIsSearching(true);
     setPluginSearchError(false);
     setSkillSearchError(false);
+    setTemplateSearchError(false);
 
     const handle = window.setTimeout(() => {
       void (async () => {
@@ -217,7 +251,8 @@ export function useUnifiedSearch(query: string, options: UnifiedSearchOptions = 
             Promise<unknown> | null,
             Promise<{ items: PackageListItem[] }> | null,
             Promise<{ page: PublicPublisherListItem[]; isDone?: boolean }> | null,
-          ] = [null, null, null];
+            Promise<{ items: PackageListItem<"template">[] }> | null,
+          ] = [null, null, null, null];
           let isManualPluginSearch = false;
           let isManualSkillSearch = false;
 
@@ -256,6 +291,17 @@ export function useUnifiedSearch(query: string, options: UnifiedSearchOptions = 
             paginationOpts: { cursor: null, numItems: creatorRequestLimit },
           });
 
+          if (templateLimit > 0) {
+            promises[3] = fetchTemplateCatalog({
+              q: trimmedQuery,
+              limit: templateRequestLimit,
+              signal: AbortSignal.any([
+                controller.signal,
+                AbortSignal.timeout(TEMPLATE_SEARCH_TIMEOUT_MS),
+              ]),
+            });
+          }
+
           // Publish independent result types as they settle. Keep loading true
           // until all finish, and never mix responses from different queries.
           const settled: PromiseSettledResult<unknown>[] = promises.map(() => ({
@@ -268,10 +314,12 @@ export function useUnifiedSearch(query: string, options: UnifiedSearchOptions = 
             if (requestId !== requestRef.current) return;
             setPluginSearchError(settled[1].status === "rejected");
             setSkillSearchError(shouldFetchSkills && settled[0].status === "rejected");
+            setTemplateSearchError(settled[3].status === "rejected");
 
             const skillsRaw = settled[0].status === "fulfilled" ? settled[0].value : null;
             const pluginsRaw = settled[1].status === "fulfilled" ? settled[1].value : null;
             const creatorsRaw = settled[2].status === "fulfilled" ? settled[2].value : null;
+            const templatesRaw = settled[3].status === "fulfilled" ? settled[3].value : null;
 
             skillMatches =
               matchedInitialData?.skillResults ??
@@ -288,6 +336,14 @@ export function useUnifiedSearch(query: string, options: UnifiedSearchOptions = 
             );
             const nextPluginResults = pluginMatches.slice(0, pluginLimit);
 
+            const templateMatches: UnifiedTemplateResult[] = (
+              (templatesRaw as { items: PackageListItem<"template">[] } | null)?.items ?? []
+            ).map((item) => ({
+              type: "template" as const,
+              template: item,
+            }));
+            const nextTemplateResults = templateMatches.slice(0, templateLimit);
+
             const creatorMatches: UnifiedCreatorResult[] = (
               (creatorsRaw as { page: PublicPublisherListItem[] } | null)?.page ?? []
             ).map((item) => ({
@@ -302,6 +358,7 @@ export function useUnifiedSearch(query: string, options: UnifiedSearchOptions = 
                 : skillMatches.length > skillLimit,
             );
             setPluginHasMore(pluginMatches.length > pluginLimit);
+            setTemplateHasMore(templateMatches.length > templateLimit);
             setCreatorHasMore(
               creatorLimit < MAX_CREATOR_SEARCH_LIMIT &&
                 (creatorMatches.length > creatorLimit ||
@@ -311,6 +368,7 @@ export function useUnifiedSearch(query: string, options: UnifiedSearchOptions = 
               query: trimmedQuery,
               skillResults: nextSkillResults,
               pluginResults: nextPluginResults,
+              templateResults: nextTemplateResults,
               creatorResults: nextCreatorResults,
             });
           };
@@ -360,10 +418,12 @@ export function useUnifiedSearch(query: string, options: UnifiedSearchOptions = 
               query: trimmedQuery,
               skillResults: [],
               pluginResults: [],
+              templateResults: [],
               creatorResults: [],
             });
             setSkillHasMore(false);
             setPluginHasMore(false);
+            setTemplateHasMore(false);
             setCreatorHasMore(false);
           }
         } finally {
@@ -386,6 +446,8 @@ export function useUnifiedSearch(query: string, options: UnifiedSearchOptions = 
     enabled,
     skillLimit,
     pluginLimit,
+    templateLimit,
+    templateRequestLimit,
     creatorLimit,
     creatorRequestLimit,
     matchedInitialData,
@@ -400,15 +462,19 @@ export function useUnifiedSearch(query: string, options: UnifiedSearchOptions = 
     results: hasCurrentResults ? results : [],
     skillResults: hasCurrentResults ? publishedResults.skillResults : [],
     pluginResults: hasCurrentResults ? publishedResults.pluginResults : [],
+    templateResults: hasCurrentResults ? publishedResults.templateResults : [],
     creatorResults: hasCurrentResults ? publishedResults.creatorResults : [],
     skillCount: hasCurrentResults ? publishedResults.skillResults.length : 0,
     pluginCount: hasCurrentResults ? publishedResults.pluginResults.length : 0,
+    templateCount: hasCurrentResults ? publishedResults.templateResults.length : 0,
     creatorCount: hasCurrentResults ? publishedResults.creatorResults.length : 0,
     skillHasMore: hasCurrentResults && skillHasMore,
     pluginHasMore: hasCurrentResults && pluginHasMore,
+    templateHasMore: hasCurrentResults && templateHasMore,
     creatorHasMore: hasCurrentResults && creatorHasMore,
     isSearching: enabled && trimmedQuery.length > 0 && (!hasCurrentResults || isSearching),
     pluginSearchError: hasCurrentResults && pluginSearchError,
     skillSearchError: hasCurrentResults && skillSearchError,
+    templateSearchError: hasCurrentResults && templateSearchError,
   };
 }

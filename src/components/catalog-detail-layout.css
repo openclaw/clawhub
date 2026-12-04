@@ -98,12 +98,18 @@
   overflow: hidden;
   border-radius: calc(18px * var(--detail-radius-scale));
   corner-shape: superellipse(1.5);
-  background: var(--detail-card);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--detail-text) 6%, transparent);
+  background: var(--catalog-icon-bg);
 }
 .catalog-detail__heading {
   flex: 1 1 0;
   min-width: 0;
+}
+.catalog-detail__header-action {
+  flex: none;
+  width: 190px;
+}
+.catalog-detail__header-action .openclaw-install-button[data-slot="button"] {
+  min-height: 36px;
 }
 .catalog-detail__title-row h1 {
   min-width: 0;
@@ -152,12 +158,14 @@
 .catalog-detail__sidebar .skill-install-command-card {
   padding-inline: 0;
 }
-.catalog-detail__sidebar .skill-install-panel-title {
-  font-family: inherit;
-  font-size: 14.5px;
-  font-weight: 600;
-  line-height: 1.4;
-  letter-spacing: normal;
+.catalog-detail__facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 24px;
+  min-width: 0;
+}
+.catalog-detail__fact--wide {
+  grid-column: 1 / -1;
 }
 .catalog-detail__fact {
   display: flex;
@@ -202,16 +210,14 @@
     padding-top: 22px;
     border-top: 1px solid var(--detail-rule);
   }
-  .catalog-detail__sidebar:has(> .catalog-detail__fact) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 18px 16px;
-  }
-  .catalog-detail__sidebar > :not(.catalog-detail__fact),
-  .catalog-detail__fact:has(a[href*="security-audit"]) {
-    grid-column: 1 / -1;
+  .catalog-detail__facts {
+    column-gap: 16px;
   }
 }
 @container (max-width: 560px) {
+  .catalog-detail__header-action {
+    width: 100%;
+  }
   .catalog-detail__hero {
     flex-wrap: wrap;
     gap: 14px 12px;

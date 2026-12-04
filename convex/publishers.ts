@@ -1,5 +1,7 @@
 import { paginationOptsValidator } from "convex/server";
 import { ConvexError, v } from "convex/values";
+import { buildPluginDetailHref } from "../src/lib/pluginRoutes";
+import { buildTemplateDetailHref } from "../src/lib/templateRoutes";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
@@ -129,6 +131,8 @@ type PublisherCatalogItem = {
   downloads: number;
   stars: number;
   isOfficial: boolean;
+  ownerOfficial?: boolean;
+  channel?: Doc<"packages">["channel"];
   updatedAt: number;
   sourceBacked?: boolean;
   sourceId?: Id<"githubSkillSources"> | null;
@@ -497,31 +501,6 @@ function getPublisherPublishedItems(
     }));
 }
 
-function buildPluginDetailHref(name: string) {
-  const trimmed = name.trim();
-  if (!trimmed.startsWith("@")) return `/plugins/${encodeURIComponent(trimmed)}`;
-  const slashIndex = trimmed.indexOf("/");
-  if (slashIndex <= 1 || slashIndex === trimmed.length - 1) {
-    return `/plugins/${encodeURIComponent(trimmed)}`;
-  }
-  const scope = trimmed.slice(1, slashIndex);
-  const packageName = trimmed.slice(slashIndex + 1);
-  if (packageName.includes("/")) return `/plugins/${encodeURIComponent(trimmed)}`;
-  return `/plugins/@${encodeURIComponent(scope)}/${encodeURIComponent(packageName)}`;
-}
-
-/** Templates live at `/<publisher>/templates/<slug>`, never under the plugin routes. */
-function buildTemplateDetailHref(name: string, publisherHandle: string) {
-  const normalized = name.trim().replace(/^@+/, "");
-  const slashIndex = normalized.indexOf("/");
-  const owner = (slashIndex > 0 ? normalized.slice(0, slashIndex) : publisherHandle)
-    .trim()
-    .toLowerCase();
-  const slug = slashIndex > 0 ? normalized.slice(slashIndex + 1) : normalized;
-  if (!owner || !slug || slug.includes("/")) return buildPluginDetailHref(name);
-  return `/${encodeURIComponent(owner)}/templates/${encodeURIComponent(slug)}`;
-}
-
 function comparePublisherCatalogItems(sort: PublisherCatalogSort) {
   return (a: PublisherCatalogItem, b: PublisherCatalogItem) => {
     if (sort === "recent") {
@@ -617,6 +596,17 @@ function comparePublisherIndexOrder<T extends { _creationTime: number; updatedAt
         b._creationTime - a._creationTime;
 }
 
+function catalogOfficialFields(
+  explicitlyOfficial: boolean,
+  ownerKind: Doc<"publishers">["kind"] | undefined,
+  ownerOfficial: boolean,
+) {
+  return {
+    isOfficial: explicitlyOfficial || (ownerOfficial && ownerKind === "org"),
+    ...(ownerOfficial ? { ownerOfficial: true } : {}),
+  };
+}
+
 function toPublisherSkillCatalogItem(
   publisher: Doc<"publishers">,
   skill: Doc<"skills">,
@@ -638,7 +628,7 @@ function toPublisherSkillCatalogItem(
     installs: readCanonicalStat(skill, "installsAllTime"),
     downloads: readPublicDownloads(skill),
     stars: readCanonicalStat(skill, "stars"),
-    isOfficial: publisherOfficial || Boolean(skill.badges?.official),
+    ...catalogOfficialFields(Boolean(skill.badges?.official), publisher.kind, publisherOfficial),
     updatedAt: skill.updatedAt,
     sourceBacked: skill.installKind === "github",
     sourceId: skill.githubSourceId ?? null,
@@ -648,7 +638,7 @@ function toPublisherSkillCatalogItem(
 }
 
 function toPublisherPackageCatalogItem(
-  publisher: Pick<Doc<"publishers">, "handle">,
+  publisher: Pick<Doc<"publishers">, "handle" | "kind">,
   pkg: Doc<"packages">,
   publisherOfficial: boolean,
 ): PublisherCatalogItem {
@@ -663,13 +653,14 @@ function toPublisherPackageCatalogItem(
       pkg.channel === "private" || isPackageBlockedFromPublic(pkg.scanStatus)
         ? null
         : (pkg.icon ?? null),
-    href: isTemplate
-      ? buildTemplateDetailHref(pkg.name, publisher.handle)
-      : buildPluginDetailHref(pkg.name),
+    href:
+      (isTemplate ? buildTemplateDetailHref(pkg.name, publisher.handle) : null) ??
+      buildPluginDetailHref(pkg.name, { ownerHandle: publisher.handle }),
     installs: pkg.stats.installs,
     downloads: pkg.stats.downloads,
     stars: pkg.stats.stars,
-    isOfficial: publisherOfficial || pkg.isOfficial,
+    ...catalogOfficialFields(pkg.isOfficial, publisher.kind, publisherOfficial),
+    channel: pkg.channel,
     updatedAt: pkg.updatedAt,
   };
 }
@@ -718,6 +709,8 @@ function toGitHubSkillCatalogItem(
     downloads: item.downloads,
     stars: item.stars,
     isOfficial: item.isOfficial,
+    ownerOfficial: item.ownerOfficial,
+    channel: item.channel,
     updatedAt: item.updatedAt,
     sourceBacked: item.sourceBacked ?? false,
     sourceId,
@@ -2689,7 +2682,11 @@ export const listStarredPage = query({
             installs: readCanonicalStat(skill, "installsAllTime"),
             downloads: readPublicDownloads(skill),
             stars: readCanonicalStat(skill, "stars"),
-            isOfficial: official || Boolean(skill.badges?.official),
+            ...catalogOfficialFields(
+              Boolean(skill.badges?.official),
+              ownerPublisher?.kind,
+              official,
+            ),
             updatedAt: skill.updatedAt,
           };
         }),
@@ -2967,6 +2964,33 @@ export const listPublic = query({
       },
       limit,
     };
+  },
+});
+
+export const listOfficialOrganizations = query({
+  args: {},
+  handler: async (ctx) => {
+    // The staff-curated membership table is bounded on write. Read the whole set
+    // rather than truncating it or scanning all publishers for membership.
+    const members = await ctx.db.query("officialPublishers").collect();
+    const publisherIds = [...new Set(members.map((member) => member.publisherId))];
+    const publishers = await Promise.all(publisherIds.map((id) => ctx.db.get(id)));
+    const summaries = await getVisiblePublisherListSummaries(
+      ctx,
+      publishers.filter((publisher): publisher is Doc<"publishers"> => publisher?.kind === "org"),
+      { includeEmptyPublishers: true },
+    );
+    return summaries
+      .sort((a, b) => comparePublisherListItems(a.item, b.item))
+      .map(({ item: { _id, kind, handle, displayName, bio, image, stats } }) => ({
+        _id,
+        kind,
+        handle,
+        displayName,
+        bio,
+        image,
+        stats: { skills: stats.skills, packages: stats.packages, downloads: stats.downloads },
+      }));
   },
 });
 

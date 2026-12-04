@@ -5,8 +5,10 @@ import {
   MAX_PUBLIC_LIST_PAGE_SIZE,
   MAX_PUBLIC_LIST_FILTER_SCAN_DOCUMENTS,
   canViewerReadPackage,
+  createPackageListReadCache,
   digestMatchesSearchFilters,
   getPackageByNormalizedName,
+  matchesCatalogOfficial,
   toPublicPackageListItem,
   type PackageDigestLike,
   type PublicPackageListPage,
@@ -32,6 +34,7 @@ type CuratedCategoryArgs = {
 type CuratedCategoryCursor = {
   scope: string;
   pinOffset: number;
+  tier?: "official" | "community";
   downloads?: number | null;
   name?: string;
 };
@@ -55,6 +58,7 @@ export async function listCuratedPluginCategoryPage(
   let state: CuratedCategoryCursor = {
     scope: args.englishOnly ? previewScope : scopeFor(false),
     pinOffset: 0,
+    tier: args.isOfficial === false ? "community" : "official",
   };
   if (args.paginationOpts.cursor) {
     try {
@@ -63,6 +67,7 @@ export async function listCuratedPluginCategoryPage(
         (value.scope !== state.scope && value.scope !== previewScope) ||
         !Number.isSafeInteger(value.pinOffset) ||
         value.pinOffset < 0 ||
+        (value.tier !== undefined && value.tier !== "official" && value.tier !== "community") ||
         (value.downloads !== undefined &&
           value.downloads !== null &&
           (typeof value.downloads !== "number" ||
@@ -85,15 +90,18 @@ export async function listCuratedPluginCategoryPage(
   const pinNames = new Set(pins);
   const page: PackageDigestLike[] = [];
   const membershipCache = new Map<string, Promise<boolean>>();
+  const readCache = createPackageListReadCache();
   const eligible = async (digest: PackageDigestLike) =>
     (digest.family === "code-plugin" || digest.family === "bundle-plugin") &&
-    digestMatchesSearchFilters(digest, args) &&
+    (await digestMatchesSearchFilters(ctx, digest, args, readCache)) &&
     (!englishOnly || isEnglishPluginListing(digest)) &&
     (await canViewerReadPackage(ctx, digest, undefined, membershipCache));
   // Finish ordered selection before loading independent publisher and stat data.
   // Promise.all preserves that order while overlapping the bounded card reads.
   const result = async (isDone: boolean): Promise<PublicPackageListPage> => ({
-    page: await Promise.all(page.map((digest) => toPublicPackageListItem(ctx, digest))),
+    page: await Promise.all(
+      page.map((digest) => toPublicPackageListItem(ctx, digest, undefined, readCache)),
+    ),
     isDone,
     continueCursor: isDone ? "" : btoa(encodeURIComponent(JSON.stringify(state))),
   });
@@ -112,9 +120,11 @@ export async function listCuratedPluginCategoryPage(
   }
   if (page.length >= targetCount) return result(false);
 
-  // Walk one download-count group at a time: downloads descend, canonical names
-  // ascend even across page boundaries. The bounded scan also advances over
-  // ineligible rows, so a sparse category can backfill without repeating a page.
+  // Each tier walks the existing index independently so a high-download community
+  // tail cannot crowd out officials before the page cut. Use live catalog official
+  // classification, including organization badges, rather than channel or scope.
+  // Legacy cursors without a tier finish their original mixed tail without repeats.
+  // Within a tier, downloads descend and canonical names ascend across page boundaries.
   let remaining = MAX_PUBLIC_LIST_FILTER_SCAN_DOCUMENTS;
   while (page.length < targetCount && remaining > 0) {
     if (!state.name) {
@@ -128,7 +138,13 @@ export async function listCuratedPluginCategoryPage(
         })
         .order("desc")
         .first();
-      if (!next) return result(true);
+      if (!next) {
+        if (state.tier !== "official" || args.isOfficial === true) return result(true);
+        state.tier = "community";
+        delete state.downloads;
+        delete state.name;
+        continue;
+      }
       state.downloads = next.stats?.downloads ?? null;
       state.name = "";
     }
@@ -150,7 +166,17 @@ export async function listCuratedPluginCategoryPage(
     for (const digest of rows) {
       remaining -= 1;
       state.name = digest.name;
-      if (!pinNames.has(digest.name) && (await eligible(digest))) page.push(digest);
+      if (
+        !pinNames.has(digest.name) &&
+        (await eligible(digest)) &&
+        (await matchesCatalogOfficial(
+          ctx,
+          digest,
+          state.tier === undefined ? undefined : state.tier === "official",
+          readCache,
+        ))
+      )
+        page.push(digest);
       if (page.length >= targetCount) return result(false);
     }
   }

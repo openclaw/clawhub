@@ -1,8 +1,10 @@
 /* @vitest-environment jsdom */
 
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Id } from "../../convex/_generated/dataModel";
+import { expectHeaderInstall, openInstallCommand } from "../__tests__/helpers/headerInstall";
 import { makeSkillDetailPageViewProps } from "../__tests__/helpers/skillDetailPageView";
 import { SkillDetailPageView } from "./SkillDetailPageView";
 import { TooltipProvider } from "./ui/tooltip";
@@ -29,8 +31,61 @@ describe("SkillDetailPageView", () => {
     }));
   });
 
+  it("shows an explicit endorsement even without a publisher byline", () => {
+    const props = makeMinimalProps();
+    render(
+      <TooltipProvider>
+        <SkillDetailPageView
+          {...props}
+          owner={null}
+          ownerHandle={null}
+          skill={{
+            ...props.skill,
+            badges: { official: { at: 1, byUserId: "users:staff" as Id<"users"> } },
+          }}
+        />
+      </TooltipProvider>,
+    );
+    expect(screen.getByLabelText("Official")).toBeTruthy();
+  });
+
+  it.each([
+    { kind: "org", official: true, endorsed: false, count: 1 },
+    { kind: "org", official: true, endorsed: true, count: 1 },
+    { kind: "org", official: false, endorsed: false, count: 0 },
+    { kind: "user", official: true, endorsed: false, count: 0 },
+    { kind: "user", official: false, endorsed: true, count: 1 },
+  ] as const)(
+    "shows the skill's Official mark for endorsement or organization ownership: %j",
+    ({ kind, official, endorsed, count }) => {
+      const props = makeMinimalProps();
+      render(
+        <TooltipProvider>
+          <SkillDetailPageView
+            {...props}
+            owner={{
+              _id: "publishers:owner" as Id<"publishers">,
+              _creationTime: 1,
+              kind,
+              handle: "publisher",
+              displayName: "Publisher",
+              official,
+            }}
+            skill={{
+              ...props.skill,
+              badges: endorsed
+                ? { official: { at: 1, byUserId: "users:staff" as Id<"users"> } }
+                : {},
+            }}
+          />
+        </TooltipProvider>,
+      );
+      expect(screen.queryAllByLabelText("Official")).toHaveLength(count);
+    },
+  );
+
   it.each([false, true])(
-    "shows exactly one inline install card in the sidebar on desktop and mobile (%s)",
+    "keeps one legacy install card in the sidebar without a hosted release on desktop and mobile (%s)",
     (mobile) => {
       vi.stubGlobal("matchMedia", () => ({
         matches: mobile,
@@ -104,20 +159,17 @@ describe("SkillDetailPageView", () => {
     expect(screen.getByRole("link", { name: "Full security report" })).toBeTruthy();
   });
 
-  it("offers only an owner-qualified identity intent for a current hosted skill", () => {
+  it("offers a single header install action and owner-qualified CLI command for a current hosted skill", () => {
     render(
       <TooltipProvider>
         <SkillDetailPageView {...makeInstallableProps()} />
       </TooltipProvider>,
     );
-    const card = within(screen.getByRole("complementary")).getByRole("article", {
-      name: "Install",
-    });
-    fireEvent.click(within(card).getByRole("button", { name: "Desktop" }));
-    const link = within(card).getByRole("link", { name: "Install in OpenClaw" });
-    expect(link.getAttribute("href")).toBe("openclaw://skills/install?name=%40publisher%2Fdemo");
+    const trigger = expectHeaderInstall("openclaw://skills/install?name=%40publisher%2Fdemo");
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(link.querySelector("svg")).toBeNull();
+    expect(openInstallCommand(trigger).querySelector("code")?.textContent).toBe(
+      "openclaw skills install @publisher/demo",
+    );
   });
 
   it.each([
@@ -126,6 +178,7 @@ describe("SkillDetailPageView", () => {
     { isPendingPublication: true },
     { isRemoved: true },
     { isAutoHidden: true },
+    { staffVisibilityTag: "Hidden" },
     ...["isPendingScan", "isMalwareBlocked", "isHiddenByMod", "isRemoved"].map((flag) => ({
       modInfo: {
         isPendingScan: false,
@@ -153,7 +206,7 @@ describe("SkillDetailPageView", () => {
       </TooltipProvider>,
     );
     expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Install options" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "More install options" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Desktop" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Install in OpenClaw" })).toBeNull();
   });
@@ -166,7 +219,7 @@ describe("SkillDetailPageView", () => {
       </TooltipProvider>,
     );
     expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Install options" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "More install options" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Desktop" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Install in OpenClaw" })).toBeNull();
   });
@@ -206,6 +259,7 @@ describe("SkillDetailPageView", () => {
         stats: { downloads: 12, stars: 0 },
         updatedAt: 1,
       },
+      latestVersion: makeInstallableProps().latestVersion,
       installContent: <div>Source install</div>,
       renderSidebarContent: () => <div>Source provenance</div>,
       children: <div>Source tabs</div>,
@@ -219,7 +273,9 @@ describe("SkillDetailPageView", () => {
 
     expect(screen.getByRole("main").classList.contains("skill-detail-page")).toBe(true);
     expect(screen.getByRole("heading", { name: "Demo Skill" })).toBeTruthy();
-    expect(screen.getByText("Source install")).toBeTruthy();
+    expect(within(screen.getByRole("complementary")).getByText("Source install")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Install in OpenClaw" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "More install options" })).toBeNull();
     expect(screen.getByText("Source tabs")).toBeTruthy();
     expect(screen.getAllByText("Source provenance")).toHaveLength(1);
   });

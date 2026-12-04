@@ -5,7 +5,7 @@ import { Bookmark, BookOpenText, Flag, Settings, ShieldCheck, Upload } from "luc
 import { useState, type ReactNode } from "react";
 import type { Doc, Id } from "../../convex/_generated/dataModel";
 import type { SkillPublicationProgress } from "../../convex/lib/skillPublicationProgress";
-import { getSkillBadges, isSkillOfficial } from "../lib/badges";
+import { getSkillBadges, hasOfficialBadge, isSkillOfficial } from "../lib/badges";
 import { BrowseCategoryIcon } from "../lib/browseCategoryIcons";
 import {
   buildSkillCategoryBrowseHref,
@@ -24,8 +24,9 @@ import { CatalogDetailLayout, CatalogDetailBreadcrumb } from "./CatalogDetailLay
 import { DETAIL_HERO_TOPIC_LIMIT } from "./DetailPageShell";
 import { InlineMarkdownSummary } from "./InlineMarkdownSummary";
 import { OfficialBadge } from "./OfficialBadge";
+import { OpenClawInstall } from "./OpenClawInstall";
 import { SkillCatalogFacts } from "./SkillCatalogFacts";
-import { buildSkillInstallTarget } from "./skillDetailUtils";
+import { buildSkillInstallTarget, formatOpenClawInstallCommand } from "./skillDetailUtils";
 import { SkillCommandLineCard } from "./SkillInstallSurface";
 import { SkillPublicationNotice } from "./SkillPublicationNotice";
 import { Badge } from "./ui/badge";
@@ -232,7 +233,10 @@ export function SkillDetailPageView({
   const showReportAction = showReportActionOverride ?? (!canManage || isStaff);
   const badges = getSkillBadges(skill);
   const titleBadges = badges.filter((badge) => badge !== "Official");
-  const officialSkill = isSkillOfficial(skill);
+  const officialSkill = hasOfficialBadge(
+    isSkillOfficial(skill),
+    owner?.kind === "org" && owner.official,
+  );
   const showHeroMeta = Boolean((forkOf && forkOfHref) || canonicalHref);
   const showTitleBadges = titleBadges.length > 0;
   const headerDescription = skill.summary?.trim() || getLatestVersionDescription(latestVersion);
@@ -261,20 +265,23 @@ export function SkillDetailPageView({
     !modInfo?.isRemoved &&
     modInfo?.verdict !== "malicious",
   );
-  const installCommandCard = !isPendingPublication
-    ? (installContent ?? (
-        <SkillCommandLineCard
-          slug={skill.slug}
-          ownerHandle={ownerHandle}
-          ownerId={installOwnerId}
-          desktopInstall={
-            canOpenInstall && appInstallTarget
-              ? { family: "skills", name: appInstallTarget }
-              : undefined
-          }
-        />
-      ))
-    : null;
+  const headerInstall = canOpenInstall && appInstallTarget && (
+    <OpenClawInstall
+      family="skills"
+      name={appInstallTarget}
+      cliCommand={formatOpenClawInstallCommand(appInstallTarget)}
+    />
+  );
+  const fallbackInstallCard =
+    !headerInstall && !isPendingPublication
+      ? (installContent ?? (
+          <SkillCommandLineCard
+            slug={skill.slug}
+            ownerHandle={ownerHandle}
+            ownerId={installOwnerId}
+          />
+        ))
+      : null;
 
   const renderStarAction = () => (
     <SignedInActionTooltip
@@ -508,6 +515,7 @@ export function SkillDetailPageView({
 
       <CatalogDetailLayout
         className="skill-catalog-detail"
+        headerAction={headerInstall}
         footer={
           renderSidebarContent ? (
             footer
@@ -579,7 +587,7 @@ export function SkillDetailPageView({
           <>
             {creatorContent ? (
               <div className="skill-hero-creator">{creatorContent}</div>
-            ) : linkedIdentity ? (
+            ) : linkedIdentity || officialSkill ? (
               <span className="skill-catalog-byline" data-analytics-public-detail="">
                 {officialSkill ? <OfficialBadge iconOnly size={14} /> : null}
                 {profileHref ? (
@@ -613,7 +621,7 @@ export function SkillDetailPageView({
         }
         sidebar={
           <>
-            {installCommandCard}
+            {fallbackInstallCard}
             {renderSidebarContent ? (
               renderSidebarContent()
             ) : (

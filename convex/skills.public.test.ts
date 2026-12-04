@@ -250,6 +250,9 @@ function makeCtx(args: {
     if (table === "publisherMembers") {
       return indexedUnique(() => args.membership ?? null);
     }
+    if (table === "officialPublishers") {
+      return indexedUnique(() => null);
+    }
     if (table === "skillSlugAliases") {
       return indexedTake(() => []);
     }
@@ -559,6 +562,145 @@ describe("skills.getBySlug", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it.each([
+    {
+      name: "prefers divergent canonical counters",
+      stats: {
+        downloads: 30,
+        stars: 3,
+        installsCurrent: 5,
+        installsAllTime: 7,
+        versions: 4,
+        comments: 6,
+      },
+      canonical: {
+        statsDownloads: 80,
+        statsStars: 10,
+        statsInstallsCurrent: 0,
+        statsInstallsAllTime: 12,
+      },
+      expectedStats: {
+        downloads: 80,
+        stars: 10,
+        installsCurrent: 0,
+        installsAllTime: 12,
+        versions: 4,
+        comments: 6,
+      },
+    },
+    {
+      name: "preserves canonical zero counters",
+      stats: {
+        downloads: 30,
+        stars: 3,
+        installsCurrent: 5,
+        installsAllTime: 7,
+        versions: 4,
+        comments: 6,
+      },
+      canonical: {
+        statsDownloads: 0,
+        statsStars: 0,
+        statsInstallsCurrent: 0,
+        statsInstallsAllTime: 0,
+      },
+      expectedStats: {
+        downloads: 0,
+        stars: 0,
+        installsCurrent: 0,
+        installsAllTime: 0,
+        versions: 4,
+        comments: 6,
+      },
+    },
+    {
+      name: "retains legacy counters without canonical values",
+      stats: {
+        downloads: 30,
+        stars: 3,
+        installsCurrent: 5,
+        installsAllTime: 7,
+        versions: 4,
+        comments: 6,
+      },
+      canonical: {},
+      expectedStats: {
+        downloads: 30,
+        stars: 3,
+        installsCurrent: 5,
+        installsAllTime: 7,
+        versions: 4,
+        comments: 6,
+      },
+    },
+    {
+      name: "retains both absent optional install counters",
+      stats: { downloads: 30, stars: 3, versions: 4, comments: 6 },
+      canonical: {},
+      expectedStats: { downloads: 30, stars: 3, versions: 4, comments: 6 },
+    },
+    {
+      name: "retains only the legacy current install counter",
+      stats: { downloads: 30, stars: 3, installsCurrent: 5, versions: 4, comments: 6 },
+      canonical: {},
+      expectedStats: { downloads: 30, stars: 3, installsCurrent: 5, versions: 4, comments: 6 },
+    },
+    {
+      name: "retains only the legacy all-time install counter",
+      stats: { downloads: 30, stars: 3, installsAllTime: 7, versions: 4, comments: 6 },
+      canonical: {},
+      expectedStats: { downloads: 30, stars: 3, installsAllTime: 7, versions: 4, comments: 6 },
+    },
+    {
+      name: "supplies canonical zero installs when legacy keys are absent",
+      stats: { downloads: 30, stars: 3, versions: 4, comments: 6 },
+      canonical: { statsInstallsCurrent: 0, statsInstallsAllTime: 0 },
+      expectedStats: {
+        downloads: 30,
+        stars: 3,
+        installsCurrent: 0,
+        installsAllTime: 0,
+        versions: 4,
+        comments: 6,
+      },
+    },
+  ])("$name on an owner's pending skill page", async ({ stats, canonical, expectedStats }) => {
+    vi.mocked(getAuthUserId).mockResolvedValue("users:1" as never);
+    const skill = makeSkill({
+      moderationStatus: "hidden",
+      moderationReason: "pending.scan",
+      stats,
+      ...canonical,
+    });
+    const originalSkill = structuredClone(skill);
+    const owner = makeOwner("users:1", "demo-owner");
+
+    const result = await getBySlugHandler(makeCtx({ skill, owner }), { slug: "demo" });
+    const projectedStats =
+      result?.skill && "stats" in result.skill ? result.skill.stats : undefined;
+
+    expect(projectedStats).toStrictEqual(expectedStats);
+    expect(result).toHaveProperty("pendingReview", true);
+    expect(result?.skill).not.toHaveProperty("statsDownloads");
+    expect(result?.skill).not.toHaveProperty("statsStars");
+    expect(result?.skill).not.toHaveProperty("statsInstallsCurrent");
+    expect(result?.skill).not.toHaveProperty("statsInstallsAllTime");
+    expect(skill).toStrictEqual(originalSkill);
+
+    const legacyResult = await getBySlugHandler(
+      makeCtx({
+        skill: makeSkill({
+          moderationStatus: "hidden",
+          moderationReason: "pending.scan",
+          stats: expectedStats,
+        }),
+        owner,
+      }),
+      { slug: "demo" },
+    );
+    expect(result).toStrictEqual(legacyResult);
   });
 
   it("does not honor stale personal memberships for hidden skill owner views", async () => {

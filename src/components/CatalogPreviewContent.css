@@ -1,0 +1,8 @@
+/* Keep the header and document stacked above the site's generic auto-fill grid. */
+.catalog-preview-dialog[data-slot="dialog-content"] {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+  width: min(720px, calc(100vw - 32px));
+  max-height: 84dvh;
+  overflow-y: auto;
+}

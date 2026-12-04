@@ -1,5 +1,6 @@
 import type { PluginManifestSummary } from "clawhub-schema";
 import { Fragment, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { CatalogPreviewContent } from "./CatalogPreviewContent";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { PluginSkillPreview } from "./PluginSkillPreview";
 import { Dialog, DialogTrigger } from "./ui/dialog";
@@ -109,7 +110,8 @@ const iconPaths = {
   book: "M12 5v16M16 13h2M16 9h2 M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z M6 13h2M6 9h2",
   wrench:
     "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z",
-  plug: "M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z",
+  serverRack:
+    "M5 3.5h14a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2ZM5 13.5h14a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2ZM6.5 7h.7m-.7 10h.7",
   right: "M9 18l6-6-6-6",
   up: "m18 15-6-6-6 6",
   down: "M6 9l6 6 6-6",
@@ -227,27 +229,31 @@ function McpRow({ server }: { server: McpServer }) {
     ["Requested permissions", server.scope],
   ].filter(([, value]) => value);
   return (
-    <details className="catalog-disclosure">
-      <summary className="catalog-row">
-        <RowContent path={iconPaths.plug} name={server.name} chevron />
-      </summary>
-      <div className="catalog-server-details">
-        {fields.length ? (
-          <dl>
-            {fields.map(([label, value]) => (
-              <Fragment key={label}>
-                <dt>{label}</dt>
-                <dd>{value}</dd>
-              </Fragment>
-            ))}
-          </dl>
-        ) : null}
-        {server.setup ? <p>{server.setup}</p> : null}
-        {!fields.length && !server.setup ? (
-          <p>Connection details are not included in this plugin’s catalog metadata.</p>
-        ) : null}
-      </div>
-    </details>
+    <Dialog>
+      <DialogTrigger asChild>
+        <button type="button" className="catalog-row">
+          <RowContent path={iconPaths.serverRack} name={server.name} chevron />
+        </button>
+      </DialogTrigger>
+      <CatalogPreviewContent title={server.name} icon={<Glyph path={iconPaths.serverRack} />}>
+        <div className="catalog-server-details">
+          {fields.length ? (
+            <dl>
+              {fields.map(([label, value]) => (
+                <Fragment key={label}>
+                  <dt>{label}</dt>
+                  <dd>{value}</dd>
+                </Fragment>
+              ))}
+            </dl>
+          ) : null}
+          {server.setup ? <p>{server.setup}</p> : null}
+          {!fields.length && !server.setup ? (
+            <p>Connection details are not included in this plugin’s catalog metadata.</p>
+          ) : null}
+        </div>
+      </CatalogPreviewContent>
+    </Dialog>
   );
 }
 

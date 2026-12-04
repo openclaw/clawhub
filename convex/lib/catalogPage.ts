@@ -45,6 +45,7 @@ type CatalogSourceState<T> = {
   page: CatalogPageResult<T> | null;
   pageCursor: string | null;
   index: number;
+  pagesRead: number;
 };
 
 export const PLUGIN_CATALOG_CURSOR_PREFIX = "pkgplugins:";
@@ -59,6 +60,7 @@ export function initCatalogSource<T>(state: CatalogSourceCursorState): CatalogSo
     page: null,
     pageCursor: state.cursor,
     index: state.offset,
+    pagesRead: 0,
   };
 }
 
@@ -80,14 +82,21 @@ export function finalizeCatalogSource<T>(source: CatalogSourceState<T>): Catalog
   };
 }
 
+// A sparse source may need more than one HTTP action to find its next head.
+// Never emit the other source's head until we know it ranks first.
+const MORE_SOURCE_READS_NEEDED = Symbol("more-source-reads-needed");
+
 async function ensureCatalogSourcePage<T>(
   source: CatalogSourceState<T>,
   pageSize: number,
+  maxPages: number,
   fetchPage: (cursor: string | null, pageSize: number) => Promise<CatalogPageResult<T>>,
 ) {
   while (true) {
     if (!source.page) {
       if (source.state.done && source.state.offset === 0) return null;
+      if (source.pagesRead >= maxPages) return MORE_SOURCE_READS_NEEDED;
+      source.pagesRead += 1;
       const effectivePageSize = source.state.pageSize ?? pageSize;
       source.pageCursor = source.state.cursor;
       source.page = await fetchPage(source.pageCursor, effectivePageSize);
@@ -120,18 +129,23 @@ export async function mergeCatalogSources<T>({
   right,
   limit,
   compare,
+  maxPagesPerSource = Infinity,
 }: {
   left: CatalogSourceReader<T> | null;
   right: CatalogSourceReader<T> | null;
   limit: number;
   compare: (a: T, b: T) => number;
+  maxPagesPerSource?: number;
 }): Promise<T[]> {
   const items: T[] = [];
   while (items.length < limit) {
     const [leftItem, rightItem] = await Promise.all([
-      left ? ensureCatalogSourcePage(left.source, limit, left.fetchPage) : null,
-      right ? ensureCatalogSourcePage(right.source, limit, right.fetchPage) : null,
+      left ? ensureCatalogSourcePage(left.source, limit, maxPagesPerSource, left.fetchPage) : null,
+      right
+        ? ensureCatalogSourcePage(right.source, limit, maxPagesPerSource, right.fetchPage)
+        : null,
     ]);
+    if (leftItem === MORE_SOURCE_READS_NEEDED || rightItem === MORE_SOURCE_READS_NEEDED) break;
     if (!leftItem && !rightItem) break;
     if (!rightItem || (leftItem && compare(leftItem, rightItem) <= 0)) {
       items.push(leftItem!);
@@ -179,6 +193,9 @@ export function compareCatalogItemsForSort(
 }
 
 export type CatalogSearchEntry = {
+  // Internal merge signal: organization badges are display/filter metadata,
+  // not a package endorsement. HTTP/public search strips this field.
+  rankingOfficial?: boolean;
   score: number;
   rankTier?: number;
   package: CatalogListItem;
@@ -188,19 +205,20 @@ export function compareCatalogSearchEntries(a: CatalogSearchEntry, b: CatalogSea
   return (
     Number(
       isCuratedSearchResult({
-        isOfficial: b.package.isOfficial,
+        isOfficial: b.rankingOfficial ?? b.package.isOfficial,
         featured: typeof b.package.featuredAt === "number",
       }),
     ) -
       Number(
         isCuratedSearchResult({
-          isOfficial: a.package.isOfficial,
+          isOfficial: a.rankingOfficial ?? a.package.isOfficial,
           featured: typeof a.package.featuredAt === "number",
         }),
       ) ||
     (a.rankTier ?? Number.POSITIVE_INFINITY) - (b.rankTier ?? Number.POSITIVE_INFINITY) ||
     b.score - a.score ||
-    Number(b.package.isOfficial) - Number(a.package.isOfficial) ||
+    Number(b.rankingOfficial ?? b.package.isOfficial) -
+      Number(a.rankingOfficial ?? a.package.isOfficial) ||
     compareCatalogItems(a.package, b.package)
   );
 }

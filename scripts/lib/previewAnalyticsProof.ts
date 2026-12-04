@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chromium, type Route } from "@playwright/test";
+import { type BrowserContext, chromium, type Route } from "@playwright/test";
 import { ANALYTICS_POLICY_VERSION, GOOGLE_ANALYTICS_ENABLED } from "../../src/lib/analyticsConsent";
 import { DEPLOYMENT_METADATA_PATH, parseDeploymentMetadata } from "./frontendBuildMetadata";
 
@@ -221,17 +221,18 @@ export async function provePreviewAnalytics(
   }
 
   const browser = await chromium.launch({ headless: true });
-  const context = await browser.newContext({ serviceWorkers: "block" });
+  let context: BrowserContext | undefined;
   const google: Array<{ host: string; path: string }> = [];
   const errors: string[] = [];
-  evidence.browser_error_codes = errors;
-  evidence.google_attempts = google;
   const routeFailures: PreviewRouteFailure[] = [];
-  evidence.browser_route_failures = routeFailures;
   let googleCookieNames: string[] = [];
   const pendingRoutes = new Set<Promise<void>>();
   let servedAsset: { path: string; sha256: string } | undefined;
   try {
+    context = await browser.newContext({ serviceWorkers: "block" });
+    evidence.browser_error_codes = errors;
+    evidence.google_attempts = google;
+    evidence.browser_route_failures = routeFailures;
     await context.addInitScript(
       ({ origin, key, version }) => {
         if (location.origin !== origin) return;
@@ -325,8 +326,11 @@ export async function provePreviewAnalytics(
     throw safePreviewFailure(error, "BROWSER_PROBE_FAILED");
   } finally {
     try {
-      await context.close();
-      await browser.close();
+      try {
+        await context?.close();
+      } finally {
+        await browser.close();
+      }
     } catch {
       throw new PreviewProofFailure("BROWSER_CLEANUP_FAILED");
     }

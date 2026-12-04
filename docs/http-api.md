@@ -829,10 +829,14 @@ Query params:
   metadata and links, but do not appear in the active browse list.
 - `curated` (optional): `true` requires `category` and `sort=downloads`, and cannot
   be combined with `featured` or `officialFirst`. Eligible canonical package pins
-  come first, then remaining plugins by downloads descending and canonical name
-  ascending, consistently across pages and both plugin families. Category browse
+  come first in configured order, then unpinned official plugins, then community
+  plugins. Each unpinned tier sorts by downloads descending and canonical name
+  ascending, consistently across pages and both plugin families, before the page
+  limit. Official status uses the public catalog classification, including current
+  official organization badges. Pins appear once even when official. Category browse
   started without an overview `previewCursor` retains all listing languages. The
   response includes category metadata with optional ordered `pinnedPackages`.
+  Follow a non-null `nextCursor` even when a bounded scan returns an empty page.
 
 Legacy v1 filter aliases remain accepted on read endpoints:
 
@@ -857,11 +861,15 @@ Legacy aliases are not accepted as stored or author-declared category values.
 Returns the bounded data needed to render the plugin marketplace home page in
 one cacheable request: the canonical category metadata plus the union of the
 top eight Featured, Trending, and curated plugins for each category. Category
-shelves resolve eligible canonical pins before the eight-card limit, then sort
-by downloads descending and canonical package name ascending. Models pin only
+shelves resolve eligible canonical pins in configured order, then unpinned official
+plugins, then community plugins, before the eight-card limit. Each unpinned tier
+sorts by downloads descending and canonical package name ascending. Models pin only
 OpenAI, Anthropic, and Google. Other is omitted from homepage sections. Homepage
 discovery applies English-listing eligibility before filling its limits; complete
 category browse, search, and direct lookup retain all listing languages.
+Each category shelf may use up to four bounded selection queries. A sparse shelf
+can return fewer than eight cards at that limit. Its preview cursor, when requested,
+continues the selection without delaying other shelves.
 Items may include `featured` and `trending` markers.
 Marked items also include their zero-based `featuredRank` or `trendingRank`, so
 clients preserve each shelf's independent order after deduplicating metadata.
@@ -871,8 +879,12 @@ Request `?previewCursors=true` to include an opaque `previewCursor` on each
 category whose English shelf may have more results. Pass it as `cursor` to
 `GET /api/v1/plugins?curated=true&category=<slug>&sort=downloads&limit=100`.
 Follow any returned `nextCursor` to stay in the same public, English-only order;
-a continuation can be empty if no further eligible packages remain. Omit the
+a bounded scan can return an empty page before reaching further eligible packages.
+Stop when `nextCursor` is null. Omit the
 cursor to start a complete, multilingual category browse instead.
+
+Featured, Trending, and search ordering are unchanged. Cursors issued before the
+tiered ordering continue their original download/name tail without restarting.
 
 The response is public and carries shared-cache headers.
 
@@ -984,7 +996,7 @@ Plugin-only search across code-plugin and bundle-plugin packages.
 
 Query params:
 
-- `q` (required): query string
+- `q` (optional): query string. Omitting it returns empty `results` and `connections`.
 - `limit` (optional): integer (1-100)
 - `isOfficial` (optional): `true` or `false`
 - `category` (optional): plugin category filter. Use the 22 active values from
@@ -997,7 +1009,14 @@ Notes:
   accepted.
 - Category filtering is a real API filter backed by plugin category digest
   rows, not a search-query rewrite.
-- Results are returned in relevance order and do not currently paginate.
+- `results` contains matching plugins in relevance order and does not paginate.
+- `connections` is separate from plugin results and their filters. An exact app name or
+  reviewed alias (for example, `gmail` or `gcal`), ignoring request words like `install`
+  and `plugin`, can return one app (`slug`, `name`, optional HTTPS `iconUrl`) and its
+  official `connectors` (`id`, `name`, `packageName`, vendor-specific `appId`).
+  An official plugin match does not hide the app connection.
+- `connectionsIncomplete: true` means a catalog or connector package lookup failed or
+  timed out; an empty `connections` array is then **not** evidence of no connection.
 - Browser UI sort controls for plugin search reorder the loaded relevance results,
   matching the current `/skills` browse behavior.
 
@@ -1766,13 +1785,13 @@ Validation highlights:
   [Template packages](./templates.md) for the full manifest contract.
 - Code plugins require `openclaw.plugin.json` with their native `id`. ClawPack
   `.tgz` uploads must contain it at `package/openclaw.plugin.json`.
-- Bundle plugins require exactly one of `.codex-plugin/plugin.json`,
-  `.claude-plugin/plugin.json`, or `.cursor-plugin/plugin.json`, with a non-empty
-  `name`. Their runtime identity is OpenClaw's lowercase, hyphen-normalized name,
+- Bundle plugins require at least one supported host manifest. When several are present,
+  ClawHub selects `.codex-plugin/plugin.json`, then `.cursor-plugin/plugin.json`, then
+  `.claude-plugin/plugin.json`, matching OpenClaw. The selected manifest must have a non-empty
+  `name`. Its runtime identity is OpenClaw's lowercase, hyphen-normalized name,
   never a native envelope, upload hint, or temporary directory name. Path-like,
   control-character, or unidentifiable names are rejected. A supplied bundle
-  `format` or `id` must match the selected manifest. Multiple bundle markers and
-  unknown formats are rejected. Native package entrypoints require `code-plugin`.
+  `format` or `id` must match the selected manifest. Unknown formats are rejected. Native package entrypoints require `code-plugin`.
 - Plugin metadata files are bounded to 256 KiB and must be UTF-8 JSON objects.
   Selecting a manifest does not remove any files from security inspection.
 - Code plugins require `package.json`, source repo metadata, source commit

@@ -7,6 +7,7 @@ import type { Doc, Id } from "../../convex/_generated/dataModel";
 import { SkillDetailPage } from "../components/SkillDetailPage";
 import type { SkillPageInitialData } from "../lib/skillPage";
 import { deferred } from "./helpers/deferred";
+import { expectHeaderInstall, openInstallCommand } from "./helpers/headerInstall";
 
 const navigateMock = vi.fn();
 const routerInvalidateMock = vi.fn();
@@ -1134,7 +1135,7 @@ describe("SkillDetailPage", () => {
     expect(history.queryByRole("heading", { name: "Related skills" })).toBeNull();
   });
 
-  it("offers owner-qualified CLI and Desktop choices in the sidebar and links the verdict to the audit", async () => {
+  it("offers owner-qualified install choices in the header and links the sidebar verdict to the audit", async () => {
     useQueryMock.mockImplementation((_fn: unknown, args: unknown) => {
       if (args === "skip") return undefined;
       return undefined;
@@ -1182,24 +1183,21 @@ describe("SkillDetailPage", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     const sidebar = within(screen.getByRole("complementary"));
     const sidebarMetadata = sidebar.getByRole("group", { name: "Skill metadata" });
-    const installCard = sidebar.getByRole("article", { name: "Install" });
-    const install = within(installCard);
-    expect(install.getByRole("button", { name: "CLI" }).getAttribute("aria-pressed")).toBe("true");
-    expect(installCard.querySelector("pre code")?.textContent).toBe(
+    const trigger = expectHeaderInstall("openclaw://skills/install?name=%40steipete%2Fweather");
+    expect(screen.queryByRole("button", { name: "npx skills" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Prompt" })).toBeNull();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const item = openInstallCommand(trigger);
+    expect(item.querySelector("code")?.textContent).toBe(
       "openclaw skills install @steipete/weather",
     );
-    expect(install.getByRole("button", { name: "Copy OpenClaw CLI command" })).toBeTruthy();
-    expect(install.queryByRole("link", { name: "Install in OpenClaw" })).toBeNull();
-    expect(install.queryByRole("button", { name: "npx skills" })).toBeNull();
-    expect(install.queryByRole("button", { name: "Prompt" })).toBeNull();
-    fireEvent.click(install.getByRole("button", { name: "Desktop" }));
-    expect(install.getByRole("button", { name: "Desktop" }).getAttribute("aria-pressed")).toBe(
-      "true",
+    fireEvent.click(item);
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(
+        "openclaw skills install @steipete/weather",
+      ),
     );
-    expect(install.getByRole("link", { name: "Install in OpenClaw" }).getAttribute("href")).toBe(
-      "openclaw://skills/install?name=%40steipete%2Fweather",
-    );
-    expect(install.queryByRole("button", { name: "Copy OpenClaw CLI command" })).toBeNull();
     expect(screen.queryByText("npx clawhub@latest install @steipete/weather")).toBeNull();
     expect(screen.queryByRole("tab", { name: "ClawHub" })).toBeNull();
     expect(screen.queryByText(/After install, inspect the skill metadata/i)).toBeNull();
@@ -1416,7 +1414,9 @@ describe("SkillDetailPage", () => {
     expect(screen.getByText("Pending publication")).toBeTruthy();
     expect(screen.getByText(/not yet public or installable/i)).toBeTruthy();
     expect(screen.queryByRole("article", { name: "Install" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /^(?:Add|Install|Desktop)$/i })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /^(?:Add|Install|Desktop|More install options)$/i }),
+    ).toBeNull();
     expect(screen.queryByRole("link", { name: "Install in OpenClaw" })).toBeNull();
     expect(screen.queryByText("Skill hidden")).toBeNull();
     const preview = within(screen.getByRole("tabpanel", { name: "SKILL.md" }));

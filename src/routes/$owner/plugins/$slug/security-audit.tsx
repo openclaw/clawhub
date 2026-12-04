@@ -28,7 +28,11 @@ async function loadPublisherPluginSecurityAudit(
   const scopedData = await loadPluginSecurityAudit(scopedName, version);
   if (scopedData.detail.package) return scopedData;
 
-  const unscopedData = await loadPluginSecurityAudit(params.slug, version);
+  const unscopedData = await loadPluginSecurityAudit(
+    params.slug,
+    version,
+    params.owner === "openclaw" ? undefined : [params.slug],
+  );
   if (unscopedData.detail.package?.name && unscopedData.detail.owner?.handle === params.owner) {
     return unscopedData;
   }

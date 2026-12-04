@@ -18,6 +18,7 @@ export function CatalogDetailLayout(props: {
   icon: ReactNode;
   title: ReactNode;
   publisher?: ReactNode;
+  headerAction?: ReactNode;
   summary?: ReactNode;
   sidebar: ReactNode;
   children: ReactNode;
@@ -40,6 +41,9 @@ export function CatalogDetailLayout(props: {
           </div>
           {props.publisher && <div className="catalog-detail__publisher">{props.publisher}</div>}
         </div>
+        {props.headerAction && (
+          <div className="catalog-detail__header-action">{props.headerAction}</div>
+        )}
       </header>
       <div
         className={cn(
@@ -78,9 +82,17 @@ export function CatalogDetailBreadcrumb({
   );
 }
 
-export function CatalogDetailFact({ label, children }: { label: ReactNode; children: ReactNode }) {
+export function CatalogDetailFact({
+  label,
+  children,
+  wide = false,
+}: {
+  label: ReactNode;
+  children: ReactNode;
+  wide?: boolean;
+}) {
   return (
-    <dl className="catalog-detail__fact">
+    <dl className={cn("catalog-detail__fact", wide && "catalog-detail__fact--wide")}>
       <dt>{label}</dt>
       <dd>{children}</dd>
     </dl>

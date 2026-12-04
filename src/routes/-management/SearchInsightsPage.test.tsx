@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SearchInsightReport } from "../../../convex/lib/searchInsights";
 import { SearchInsightsPage } from "./SearchInsightsPage";
@@ -76,6 +76,64 @@ const report: SearchInsightReport = {
 };
 
 describe("SearchInsightsPage", () => {
+  it("distinguishes older demand from new searches when the previous week is empty", async () => {
+    const quiet = {
+      artifactKind: "plugin",
+      scope: "catalog",
+      query: "archive sync",
+      searchUrl: "/plugins?q=archive+sync",
+      searches7d: 0,
+      searchesPrevious7d: 0,
+      searches30d: 5,
+      change7d: 0,
+      changePercent: null,
+      sources7d: { "clawhub-web": 0, "openclaw-control-ui": 0 },
+      officialGaps7d: 0,
+      officialGaps30d: 0,
+      zeroResults7d: 0,
+      classification: null,
+      companyOpportunity: false,
+      currentResults: [],
+      featuredCandidate: null,
+    } satisfies SearchInsightReport["rows"][number];
+    const fresh = {
+      ...quiet,
+      query: "atlas",
+      searchUrl: "/plugins?q=atlas",
+      searches7d: 4,
+      searches30d: 4,
+      change7d: 4,
+      sources7d: { "clawhub-web": 4, "openclaw-control-ui": 0 },
+    };
+    getReport.mockImplementation(({ window }) => ({
+      ...report,
+      window: { ...report.window, days: window },
+      totalQueries: window === 30 ? 2 : 1,
+      totalSearches7d: 4,
+      sources7d: fresh.sources7d,
+      rows: window === 30 ? [quiet, fresh] : [fresh],
+    }));
+    render(<SearchInsightsPage />);
+    await screen.findByRole("link", { name: "atlas" });
+    fireEvent.change(screen.getByRole("combobox", { name: "Search evidence period" }), {
+      target: { value: "30" },
+    });
+
+    const olderRow = await screen.findByRole("row", { name: /archive sync/ });
+    expect(within(olderRow).getByText("No change vs previous 7d")).toBeTruthy();
+    const newRow = screen.getByRole("row", { name: /atlas/ });
+    expect(within(newRow).getByText("New vs previous 7d")).toBeTruthy();
+  });
+
+  it("puts the search demand table in a named keyboard scroll region", async () => {
+    getReport.mockResolvedValue(report);
+    render(<SearchInsightsPage />);
+
+    const region = await screen.findByRole("region", { name: "Search demand results" });
+    expect(region.tabIndex).toBe(0);
+    expect(within(region).getByRole("table")).toBeTruthy();
+  });
+
   it("shows adoption candidates with no search demand and clears them when a catalog load fails", async () => {
     getReport.mockResolvedValue({ ...report, totalSearches7d: 0 });
     getRecommendations
@@ -157,9 +215,12 @@ describe("SearchInsightsPage", () => {
     expect(screen.getByText(/metered ClawHub downloads \/ 30 days/)).toBeTruthy();
     expect(screen.getByText(/1 ready of 16 plugins/)).toBeTruthy();
     expect(screen.getByText(/7 open telemetry places. We do not pad/)).toBeTruthy();
-    expect(screen.getByText(/Slot 9 · Metered ClawHub downloads/)).toBeTruthy();
+    expect(screen.getByText("Slot 9").closest("small")?.textContent).toBe(
+      "Slot 9 · Metered ClawHub downloads",
+    );
     expect(screen.getByText(/do not establish demand for an individual artifact/)).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Search demand results" })).toBeNull();
     fireEvent.change(screen.getByRole("combobox", { name: "Catalog" }), {
       target: { value: "skill" },
     });
@@ -188,14 +249,163 @@ describe("SearchInsightsPage", () => {
     expect(screen.queryByText("33")).toBeNull();
     expect(screen.queryByText("searches in 7 days")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    const retry = screen.getByRole("button", { name: "Retry loading report" });
+    fireEvent.click(retry);
     await screen.findByRole("table");
-    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByText("33")).toBeNull();
     expect(screen.getAllByText("7")).toHaveLength(2);
     expect(getReport.mock.lastCall?.[0].source).toBe("openclaw-control-ui");
+    expect(getResult.mock.calls.map(([args]) => args.reportId)).toEqual([
+      "report-1",
+      "report-2",
+      "report-2",
+    ]);
+    expect(startReport).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(startReport.mock.lastCall?.[0].refreshOf).toBe("report-2"));
+  });
+
+  it("clears the load failure when a status update reads the same ready report again", async () => {
+    const start = startReport.getMockImplementation()!;
+    startReport.mockImplementationOnce(async (input) => ({
+      ...(await start(input)),
+      status: "running",
+    }));
+    getReport.mockRejectedValueOnce(new Error("Result unavailable")).mockResolvedValue(report);
+    const page = render(<SearchInsightsPage />);
+    await screen.findByRole("button", { name: "Retry loading report" });
+    const ready = statuses.get("report-1")!;
+    // A fresh status subscription can briefly fall back to the original admission status.
+    statuses.delete("report-1");
+    page.rerender(<SearchInsightsPage />);
+    statuses.set("report-1", ready);
+    page.rerender(<SearchInsightsPage />);
+    await screen.findByRole("table");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(startReport).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps recovery busy after a failed second read of a displayed report", async () => {
+    const start = startReport.getMockImplementation()!;
+    startReport.mockImplementationOnce(async (input) => ({
+      ...(await start(input)),
+      status: "running",
+    }));
+    let finish = (_result: SearchInsightReport) => {};
+    getReport
+      .mockResolvedValueOnce(report)
+      .mockRejectedValueOnce(new Error("Read failed"))
+      .mockImplementationOnce(
+        () =>
+          new Promise<SearchInsightReport>((resolve) => {
+            finish = resolve;
+          }),
+      );
+    const page = render(<SearchInsightsPage />);
+    await screen.findByRole("table");
+    const ready = statuses.get("report-1")!;
+    statuses.delete("report-1");
+    page.rerender(<SearchInsightsPage />);
+    statuses.set("report-1", ready);
+    page.rerender(<SearchInsightsPage />);
+    const retry = await screen.findByRole("button", { name: "Retry loading report" });
+    retry.focus();
+    fireEvent.click(retry);
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(retry);
+    expect(screen.queryByRole("table")).toBeNull();
+    fireEvent.click(retry);
+    expect(startReport).toHaveBeenCalledTimes(1);
+    expect(getResult.mock.calls.map(([args]) => args.reportId)).toEqual([
+      "report-1",
+      "report-1",
+      "report-1",
+    ]);
+    await act(async () => finish({ ...report, totalSearches7d: 42 }));
+    expect(screen.getByText("42")).toBeTruthy();
+    expect(retry.hasAttribute("aria-disabled")).toBe(false);
+  });
+
+  it("offers a new generation if the unread report expires before retry", async () => {
+    getReport.mockRejectedValueOnce(new Error("Result unavailable")).mockResolvedValue(report);
+    const page = render(<SearchInsightsPage />);
+    await screen.findByRole("button", { name: "Retry loading report" });
+    statuses.set("report-1", { ...statuses.get("report-1"), status: "expired" });
+    page.rerender(<SearchInsightsPage />);
+    expect(screen.getByRole("alert").textContent).toContain("expired");
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByRole("table");
+    expect(startReport.mock.lastCall?.[0].refreshOf).toBe("report-1");
+  });
+
+  it("keeps Refresh focused and inert until the new report is loaded", async () => {
+    getReport.mockResolvedValue(report);
+    const page = render(<SearchInsightsPage />);
+    await screen.findByText("33");
+
+    let admit = () => {};
+    const admission = new Promise<void>((resolve) => {
+      admit = resolve;
+    });
+    const start = startReport.getMockImplementation()!;
+    startReport.mockImplementationOnce(async (input) => {
+      await admission;
+      const job = await start(input);
+      const queued = { ...job, status: "pending", completedAt: null };
+      statuses.set(job.reportId, queued);
+      return queued;
+    });
+    let finish = (_value: SearchInsightReport) => {};
+    getReport.mockReturnValueOnce(
+      new Promise<SearchInsightReport>((resolve) => {
+        finish = resolve;
+      }),
+    );
+
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    const progress = screen.getByRole("status", { name: "Report progress" });
+    refresh.focus();
+    fireEvent.click(refresh);
+    expect(startReport).toHaveBeenCalledTimes(2);
+    expect(startReport.mock.lastCall?.[0].refreshOf).toBe("report-1");
+    const expectBusy = (message: string) => {
+      expect(screen.getByRole("status", { name: "Report progress" })).toBe(progress);
+      expect(progress.textContent).toBe(message);
+      expect(document.activeElement).toBe(refresh);
+      expect(refresh.hasAttribute("disabled")).toBe(false);
+      expect(refresh.getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(refresh);
+      expect(startReport).toHaveBeenCalledTimes(2);
+    };
+    expectBusy("Waiting to generate the report…");
+    await act(async () => admit());
+    expectBusy("Waiting to generate the report…");
+
+    statuses.set("report-2", { ...statuses.get("report-2"), status: "running" });
+    page.rerender(<SearchInsightsPage />);
+    expectBusy("Analyzing search demand…");
+
+    statuses.set("report-2", {
+      ...statuses.get("report-2"),
+      status: "ready",
+      completedAt: report.generatedAt,
+    });
+    page.rerender(<SearchInsightsPage />);
+    expectBusy("Checking current eligibility…");
+    await act(async () => finish({ ...report, totalSearches7d: 9 }));
+
+    expect(screen.getByText("9")).toBeTruthy();
+    expect(progress.textContent).toBe("");
+    expect(refresh.hasAttribute("aria-disabled")).toBe(false);
+    expect(document.activeElement).toBe(refresh);
+
+    fireEvent.click(refresh);
+    await screen.findByText("33");
+    expect(startReport).toHaveBeenCalledTimes(3);
     expect(startReport.mock.lastCall?.[0].refreshOf).toBe("report-2");
   });
+
   it("shows queued and running analysis, then loads the completed report without mixing older filters", async () => {
     let finishOld: (value: SearchInsightReport) => void = () => {};
     getReport
@@ -277,11 +487,15 @@ describe("SearchInsightsPage", () => {
     getReport.mockResolvedValue(report);
     render(<SearchInsightsPage />);
     await screen.findByRole("table");
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    refresh.focus();
     startReport.mockRejectedValueOnce(new Error("report_not_found"));
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(refresh);
     await screen.findByRole("alert");
     expect(startReport.mock.lastCall?.[0].refreshOf).toBe("report-1");
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(document.activeElement).toBe(refresh);
+    expect(refresh.hasAttribute("aria-disabled")).toBe(false);
+    fireEvent.click(refresh);
     await screen.findByRole("table");
     expect(startReport.mock.lastCall?.[0].refreshOf).toBeUndefined();
     expect(screen.queryByRole("alert")).toBeNull();

@@ -211,7 +211,7 @@ describe("manual plugin search attribution", () => {
       ).toHaveLength(1),
     );
     await waitFor(() => expect(router.state.isLoading).toBe(false));
-    const page = screen.getByPlaceholderText("Search skills, plugins, and creators...");
+    const page = screen.getByPlaceholderText("Search skills, plugins, templates, and creators...");
     fireEvent.submit(page.closest("form")!);
     await act(async () => {
       await router.invalidate();
@@ -370,7 +370,7 @@ describe("manual plugin search attribution", () => {
     await openGlobalSearch("/search?q=shared&type=plugins");
     await waitFor(() => expect(requests).toHaveLength(1));
     expect(requests[0].searchParams.has("searchSource")).toBe(false);
-    const input = screen.getByPlaceholderText("Search skills, plugins, and creators...");
+    const input = screen.getByPlaceholderText("Search skills, plugins, templates, and creators...");
     fireEvent.change(input, { target: { value: "notion" } });
     expect(requests).toHaveLength(1);
     fireEvent.submit(input.closest("form")!);
@@ -390,7 +390,9 @@ describe("manual plugin search attribution", () => {
     await waitFor(() => expect(requests).toHaveLength(1));
     await waitFor(() => expect(router.state.isLoading).toBe(false));
 
-    const pageInput = screen.getByPlaceholderText("Search skills, plugins, and creators...");
+    const pageInput = screen.getByPlaceholderText(
+      "Search skills, plugins, templates, and creators...",
+    );
     fireEvent.submit(pageInput.closest("form")!);
     await waitFor(() => expect(requests).toHaveLength(2));
     expect(requests.filter((url) => url.searchParams.has("searchSource"))).toHaveLength(1);
@@ -405,7 +407,9 @@ describe("manual plugin search attribution", () => {
     const router = await openGlobalSearch();
     fireEvent.change(await screen.findByRole("combobox"), { target: { value: "notion" } });
     fireEvent.click(await screen.findByText('See plugin results for "notion"'));
-    const input = await screen.findByPlaceholderText("Search skills, plugins, and creators...");
+    const input = await screen.findByPlaceholderText(
+      "Search skills, plugins, templates, and creators...",
+    );
     await waitFor(() => expect(router.state.isLoading).toBe(false));
     await waitFor(() => expect(requests).toHaveLength(2));
     fireEvent.submit(input.closest("form")!);
@@ -421,7 +425,7 @@ describe("manual plugin search attribution", () => {
         ? Promise.resolve(new Response("Unavailable", { status: 503 }))
         : responseFor(input, init),
     );
-    const input = screen.getByPlaceholderText("Search skills, plugins, and creators...");
+    const input = screen.getByPlaceholderText("Search skills, plugins, templates, and creators...");
     fireEvent.change(input, { target: { value: "notion" } });
     fireEvent.submit(input.closest("form")!);
     expect(await screen.findByText("Unable to search skills")).toBeTruthy();
@@ -431,7 +435,7 @@ describe("manual plugin search attribution", () => {
   it("excludes the hidden pagination probe and later pages from manual demand", async () => {
     pluginResults = makePluginResults(26);
     await openGlobalSearch();
-    const input = screen.getByPlaceholderText("Search skills, plugins, and creators...");
+    const input = screen.getByPlaceholderText("Search skills, plugins, templates, and creators...");
     fireEvent.change(input, { target: { value: "notion" } });
     fireEvent.submit(input.closest("form")!);
     await screen.findByRole("button", { name: "Load more" });
@@ -468,7 +472,9 @@ describe("manual plugin search attribution", () => {
         return probe;
       });
       await openGlobalSearch();
-      const input = screen.getByPlaceholderText("Search skills, plugins, and creators...");
+      const input = screen.getByPlaceholderText(
+        "Search skills, plugins, templates, and creators...",
+      );
       fireEvent.change(input, { target: { value: "notion" } });
       fireEvent.submit(input.closest("form")!);
 
@@ -534,7 +540,7 @@ describe("manual plugin search attribution", () => {
   it("shows failed plugin searches instead of presenting an official gap as an empty result", async () => {
     await openGlobalSearch();
     vi.mocked(fetch).mockResolvedValue(new Response("Search unavailable", { status: 503 }));
-    const input = screen.getByPlaceholderText("Search skills, plugins, and creators...");
+    const input = screen.getByPlaceholderText("Search skills, plugins, templates, and creators...");
     fireEvent.change(input, { target: { value: "notion" } });
     fireEvent.submit(input.closest("form")!);
     expect(await screen.findByText(/Unable to search plugins/)).toBeTruthy();
@@ -545,6 +551,6 @@ describe("manual plugin search attribution", () => {
     vi.mocked(fetch).mockResolvedValue(new Response("Search unavailable", { status: 503 }));
     fireEvent.change(await screen.findByRole("combobox"), { target: { value: "notion" } });
     expect(await screen.findByText(/Unable to search plugins/)).toBeTruthy();
-    expect(screen.queryByText(/No skills, plugins, or creators found/)).toBeNull();
+    expect(screen.queryByText(/No skills, plugins, templates, or creators found/)).toBeNull();
   });
 });

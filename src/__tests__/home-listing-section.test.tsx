@@ -152,6 +152,20 @@ describe("HomeListingSection", () => {
     });
   });
 
+  it.each([
+    { isOfficial: false, ownerOfficial: true, expected: true },
+    { isOfficial: true, ownerOfficial: false, expected: true },
+    { isOfficial: false, ownerOfficial: false, expected: false },
+  ])(
+    "badges Featured packages independently of curation: %j",
+    ({ isOfficial, ownerOfficial, expected }) => {
+      const item = { ...featuredPlugin, isOfficial, ownerOfficial, featuredAt: 100 };
+      render(<HomeListingSection initialListing={initialPluginListing({ items: [item] })} />);
+      const row = screen.getByRole("link", { name: /Demo Plugin/ });
+      expect(Boolean(row.querySelector('[aria-label="Official"]'))).toBe(expected);
+    },
+  );
+
   it("labels a featured publisher fallback, preserves plugin artwork, and stops after errors", () => {
     const plugin = {
       ...featuredPlugin,
@@ -865,7 +879,7 @@ describe("HomeListingSection", () => {
     });
   });
 
-  it("renders an initial Skills New listing without refetching on mount", async () => {
+  it("shows an Official publisher on an initial Skills New listing without refetching on mount", async () => {
     render(
       <HomeListingSection
         initialListing={{
@@ -889,6 +903,14 @@ describe("HomeListingSection", () => {
                 },
               } as never,
               ownerHandle: "builder",
+              owner: {
+                _id: "publishers:builder" as never,
+                _creationTime: 1,
+                kind: "org",
+                handle: "builder",
+                displayName: "Builder",
+                official: true,
+              },
             },
           ],
           hasMore: true,
@@ -897,6 +919,7 @@ describe("HomeListingSection", () => {
     );
 
     expect(screen.getByText("Initial Skill")).toBeTruthy();
+    expect(screen.getByLabelText("Official")).toBeTruthy();
     expect(document.querySelector(".home-v2-listing-row-icon")).toBeNull();
     expect(document.querySelector(".marketplace-icon-skill")).toBeNull();
     expect(screen.getByRole("button", { name: "Load more" })).toBeTruthy();
