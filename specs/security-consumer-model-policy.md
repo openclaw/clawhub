@@ -94,12 +94,18 @@ real-adapter tests as that ClawScan revision's runtime image:
 - The source pins are read from the reviewed ClawScan Dockerfile and checked as
   full commit IDs, so host/image implementations cannot silently drift. Patch
   applicability and the real installed adapter tests are mandatory install gates.
-- The maintained resolver is pinned to uv 0.13.5. Pytest 9.0.2 is test-only; its
+- The maintained resolver is pinned to uv 0.13.5. Pytest is test-only; its
   complete dependency set is pinned with wheel hashes in scanner-specific
-  `*-test-requirements.txt` files. These preserve the observed host inventories:
-  AIG uses packaging 26.3 and Pygments 2.21.0; SkillSpector keeps packaging 26.2
+  `*-test-requirements.txt` files. Production host installs use pytest 9.0.3
+  (CVE-2025-71176 fix) with the observed transitive inventories: AIG uses
+  packaging 26.3 and Pygments 2.21.0; SkillSpector keeps packaging 26.2
   and Pygments 2.20.0 from its runtime lock. Test-tool installation must not
-  silently resolve newer dependencies before the adapter checks. Private installer
+  silently resolve newer dependencies before the adapter checks. The fixed-original
+  diagnostic contract (`judge-original-038-runtime.json`) keeps the qualified
+  pytest 9.0.2 sets: its private installer stages the frozen
+  `fixtures/judge-original-038-*-test-tools.txt` copies under the canonical lock
+  names. Do not rewrite that historical inventory to follow production locks.
+  Private installer
   copies must include the source verifier, runtime and test locks, and serialization
   probe from the same consumer checkout; original-runtime receipts include their
   hashes. Recovery-approved diagnostic consumer revisions remain frozen. Source
