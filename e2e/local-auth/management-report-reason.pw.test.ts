@@ -12,7 +12,13 @@ test("keeps the full report reason readable on a phone", async ({ page }, testIn
   const owner = "local";
   const slug = "local-agentic-risk-demo";
   const evidenceId = "1a473bc592e80d6f".repeat(18);
-  const reason = `The instructions point to an unexpected download: https://downloads.example.invalid/artifact?id=${evidenceId}`;
+  const reason = [
+    "The instructions point to an unexpected download.",
+    "",
+    "What I saw:",
+    "- The listing only mentions local files.",
+    `- Setup links to https://downloads.example.invalid/artifact?id=${evidenceId}`,
+  ].join("\n");
 
   await signInAsLocalPersona(page, "user");
   await page.goto(buildSkillDetailHref(owner, slug));
@@ -35,6 +41,8 @@ test("keeps the full report reason readable on a phone", async ({ page }, testIn
   await expect(page.getByRole("heading", { name: "Reported skills" })).toBeVisible();
   const reasonText = page.getByText(reason, { exact: true });
   await expect(reasonText).toBeVisible();
+  // Rendered text must retain authored breaks as well as wrap the long URL below.
+  expect(await reasonText.innerText()).toBe(reason);
   const card = page.locator(".management-item").filter({ has: reasonText });
   await expect(card.getByRole("link", { name: `Manage ${owner}/${slug}` })).toBeVisible();
   await expect(card.getByRole("button", { name: `Hide ${owner}/${slug}` })).toBeVisible();
