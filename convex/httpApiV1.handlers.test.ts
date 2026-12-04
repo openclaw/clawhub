@@ -604,8 +604,7 @@ function makeInstallResolverRunQuery({
   publicVisible?: boolean;
 }) {
   let slugQueryCount = 0;
-  return vi.fn(async (query: unknown, args: Record<string, unknown>) => {
-    void query;
+  return vi.fn(async (_query: unknown, args: Record<string, unknown>) => {
     if ("sourceId" in args) return source;
     if ("slug" in args) {
       slugQueryCount += 1;
