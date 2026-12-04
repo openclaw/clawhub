@@ -249,6 +249,28 @@ const completedSkillSpectorAccounting = z
         accounting.findings_after_filtering <= accounting.findings_before_filtering),
   );
 
+// SkillSpector's ledger counts missing referenced files as caveats, not gaps in
+// inspection of the submitted components. Check that distinction, not just the label.
+function completeSkillSpectorAccounting(accounting: Record<string, unknown>) {
+  if (accounting.status === "complete") return true;
+  return (
+    accounting.status === "complete_with_caveats" &&
+    accounting.scanned_components === accounting.total_components &&
+    accounting.fully_inspected_files === accounting.total_components &&
+    accounting.partially_inspected_files === 0 &&
+    accounting.entirely_uninspected_files === 0 &&
+    accounting.coverage_percent === 100 &&
+    Array.isArray(accounting.limitations) &&
+    accounting.limitations.length === 0 &&
+    Array.isArray(accounting.ledger_exceptions) &&
+    accounting.ledger_exceptions.length > 0 &&
+    accounting.ledger_exceptions.every((value) => {
+      const row = object(value);
+      return row?.reason_code === "reference_missing" && row.fatal === false;
+    })
+  );
+}
+
 // SkillSpector's findings exit (1) is not a process crash. Native ClawScan
 // retains "exit status 1" plus stderr even after validating a complete report.
 // Admit only explicit successful, complete findings evidence; never rewrite it.
@@ -263,7 +285,7 @@ function completedSkillSpectorFindings(scanner: Record<string, unknown>) {
     raw?.execution_successful === true &&
     completeness?.execution_successful === true &&
     completeness.is_complete === true &&
-    completeness.status === "complete" &&
+    completeSkillSpectorAccounting(completeness) &&
     completedSkillSpectorAccounting.safeParse(completeness).success &&
     Array.isArray(raw.issues) &&
     raw.issues.length > 0 &&

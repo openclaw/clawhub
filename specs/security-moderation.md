@@ -714,7 +714,10 @@ See also: [acceptable-usage.md](./acceptable-usage.md) for the marketplace polic
   retaining the native `exit status 1` diagnostic and stderr. Typed worker
   consumers accept that findings exit only with actual command/timing provenance,
   a nonempty usable findings report explicitly declaring successful execution,
-  and explicit successful, complete accounting. Unknown process errors, crash
+  and explicit successful, complete accounting. The native `complete_with_caveats`
+  status qualifies only with full component coverage, no limitations, and a
+  nonempty ledger of solely nonfatal missing-reference exceptions. Retain those
+  caveats in the original report; they are not missing execution. Unknown process errors, crash
   exits, unsuccessful/malformed evidence, missing required scanners and failed
   judges still fail closed. The original report and process diagnostics remain
   unchanged; the completed independent judge remains the risk authority, so

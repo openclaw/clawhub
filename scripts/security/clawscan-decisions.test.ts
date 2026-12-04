@@ -401,6 +401,16 @@ async function completedSkillFixture(verdict = "benign") {
   return artifact;
 }
 
+async function referenceCaveatFixture(verdict = "benign") {
+  const artifact = await completedSkillFixture(verdict);
+  Object.assign(artifact.scanners.skillspector.raw.analysis_completeness, {
+    status: "complete_with_caveats",
+    ledger_exceptions: [{ reason_code: "reference_missing", fatal: false, path: "SKILL.md" }],
+    limitations: [],
+  });
+  return artifact;
+}
+
 describe("Scanner-report-only Codex publication consumer", () => {
   it.each([false, true, "absent"] as const)(
     "passes only backend-verified publisher trust into both native judge lanes (trusted=%s)",
@@ -486,6 +496,54 @@ describe("Scanner-report-only Codex publication consumer", () => {
       ).toEqual(scanner.raw);
     },
   );
+
+  it.each(["benign", "suspicious", "malicious"])(
+    "preserves %s verdict and native complete-with-caveats findings on both worker paths",
+    async (verdict) => {
+      const artifact = await referenceCaveatFixture(verdict);
+      const raw = artifact.scanners.skillspector.raw;
+      const before = structuredClone(raw);
+      for (const rescan of [false, true]) {
+        const result = await runFixture(artifact, "skillVersion", false, rescan);
+        expect(result.analysis?.verdict).toBe(verdict);
+        if (!rescan)
+          expect(result.check.status).toBe(verdict === "malicious" ? "blocked" : "clean");
+      }
+      expect(
+        JSON.parse(validateClawScanArtifactForClawHubProfile(artifact).scannerReportsJson)
+          .skillspector,
+      ).toEqual(before);
+    },
+  );
+
+  it.each([
+    ["missing ledger", { ledger_exceptions: undefined }],
+    ["empty ledger", { ledger_exceptions: [] }],
+    ["unknown reason", { ledger_exceptions: [{ reason_code: "other", fatal: false }] }],
+    [
+      "mixed reasons",
+      {
+        ledger_exceptions: [
+          { reason_code: "reference_missing", fatal: false },
+          { reason_code: "read_error", fatal: false },
+        ],
+      },
+    ],
+    ["fatal exception", { ledger_exceptions: [{ reason_code: "reference_missing", fatal: true }] }],
+    ["missing limitations", { limitations: undefined }],
+    ["analyzer limitation", { limitations: ["fixture limitation"] }],
+    ["partially inspected file", { fully_inspected_files: 0, partially_inspected_files: 1 }],
+    ["entirely uninspected file", { fully_inspected_files: 0, entirely_uninspected_files: 1 }],
+    ["unscanned component", { scanned_components: 0 }],
+    ["incomplete coverage", { coverage_percent: 99 }],
+    ["unknown status", { status: "completed_with_caveats" }],
+  ] as const)("rejects a complete-with-caveats findings exit with %s", async (_, fields) => {
+    const artifact = await referenceCaveatFixture();
+    Object.assign(artifact.scanners.skillspector.raw.analysis_completeness, fields);
+    expect(() => validateClawScanArtifactForClawHubProfile(artifact)).toThrow(
+      "skillspector did not complete with execution provenance",
+    );
+  });
 
   it.each([
     "crash exit",
