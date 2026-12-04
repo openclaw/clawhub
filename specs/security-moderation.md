@@ -714,7 +714,24 @@ See also: [acceptable-usage.md](./acceptable-usage.md) for the marketplace polic
   retaining the native `exit status 1` diagnostic and stderr. Typed worker
   consumers accept that findings exit only with actual command/timing provenance,
   a nonempty usable findings report explicitly declaring successful execution,
-  and explicit successful, complete accounting. Unknown process errors, crash
+  and explicit successful, complete accounting. SkillSpector (2.13+) reports
+  `complete_with_caveats`, with `is_complete: true`, when its only ledger
+  exceptions are nonfatal `reference_missing` rows: SKILL.md mentions a
+  file-like name (for example a backticked domain) that is not in the upload.
+  A missing _referenced_ file is not a missing inspection of an _uploaded_
+  file, so that status qualifies for the findings exit, but only with the full
+  shape SkillSpector itself requires plus positive evidence of work: at least one
+  in-scope component, a component inventory no shorter than that total, every
+  in-scope component fully inspected and scanned at 100% coverage, no
+  limitations, a nonempty ledger of solely nonfatal `reference_missing`
+  exceptions, any scope exclusions classified as nonfatal `out_of_scope`, and a
+  nonempty analyzer ledger where every analyzer is `completed` (all planned work
+  completed) or `not_applicable` (no planned work), with explicit zero partial,
+  skipped, failed and unaccounted counters and at least one analyzer that
+  completed real work. Any other caveat reason, fatal row, analyzer gap, zero or
+  absent work, or contradiction rejects the run. Retain those caveats in the
+  original report; they are not missing execution. Plain `complete` keeps its
+  earlier contract. Unknown process errors, crash
   exits, unsuccessful/malformed evidence, missing required scanners and failed
   judges still fail closed. The original report and process diagnostics remain
   unchanged; the completed independent judge remains the risk authority, so

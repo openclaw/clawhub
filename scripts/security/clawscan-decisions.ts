@@ -249,6 +249,80 @@ const completedSkillSpectorAccounting = z
         accounting.findings_after_filtering <= accounting.findings_before_filtering),
   );
 
+function workCount(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
+}
+
+// Upstream treats only completed and not-applicable analyzers as free of
+// limitations. Require every counter explicitly so a missing field cannot pass,
+// and require at least one analyzer that actually completed planned work.
+function fullyAccountedSkillSpectorAnalyzers(value: unknown) {
+  if (!Array.isArray(value) || value.length === 0) return false;
+  let completedWork = false;
+  for (const entry of value) {
+    const row = object(entry);
+    const counts = ["planned_work", "completed", "partial", "skipped", "failed", "unaccounted"];
+    if (!row || !counts.every((key) => workCount(row[key]))) return false;
+    const planned = row.planned_work as number;
+    if (
+      row.completed !== planned ||
+      row.partial !== 0 ||
+      row.skipped !== 0 ||
+      row.failed !== 0 ||
+      row.unaccounted !== 0
+    )
+      return false;
+    if (row.status === "not_applicable") {
+      if (planned !== 0) return false;
+    } else if (row.status === "completed") {
+      if (planned > 0) completedWork = true;
+    } else return false;
+  }
+  return completedWork;
+}
+
+// SkillSpector's ledger counts missing referenced files as caveats, not gaps in
+// inspection of the submitted components. Check that distinction, not just the label.
+// Mirrors SkillSpector's own rule (inspection_ledger.py): complete_with_caveats is
+// a nonempty ledger of only reference_missing exceptions, no limitations, and no
+// partially or entirely uninspected components. Additionally demand positive
+// evidence of inspection: an empty upload also reports 0 === 0 and 100%.
+function completeSkillSpectorAccounting(
+  raw: Record<string, unknown>,
+  accounting: Record<string, unknown>,
+) {
+  if (accounting.status === "complete") return true;
+  return (
+    accounting.status === "complete_with_caveats" &&
+    workCount(accounting.total_components) &&
+    accounting.total_components > 0 &&
+    // Classified scope exclusions are listed as components but are not counted
+    // in the coverage total, so the inventory may exceed it but never fall short.
+    Array.isArray(raw.components) &&
+    raw.components.length >= accounting.total_components &&
+    (accounting.scope_exclusions == null ||
+      (Array.isArray(accounting.scope_exclusions) &&
+        accounting.scope_exclusions.every((value) => {
+          const row = object(value);
+          return row?.outcome === "out_of_scope" && row.fatal === false;
+        }))) &&
+    fullyAccountedSkillSpectorAnalyzers(accounting.analyzer_statuses) &&
+    accounting.scanned_components === accounting.total_components &&
+    accounting.fully_inspected_files === accounting.total_components &&
+    accounting.partially_inspected_files === 0 &&
+    accounting.entirely_uninspected_files === 0 &&
+    accounting.coverage_percent === 100 &&
+    Array.isArray(accounting.limitations) &&
+    accounting.limitations.length === 0 &&
+    Array.isArray(accounting.ledger_exceptions) &&
+    accounting.ledger_exceptions.length > 0 &&
+    accounting.ledger_exceptions.every((value) => {
+      const row = object(value);
+      return row?.reason_code === "reference_missing" && row.fatal === false;
+    })
+  );
+}
+
 // SkillSpector's findings exit (1) is not a process crash. Native ClawScan
 // retains "exit status 1" plus stderr even after validating a complete report.
 // Admit only explicit successful, complete findings evidence; never rewrite it.
@@ -263,7 +337,7 @@ function completedSkillSpectorFindings(scanner: Record<string, unknown>) {
     raw?.execution_successful === true &&
     completeness?.execution_successful === true &&
     completeness.is_complete === true &&
-    completeness.status === "complete" &&
+    completeSkillSpectorAccounting(raw, completeness) &&
     completedSkillSpectorAccounting.safeParse(completeness).success &&
     Array.isArray(raw.issues) &&
     raw.issues.length > 0 &&
