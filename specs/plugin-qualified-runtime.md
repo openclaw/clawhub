@@ -325,6 +325,12 @@ cover multiple/late containers, ownership mismatches, daemon/removal failures,
 unknown finality and contained overview cancellation. There is no real local
 Docker-daemon claim; native image qualification remains the upstream evidence.
 
+The prepublication cleanup-unconfirmed event distinguishes host/child finality
+(`cleanupFinality`) from the first failed Docker sweep stage (`cleanupSweep`).
+A confirmed host/child outcome does not certify container removal. Both fields
+use fixed labels from the supervisor's existing checks, never error text,
+container identifiers, or a second read of the mounted workspace.
+
 Repair validation: four cleanup/worker seam suites passed 213 tests; full unit
 coverage with serialized file execution passed 8993 tests, 5 skipped. Full
 TypeScript/build, lint and installed formatter passed. A prior parallel run

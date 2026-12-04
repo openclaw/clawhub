@@ -85,6 +85,7 @@ if (state.mode === action + '-error') fail('Cannot connect to the Docker daemon'
 if (state.mode === 'hang-' + action) {setTimeout(() => {}, 10000); return;}
 if (action === 'ls') {
   state.polls++;
+  if (state.mode === 'postcheck-ls-error' && state.polls === 2) fail('private final list error');
   const expected = 'label=org.openclaw.clawscan.run-id=' + state.runId;
   if (args.join('|') !== ['container','ls','--all','--quiet','--no-trunc','--filter',expected].join('|')) fail('incorrect ownership filter');
   state.containers.push(...(state.lateAtPoll?.[state.polls] || []));
@@ -159,7 +160,10 @@ fail('unexpected Docker action');
   return { workspace, env, state, logs, setupRun, run, confirmChildFinality: async () => true };
 }
 
-async function cleanupError(promise: Promise<unknown>) {
+async function cleanupError(
+  promise: Promise<unknown>,
+  diagnostic?: Partial<ReturnType<typeof ClawScanContainerCleanupError.diagnostics>>,
+) {
   try {
     await promise;
     throw new Error("cleanup unexpectedly succeeded");
@@ -169,15 +173,54 @@ async function cleanupError(promise: Promise<unknown>) {
     expect(cleanup.preserveWorkspace).toBe(true);
     expect(cleanup.workerMustStop).toBe(true);
     expect(cleanup.message).toContain("preserve workspace and stop worker");
+    if (diagnostic)
+      expect(ClawScanContainerCleanupError.diagnostics(cleanup)).toMatchObject(diagnostic);
     return cleanup;
   }
 }
 
 describe("ClawScan supervising-worker Docker cleanup", () => {
+  it("does not inspect unbranded cleanup errors for public diagnostics", () => {
+    const denyRead = () => {
+      throw new Error("diagnostics inspected untrusted properties");
+    };
+    const error = new Proxy(new ClawScanContainerCleanupError("private error"), {
+      get: denyRead,
+      ownKeys: denyRead,
+      getOwnPropertyDescriptor: denyRead,
+      getPrototypeOf: denyRead,
+    });
+    expect(ClawScanContainerCleanupError.diagnostics(error)).toEqual({
+      cleanupFinality: "unknown",
+      cleanupSweep: "unknown",
+    });
+  });
+
+  it("records an unreadable child-finality callback without inspecting its rejection or retrying the read", async () => {
+    const f = await fixture({ mode: "ls-error" });
+    let reads = 0;
+    await cleanupError(
+      withClawScanDockerCleanup({
+        ...f,
+        confirmChildFinality: async () => {
+          reads++;
+          throw new Proxy(new Error("private finality error"), {
+            get() {
+              throw new Error("unexpected cause access");
+            },
+          });
+        },
+      }),
+      { cleanupFinality: "child_finality_unreadable", cleanupSweep: "list" },
+    );
+    expect(reads).toBe(1);
+  });
+
   it("does not infer child finality from an omitted callback", async () => {
     const f = await fixture();
     await cleanupError(
       withClawScanDockerCleanup({ ...f, confirmChildFinality: undefined, cleanupTimeoutMs: 1200 }),
+      { cleanupFinality: "child_finality_unproven" },
     );
   });
 
@@ -198,6 +241,7 @@ describe("ClawScan supervising-worker Docker cleanup", () => {
         pollIntervalMs: 10,
         confirmChildFinality: async () => hasKnownClawScanChildFinality(artifact),
       }),
+      { cleanupFinality: "child_finality_unproven" },
     );
     expect((await f.state()).removed).toEqual([a]);
     expect((await f.state()).polls).toBeGreaterThan(3);
@@ -329,7 +373,10 @@ describe("ClawScan supervising-worker Docker cleanup", () => {
     { extra: "unexpected-field" },
   ])("refuses ownership mismatch %j without deleting that container", async (mismatch) => {
     const f = await fixture({ containers: [{ id: a, ...mismatch }, { id: b }] });
-    await cleanupError(withClawScanDockerCleanup({ ...f }));
+    await cleanupError(withClawScanDockerCleanup({ ...f }), {
+      cleanupFinality: "confirmed",
+      cleanupSweep: "ownership",
+    });
     expect((await f.state()).removed).toEqual([b]);
     expect(
       (await f.logs()).filter((log) => log.args[1] === "rm").map((log) => log.args.at(-1)),
@@ -404,26 +451,30 @@ describe("ClawScan supervising-worker Docker cleanup", () => {
   });
 
   it.each([
-    undefined,
-    { ...normal, processGroup: "unknown" as const },
-    { ...normal, timedOut: true },
-    { ...normal, outputLimitExceeded: "stdout" as const },
-    { ...normal, exitCode: 1 },
-  ])("fails closed on missing or unsafe host termination %j", async (termination) => {
-    const f = await fixture();
-    await cleanupError(
-      withClawScanDockerCleanup({
-        ...f,
-        cleanupTimeoutMs: 160,
-        pollIntervalMs: 10,
-        run: async (env, notify) => {
-          await f.setupRun(env);
-          if (termination) notify(termination);
-          return "result";
-        },
-      }),
-    );
-  });
+    [undefined, "host_termination_unknown"],
+    [{ ...normal, processGroup: "unknown" }, "host_process_group_unconfirmed"],
+    [{ ...normal, timedOut: true }, "host_timeout"],
+    [{ ...normal, outputLimitExceeded: "stdout" }, "host_output_limit"],
+    [{ ...normal, exitCode: 1 }, "host_exit"],
+  ] as const)(
+    "fails closed on missing or unsafe host termination %j",
+    async (termination, cleanupFinality) => {
+      const f = await fixture();
+      await cleanupError(
+        withClawScanDockerCleanup({
+          ...f,
+          cleanupTimeoutMs: 160,
+          pollIntervalMs: 10,
+          run: async (env, notify) => {
+            await f.setupRun(env);
+            if (termination) notify(termination);
+            return "result";
+          },
+        }),
+        { cleanupFinality },
+      );
+    },
+  );
 
   it("does not stop polling after removing one cancelled container", async () => {
     const f = await fixture({ containers: [{ id: a }], lateAtPoll: { "3": [{ id: b }] } });
@@ -445,7 +496,7 @@ describe("ClawScan supervising-worker Docker cleanup", () => {
 
   it("continues safe sibling cleanup after rm failure and requires preservation", async () => {
     const f = await fixture({ containers: [{ id: a, rmFails: true }, { id: b }] });
-    await cleanupError(withClawScanDockerCleanup({ ...f }));
+    await cleanupError(withClawScanDockerCleanup({ ...f }), { cleanupSweep: "remove" });
     expect((await f.state()).removed).toEqual([b]);
     expect((await f.state()).containers).toEqual([{ id: a, rmFails: true }]);
   });
@@ -456,29 +507,42 @@ describe("ClawScan supervising-worker Docker cleanup", () => {
       const f = await fixture({
         containers: [{ id: a, retainAfterRm: true, changeCommandAfterRm }],
       });
-      await cleanupError(withClawScanDockerCleanup({ ...f }));
+      await cleanupError(withClawScanDockerCleanup({ ...f }), {
+        cleanupSweep: changeCommandAfterRm ? "ownership" : "postcheck",
+      });
       expect((await f.state()).removed).toEqual([a]);
       expect((await f.state()).containers).toHaveLength(1);
     },
   );
 
   it.each([
-    "ls-error",
-    "inspect-error",
-    "rm-error",
-    "inspect-mixed-error",
-    "missing-other-id",
-    "ls-flood",
-  ])("does not mistake Docker error %s for absence", async (mode) => {
+    ["ls-error", "list"],
+    ["inspect-error", "inspect"],
+    ["rm-error", "remove"],
+    ["inspect-mixed-error", "inspect"],
+    ["missing-other-id", "inspect"],
+    ["ls-flood", "list"],
+  ] as const)("does not mistake Docker error %s for absence", async (mode, cleanupSweep) => {
     const f = await fixture({ mode, containers: [{ id: a }] });
-    await cleanupError(withClawScanDockerCleanup({ ...f }));
+    await cleanupError(withClawScanDockerCleanup({ ...f }), { cleanupSweep });
     expect((await f.state()).containers).toHaveLength(1);
+  });
+
+  it("distinguishes the final label listing from the initial sweep", async () => {
+    const f = await fixture({ mode: "postcheck-ls-error" });
+    await cleanupError(withClawScanDockerCleanup(f), {
+      cleanupFinality: "confirmed",
+      cleanupSweep: "postcheck",
+    });
   });
 
   it("enforces an overall cleanup deadline on an unresponsive Docker CLI", async () => {
     const f = await fixture({ mode: "hang-ls" });
     const started = performance.now();
-    await cleanupError(withClawScanDockerCleanup({ ...f, cleanupTimeoutMs: 120 }));
+    await cleanupError(withClawScanDockerCleanup({ ...f, cleanupTimeoutMs: 120 }), {
+      cleanupFinality: "confirmed",
+      cleanupSweep: "deadline",
+    });
     expect(performance.now() - started).toBeLessThan(700);
   });
 

@@ -1215,7 +1215,11 @@ export async function processPrePublicationAttempt(
     if (error instanceof ClawScanContainerCleanupError) {
       preserveWorkspace = true;
       logger.error(
-        { event: "prepublication_container_cleanup_unconfirmed", attemptId: attempt.attemptId },
+        {
+          event: "prepublication_container_cleanup_unconfirmed",
+          attemptId: attempt.attemptId,
+          ...ClawScanContainerCleanupError.diagnostics(error),
+        },
         "ClawScan container removal unconfirmed; preserving workspace and stopping worker",
       );
       // Custody stays here; the attempt itself retries on another worker.
