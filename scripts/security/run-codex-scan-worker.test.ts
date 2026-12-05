@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTestTempDirectories } from "../lib/testTempDirectories";
 import { summarizeClawScanExposure } from "./clawscan-exposure";
@@ -13,6 +14,7 @@ import {
   publishWorkerHealthSummary,
   processJob,
   runContinuouslyRefilledWorkerPool,
+  resolveClawScanTarget,
   writeArtifactWorkspace,
   writeJobDiagnostic,
 } from "./run-codex-scan-worker";
@@ -23,6 +25,32 @@ afterEach(async () => {
   vi.restoreAllMocks();
   await tempDirs.cleanup();
 });
+
+// Minimal ustar entry with an explicit mode, so fixtures can carry the
+// mode-000 directories that a filesystem-backed tar cannot read back.
+// Entries without a body are directories.
+function tarEntry(path: string, mode: number, body?: string) {
+  const bytes = Buffer.from(body ?? "");
+  const block = Buffer.alloc(512 + Math.ceil(bytes.length / 512) * 512);
+  block.write(path, 0);
+  block.write(`${mode.toString(8).padStart(7, "0")}\0`, 100);
+  block.write("0000000\0", 108);
+  block.write("0000000\0", 116);
+  block.write(`${bytes.length.toString(8).padStart(11, "0")}\0`, 124);
+  block.write("00000000000\0", 136);
+  block.fill(32, 148, 156);
+  block.write(body === undefined ? "5" : "0", 156);
+  block.write("ustar\x0000", 257);
+  const sum = block.subarray(0, 512).reduce((total, byte) => total + byte, 0);
+  block.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148);
+  bytes.copy(block, 512);
+  return block;
+}
+
+function clawpackDataUrl(...entries: Buffer[]) {
+  const archive = gzipSync(Buffer.concat([...entries, Buffer.alloc(1024)]));
+  return `data:application/gzip;base64,${archive.toString("base64")}`;
+}
 
 function unsafeFixtureLabels() {
   return {
@@ -842,6 +870,83 @@ describe("run-codex-scan-worker diagnostics", () => {
     expect(await readFile(join(workspace, "artifact", "openclaw.plugin.json"), "utf8")).toBe(
       manifest,
     );
+  });
+
+  it("refuses clawpack entries outside package/ before extracting them", async () => {
+    const workspace = await tempDirs.create();
+    const packageJson = '{"name":"probe","version":"1.0.0"}';
+
+    // Shape of the i43403 "dir/prefix probe" upload: upload validation admits
+    // directory entries anywhere, so a mode-000 .git sat beside package/.
+    await expect(
+      writeArtifactWorkspace(
+        {
+          job: {
+            _id: "job-stray-git",
+            hasMaliciousSignal: false,
+            leaseToken: "lease-secret",
+            source: "pre-publication",
+            targetKind: "packageRelease",
+          },
+          target: {
+            clawpackUrl: clawpackDataUrl(
+              tarEntry("package/package.json", 0o644, packageJson),
+              tarEntry(".git", 0o000),
+            ),
+          },
+        },
+        workspace,
+      ),
+    ).rejects.toThrow("Tarball entry outside package/: .git");
+    expect(await readdir(join(workspace, "artifact"))).toEqual([]);
+  });
+
+  it("keeps the scan root on package/ when the clawpack restores unreadable modes", async () => {
+    const workspace = await tempDirs.create();
+    const packageJson = '{"name":"probe","version":"1.0.0"}';
+    const manifest = '{"id":"probe"}';
+
+    await writeArtifactWorkspace(
+      {
+        job: {
+          _id: "job-locked-package",
+          hasMaliciousSignal: false,
+          leaseToken: "lease-secret",
+          source: "pre-publication",
+          targetKind: "packageRelease",
+        },
+        target: {
+          clawpackUrl: clawpackDataUrl(
+            tarEntry("package/package.json", 0o644, packageJson),
+            tarEntry("package/openclaw.plugin.json", 0o000, manifest),
+            tarEntry("package/nested/", 0o000),
+            // Directory modes apply after their contents, as in the probe.
+            tarEntry("package/", 0o000),
+          ),
+        },
+      },
+      workspace,
+    );
+
+    expect(await readFile(join(workspace, "artifact", "package", "package.json"), "utf8")).toBe(
+      packageJson,
+    );
+    expect(
+      await readFile(join(workspace, "artifact", "package", "openclaw.plugin.json"), "utf8"),
+    ).toBe(manifest);
+    expect(await readdir(join(workspace, "artifact", "package", "nested"))).toEqual([]);
+    await expect(
+      resolveClawScanTarget(workspace, {
+        job: {
+          _id: "job-locked-package",
+          hasMaliciousSignal: false,
+          leaseToken: "lease-secret",
+          source: "pre-publication",
+          targetKind: "packageRelease",
+        },
+        target: { package: { family: "code-plugin" } },
+      }),
+    ).resolves.toBe("./artifact/package/openclaw.plugin.json");
   });
 
   it("omits signed artifact URLs from download failure errors", async () => {

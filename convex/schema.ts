@@ -36,6 +36,11 @@ import {
   pluginCategoryReviewValidator,
 } from "./lib/pluginCategoryClassificationContract";
 import { pluginPortalFormat, pluginPortalReceipt } from "./lib/pluginPortalContract";
+import {
+  publicationOutcomeAlertRuleValidator,
+  publicationOutcomeClassValidator,
+  publicationOutcomeValidator,
+} from "./lib/publicationOutcomeContract";
 import { storedTemporalBenchmarkValidator } from "./lib/publisherAbuseBenchmark";
 import { publisherAbusePortfolioEvidenceValidator } from "./lib/publisherAbuseOwnerSynchronyContract";
 import {
@@ -1263,6 +1268,32 @@ const publishAttempts = defineTable({
   .index("by_kind_status_slug_version_created", ["kind", "status", "slug", "version", "createdAt"])
   .index("by_user_status_created", ["userId", "status", "createdAt"])
   .index("by_owner_publisher_status_created", ["ownerPublisherId", "status", "createdAt"]);
+
+// Hourly count of attempts reaching a terminal outcome, by normalized class.
+// Written by the publishAttempts trigger; never holds error text or slugs.
+// See specs/publication-outcome-alerts.md.
+const publicationOutcomeRollups = defineTable({
+  hourStart: v.number(),
+  kind: v.union(v.literal("skill"), v.literal("package")),
+  outcome: publicationOutcomeValidator,
+  outcomeClass: publicationOutcomeClassValidator,
+  // First terminal outcomes only; operator-retried attempts are repeatOutcomes.
+  attempts: v.number(),
+  repeatOutcomes: v.number(),
+  // Distinct owner publisher/user IDs, capped; internal, never logged.
+  publisherKeys: v.array(v.string()),
+  updatedAt: v.number(),
+})
+  .index("by_hour_kind_outcome_class", ["hourStart", "kind", "outcome", "outcomeClass"])
+  .index("by_class_and_hour", ["outcomeClass", "hourStart"]);
+
+// Last time each terminal-outcome alert fired, so the 5-minute evaluation
+// emits one alert event per incident window instead of one per run.
+const publicationOutcomeAlerts = defineTable({
+  rule: publicationOutcomeAlertRuleValidator,
+  outcomeClass: publicationOutcomeClassValidator,
+  lastFiredAt: v.number(),
+}).index("by_rule_and_class", ["rule", "outcomeClass"]);
 
 const skillVersionFingerprints = defineTable({
   skillId: v.id("skills"),
@@ -4305,6 +4336,8 @@ export default defineSchema({
   skillPresentationAssets,
   publishAttempts,
   publishFinalizationCursors,
+  publicationOutcomeRollups,
+  publicationOutcomeAlerts,
   skillVersionFingerprints,
   skillBadges,
   skillEmbeddings,

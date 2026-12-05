@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Id } from "../../convex/_generated/dataModel";
 import { createTestTempDirectories } from "../lib/testTempDirectories";
+import { ClawScanContainerCleanupError } from "./clawscan-docker-cleanup";
 import { processPrePublicationAttempt, runNativeClawScan } from "./run-prepublication-worker";
 
 const logs = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
@@ -157,6 +158,93 @@ it.each(["upload", "receipt", "old-backend"])(
     expect(JSON.stringify(logs.warn.mock.calls)).not.toMatch(
       /private-provider-error-canary|private-source-canary|private-upload/,
     );
+  },
+);
+
+it.each(["stored", "upload-failed"])(
+  "retains private evidence for a cleanup stop before releasing the claim (%s)",
+  async (outcome) => {
+    const calls: string[] = [];
+    const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
+      calls.push("upload");
+      if (outcome === "upload-failed") throw new Error("private-provider-error-canary");
+      const body = JSON.parse(String(init.body));
+      expect(body.attempt).toMatchObject({ id: "controlled-attempt", claimId: "controlled-claim" });
+      expect(body.execution).toMatchObject({
+        exitCode: 1,
+        stderr: "private native stderr canary",
+        failure: { name: "ClawScanContainerCleanupError" },
+      });
+      expect(body.projections).toEqual({
+        check: {
+          status: "failed",
+          summary: "ClawScan Docker cleanup could not be confirmed; worker stopped.",
+        },
+      });
+      return new Response(JSON.stringify({ receiptId: "controlled-receipt" }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const action = vi.fn(async (_reference: unknown, args: Record<string, unknown>) => {
+      calls.push("release");
+      expect(args).toEqual({
+        token: "controlled-token",
+        attemptId: "controlled-attempt",
+        claimId: "controlled-claim",
+      });
+      return { released: true };
+    });
+    let preserved: string | undefined;
+    const result = await processPrePublicationAttempt(
+      { action } as never,
+      "controlled-token",
+      {
+        attemptId: "controlled-attempt" as Id<"publishAttempts">,
+        claimId: "controlled-claim",
+        kind: "package",
+        slug: "controlled",
+        displayName: "Controlled",
+        version: "1.0.0",
+        artifactFingerprint: "a".repeat(64),
+        createdAt: 1,
+        checkClaimExpiresAt: Date.now() + 60_000,
+        prepublicationReportUploadUrl: "https://controlled.invalid/private-upload",
+        files: [],
+      },
+      {
+        writeWorkspace: async (_job, workspace) => {
+          preserved = workspace;
+        },
+        runTruffleHog: async () => ({ status: "clean" }),
+        runClawScan: async (_job, _workspace, _exposure, retain) => {
+          await retain?.({
+            startedAt: 1,
+            completedAt: 2,
+            exitCode: 1,
+            stdout: "",
+            stderr: "private native stderr canary",
+            failure: {
+              name: "ClawScanContainerCleanupError",
+              message: "ClawScan Docker cleanup could not be confirmed",
+            },
+            artifact: {
+              presence: "missing",
+              encoding: "base64",
+              content: null,
+              bytes: null,
+              sha256: null,
+            },
+          });
+          throw new ClawScanContainerCleanupError("unconfirmed");
+        },
+      },
+    );
+    workspaces.track(preserved!);
+    expect(result).toEqual({ completed: false, result: undefined, workerMustStop: true });
+    // Retention must run while the exact claim is still active.
+    expect(calls).toEqual(["upload", "release"]);
+    expect(
+      JSON.stringify([logs.info.mock.calls, logs.warn.mock.calls, logs.error.mock.calls]),
+    ).not.toMatch(/private native stderr canary|private-provider-error-canary|private-upload/);
   },
 );
 

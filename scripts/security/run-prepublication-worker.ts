@@ -15,6 +15,7 @@ import {
   canAdmitSecurityScan,
   pluginScanBudget,
   securityWorkerDeadline,
+  skillScanBudget,
 } from "../../convex/lib/securityWorkerBudgets";
 import { runWorkerCommand, CommandFailure } from "../lib/runWorkerCommand";
 import { numberFrom, optionalNumberFrom, requireEnv } from "../lib/scriptConfig";
@@ -133,6 +134,7 @@ type ProcessAttemptDeps = {
     workspace: string,
     onExposure?: (exposure: ClawScanExposure) => void,
     onExecutionReport?: (report: NativeExecutionReport) => Promise<void>,
+    options?: NativeClawScanOptions,
   ) => Promise<ClawScanResult>;
   runTruffleHog?: (workspace: string) => Promise<TruffleHogResult>;
   writeWorkspace?: (job: ClaimedJob, workspace: string) => Promise<void>;
@@ -405,14 +407,40 @@ export async function runNativeTruffleHog(workspace: string): Promise<TruffleHog
   };
 }
 
-export const DEFAULT_PREPUBLICATION_CLAWSCAN_TIMEOUT_MS = 15 * 60 * 1000;
+export const DEFAULT_PREPUBLICATION_CLAWSCAN_TIMEOUT_MS = skillScanBudget.subprocessMs;
 
 export function clawScanTimeoutMs(wholePlugin = false) {
   if (wholePlugin) return pluginScanBudget.subprocessMs;
+  // PREPUBLICATION_CLAWSCAN_TIMEOUT_MS may only shorten the skill budget; the
+  // check lease is sized for it, so a longer override could outlive the lease.
   const parsed = Number(process.env.PREPUBLICATION_CLAWSCAN_TIMEOUT_MS);
   return Number.isFinite(parsed) && parsed > 0
-    ? parsed
+    ? Math.min(parsed, DEFAULT_PREPUBLICATION_CLAWSCAN_TIMEOUT_MS)
     : DEFAULT_PREPUBLICATION_CLAWSCAN_TIMEOUT_MS;
+}
+
+export type NativeClawScanOptions = {
+  // Absolute expiry of the attempt's check claim. A skill scan is stopped early
+  // enough to retain its report and complete before this, so a verdict is never
+  // committed on an expired claim (the backend also rejects that).
+  checkClaimExpiresAt?: number;
+  now?: () => number;
+};
+
+export class ClawScanLeaseExhaustedError extends Error {
+  constructor() {
+    super("Check claim lease has too little time left to run ClawScan");
+    this.name = "ClawScanLeaseExhaustedError";
+  }
+}
+
+export function skillClawScanTimeoutMs(options: NativeClawScanOptions = {}) {
+  const budget = clawScanTimeoutMs();
+  if (options.checkClaimExpiresAt === undefined) return budget;
+  const now = (options.now ?? Date.now)();
+  const leaseBound = options.checkClaimExpiresAt - now - skillScanBudget.completionHeadroomMs;
+  if (leaseBound <= 0) throw new ClawScanLeaseExhaustedError();
+  return Math.min(budget, leaseBound);
 }
 
 function clawScanCommand() {
@@ -655,6 +683,7 @@ export async function runNativeClawScan(
   workspace: string,
   onExposure?: (exposure: ClawScanExposure) => void,
   onExecutionReport?: (report: NativeExecutionReport) => Promise<void>,
+  options: NativeClawScanOptions = {},
 ): Promise<ClawScanResult> {
   const artifactPath = join(workspace, "clawscan-result.json");
   const target = await resolveClawScanTarget(workspace, job);
@@ -698,6 +727,8 @@ export async function runNativeClawScan(
     if (sandbox === "docker" && sandboxImage) args.push("--sandbox-image", sandboxImage);
   }
 
+  // Plugins keep their fixed native budget; skills are bounded by their lease.
+  const skillTimeoutMs = nativeMcp ? undefined : skillClawScanTimeoutMs(options);
   onExposure?.(clawScanExposure());
   const startedAt = Date.now();
   let output: { code: number | null; stdout: string; stderr: string } | undefined;
@@ -741,7 +772,7 @@ export async function runNativeClawScan(
             ...clawScanDockerEnvironment(process.env),
             ...workerScannerEnvironment(process.env),
           },
-          timeoutMs: clawScanTimeoutMs(),
+          timeoutMs: skillTimeoutMs ?? clawScanTimeoutMs(),
           onOutput: (captured) => {
             output = captured;
           },
@@ -1164,6 +1195,7 @@ export async function processPrePublicationAttempt(
           async (report) => {
             executionReport = report;
           },
+          { checkClaimExpiresAt: attempt.checkClaimExpiresAt },
         );
         clawscanAnalysis = review.analysis;
         aigAnalysis = review.aigAnalysis;
@@ -1215,9 +1247,26 @@ export async function processPrePublicationAttempt(
     if (error instanceof ClawScanContainerCleanupError) {
       preserveWorkspace = true;
       logger.error(
-        { event: "prepublication_container_cleanup_unconfirmed", attemptId: attempt.attemptId },
+        {
+          event: "prepublication_container_cleanup_unconfirmed",
+          attemptId: attempt.attemptId,
+          ...ClawScanContainerCleanupError.diagnostics(error),
+        },
         "ClawScan container removal unconfirmed; preserving workspace and stopping worker",
       );
+      // The custody error skips normal retention, which dropped the only record of
+      // why native ClawScan stopped. Store the execution already captured by the
+      // host supervisor privately while this exact claim is still active. Nothing
+      // from it reaches logs; retention is time-bounded and its failure never
+      // changes the stop or the release.
+      if (executionReport) {
+        await retainExecutionReport(token, attempt, executionReport, {
+          check: {
+            status: "failed",
+            summary: "ClawScan Docker cleanup could not be confirmed; worker stopped.",
+          },
+        });
+      }
       // Custody stays here; the attempt itself retries on another worker.
       try {
         await client.action(api.publishAttempts.releasePrePublicationChecksClaim, {

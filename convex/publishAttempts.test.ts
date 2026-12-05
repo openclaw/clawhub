@@ -427,7 +427,7 @@ describe("publishAttempts", () => {
       checkClaimedAt: number;
       checkClaimExpiresAt: number;
     };
-    expect(patch.checkClaimExpiresAt - patch.checkClaimedAt).toBe(30 * 60 * 1000);
+    expect(patch.checkClaimExpiresAt - patch.checkClaimedAt).toBe(55 * 60 * 1000);
   });
 
   it.each([undefined, "bundle-plugin", "code-plugin"])(
@@ -1199,7 +1199,7 @@ describe("publishAttempts", () => {
       vi.unstubAllEnvs();
     });
 
-    it("releases an exact claim into backoff without counting a scanner failure", async () => {
+    it("releases an exact claim into backoff and counts it against the failure budget", async () => {
       enableDispatch();
       const now = Date.now();
       const ctx = claimedCtx(now);
@@ -1208,15 +1208,75 @@ describe("publishAttempts", () => {
           attemptId: "publishAttempts:demo",
           claimId: "checks:claim",
         }),
-      ).resolves.toEqual({ released: true });
+      ).resolves.toEqual({ released: true, terminal: false });
       const patch = ctx.db.patch.mock.calls[0]?.[1] as Record<string, unknown>;
       expect(patch.checkClaimExpiresAt).toBeLessThanOrEqual(Date.now() + 5 * 60_000);
-      expect(patch).not.toHaveProperty("checkFailureCount");
+      expect(patch.checkFailureCount).toBe(2);
+      expect(patch.checkClaimLastError).toBe(
+        "ClawScan container cleanup was unconfirmed; retrying on another worker.",
+      );
       expect(patch).not.toHaveProperty("status");
+      expect(patch).not.toHaveProperty("checks");
       expect(ctx.scheduler.runAfter).toHaveBeenCalledWith(5 * 60_000, expect.anything(), {
         attemptId: "publishAttempts:demo",
         retryCount: 0,
       });
+      vi.unstubAllEnvs();
+    });
+
+    it("starts the budget for a first release without prior failure history", async () => {
+      enableDispatch();
+      const ctx = claimedCtx(Date.now(), { checkFailureCount: undefined });
+      await expect(
+        releasePrePublicationChecksClaimHandler(ctx, {
+          attemptId: "publishAttempts:demo",
+          claimId: "checks:claim",
+        }),
+      ).resolves.toEqual({ released: true, terminal: false });
+      expect(ctx.db.patch.mock.calls[0]?.[1]).toMatchObject({ checkFailureCount: 1 });
+      vi.unstubAllEnvs();
+    });
+
+    it("terminalizes a repeatedly released attempt instead of redispatching it forever", async () => {
+      enableDispatch();
+      const now = Date.now();
+      const ctx = claimedCtx(now, {
+        checkFailureCount: 2,
+        checks: {
+          trufflehog: { status: "clean", checkedAt: now - 60_000 },
+          clawscan: { status: "pending" },
+        },
+      });
+      await expect(
+        releasePrePublicationChecksClaimHandler(ctx, {
+          attemptId: "publishAttempts:demo",
+          claimId: "checks:claim",
+        }),
+      ).resolves.toEqual({ released: true, terminal: true });
+      expect(ctx.db.patch).toHaveBeenCalledTimes(1);
+      expect(ctx.db.patch).toHaveBeenCalledWith(
+        "publishAttempts:demo",
+        expect.objectContaining({
+          status: "failed",
+          checkFailureCount: 3,
+          checkClaimId: undefined,
+          checkClaimExpiresAt: undefined,
+          checkClaimLastError: expect.stringContaining("an operator must review"),
+          failedAt: expect.any(Number),
+          checks: {
+            trufflehog: { status: "clean", checkedAt: now - 60_000 },
+            clawscan: {
+              status: "failed",
+              summary: expect.stringContaining("cleanup could not be confirmed"),
+              checkedAt: expect.any(Number),
+            },
+          },
+        }),
+      );
+      // An operational failure is never a publication policy verdict.
+      const patch = ctx.db.patch.mock.calls[0]?.[1] as Record<string, unknown>;
+      expect(patch).not.toHaveProperty("blockedAt");
+      expect(ctx.scheduler.runAfter).not.toHaveBeenCalled();
       vi.unstubAllEnvs();
     });
 

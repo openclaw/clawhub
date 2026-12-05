@@ -21,7 +21,7 @@ describe("reviewed ClawScan installation", () => {
   });
   it("ships a full immutable source lock for the workflow installers", async () => {
     expect(await readFile(join(scripts, "clawscan-source-commit.txt"), "utf8")).toBe(
-      "ed5afeb122e69e60021530092b00507c53ed2c6e\n",
+      "7902473f41b1fbd9c51bb758e345285285ab1e11\n",
     );
   });
 
@@ -59,12 +59,16 @@ describe("reviewed ClawScan installation", () => {
     ["prepublication-publish-checks", "prepublication-publish-checks", "PREPUBLICATION", 100, 75],
     ["security-scan-codex", "codex-security-scan", "CODEX_SECURITY_SCAN", 125, 100],
   ] as const)(
-    "reserves complete plugin drain coverage in %s without changing skill timeout",
+    "reserves complete plugin drain coverage in %s",
     async (file, jobId, lane, hostedMinutes, workerMinutes) => {
       const workflow = parseYaml(await readFile(".github/workflows/" + file + ".yml", "utf8"));
       const job = workflow.jobs[jobId];
       expect(job["timeout-minutes"]).toBe(hostedMinutes);
-      expect(job.env[lane + "_CLAWSCAN_TIMEOUT_MS"]).toContain("900000");
+      // Rescans keep their configurable 15m skill timeout; pre-publication skill
+      // checks use the code-owned budget sized with their check lease.
+      if (lane === "PREPUBLICATION")
+        expect(job.env).not.toHaveProperty(lane + "_CLAWSCAN_TIMEOUT_MS");
+      else expect(job.env[lane + "_CLAWSCAN_TIMEOUT_MS"]).toContain("900000");
       expect(job.env[lane + "_CLAWSCAN_SANDBOX"]).toBe("off");
       expect(job.env[lane + "_CLAWSCAN_PLUGIN_SANDBOX"]).toBe("docker");
       const deadline = job.steps[0];

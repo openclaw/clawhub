@@ -86,6 +86,35 @@ jobs:
           path: ${{ steps.openclaw-store.outputs.path }}
           key: ${{ steps.openclaw-cache.outputs.cache-primary-key }}
 
+  clawscan-replay:
+    # Replays real (redacted) ClawScan output shapes through the base branch's
+    # and this branch's validators. Runs on every PR so it can be a required
+    # check; it only reads the public base commit, never secrets.
+    name: clawscan-replay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: ./.github/actions/setup-bun
+
+      - name: Replay ClawScan shapes through base and branch validators
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+        run: |
+          set -euo pipefail
+          if [ -z "$BASE_SHA" ]; then
+            # Pushes compare with the decisions recorded in the corpus.
+            bun scripts/security/clawscan-replay-gate.ts
+            exit 0
+          fi
+          base="$RUNNER_TEMP/clawscan-replay-base"
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          git worktree add --detach "$base" "$BASE_SHA"
+          ln -s "$GITHUB_WORKSPACE/node_modules" "$base/node_modules"
+          bun scripts/security/clawscan-replay-gate.ts --base-root "$base"
+
   unit:
     name: unit
     runs-on: ubuntu-24.04

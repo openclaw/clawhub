@@ -2,8 +2,8 @@
 # SkillSpector 2.13.7 from merged openclaw/clawscan#225; staged evidence-only judge input from openclaw/clawscan#227 (PENDING: replace the candidate head with the merge commit).
 # Both native architectures and immutable index: runtime run 46527933418 (attempt 2).
 # Verify the matching host and scanner-tools trees before installation.
-qualified_source_commit=ed5afeb122e69e60021530092b00507c53ed2c6e
-qualified_source_tree=4cd9e911f53efefd0328bc00bd63dc62bd6407f3
+qualified_source_commit=7902473f41b1fbd9c51bb758e345285285ab1e11
+qualified_source_tree=efa33fdad2b8b8cb8171857434c9e3c49c7f9975
 qualified_runtime_tree=b2a30606b8e045254a197690a453efaf676e2b1b
 qualified_runtime_image=ghcr.io/openclaw/clawscan-runtime@sha256:72c4c360b8761d190a60d873528c9e72748cc5a32b907e8dd51d30e7ca37ab53
 

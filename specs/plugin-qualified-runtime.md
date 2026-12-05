@@ -1,12 +1,60 @@
 # ClawScan consumer runtime
 
-## Staged evidence-only judge binding
+## Replay gate for pin and validator changes
 
-PENDING: this names the [ClawScan #227](https://github.com/openclaw/clawscan/pull/227) candidate head. Replace it with the merge commit and its source tree, and record the qualification below, before this binding is used.
+A change to the ClawScan pin (`scripts/security/clawscan-source-commit.txt`), the
+scanner install/runtime scripts, or the worker validator
+(`clawscan-decisions.ts`, `skillSpectorReportPolicy.ts`,
+`run-codex-scan-worker.ts`) is only **qualified** once it passes the CI
+`clawscan-replay` job, in addition to the producer checks above. Hand-made
+fixtures alone do not qualify it: seven of ten publication incidents from July
+to December 2026 passed their fixtures and then failed on real uploads,
+including #5010 (SkillSpector 2.13.7 `complete_with_caveats`).
 
-The default host source for both workers is `ed5afeb122e69e60021530092b00507c53ed2c6e`, with source tree `4cd9e911f53efefd0328bc00bd63dc62bd6407f3`. The runtime tree is unchanged at `b2a30606b8e045254a197690a453efaf676e2b1b`, so plugins and Templates keep the immutable tools image `ghcr.io/openclaw/clawscan-runtime@sha256:72c4c360b8761d190a60d873528c9e72748cc5a32b907e8dd51d30e7ca37ab53` and the scanner tools qualified for the SkillSpector 2.13.7 binding below.
+- **Tier 1, validator replay (enforced in CI).** `scripts/security/clawscan-replay-gate.ts`
+  replays `scripts/security/fixtures/clawscan-replay-corpus.json` through the base
+  branch's validator and the branch's validator. A shape accepted on the base and
+  rejected on the branch fails the job; so does accepting any `mustReject`
+  shape (real crashes, judge refusals, failed scanners, and synthetic controls for
+  exit code 2, fatal ledger rows, partial without `judge-gaps`, analyzer gaps and
+  zero inspected components). Newly accepted shapes never fail the job but are
+  always listed, because loosening the validator is security-sensitive and a
+  reviewer must confirm each one.
+- **The corpus is structural and safe to commit.** It is built from retained
+  private prepublication reports by `scripts/security/clawscan-replay-build.ts`
+  outside the repository: only control fields survive (statuses, exit codes,
+  completeness/accounting and analyzer counters, ledger reason codes and fatal
+  flags, key presence, array lengths); every other string becomes a fixed
+  placeholder and every other number a fixed class value. The builder refuses to
+  write a corpus unless every real report gets the same decision before and after
+  redaction under each validator it is given, and the committed corpus must pass
+  the leak test in `clawscan-replay-corpus.test.ts`. Never commit retained
+  reports, receipts, signed URLs or digests of uploads. Refresh the corpus when a
+  scanner upgrade has run in production, so new output shapes are covered.
+- **Limit.** Tier 1 only sees output shapes that the corpus already contains. It
+  catches a validator regression immediately, but a scanner upgrade only after its
+  output has reached the corpus. It would not have blocked #5010 before merge; a
+  revert of #5134 is blocked today (all 2.13.7 caveat shapes are in the corpus).
+- **Tier 2, candidate scanner trial (designed, not yet enforced).** A pin or
+  install change must also run the candidate and current ClawScan on the same
+  sample of about 100 recently published public skills, on a disposable
+  GitHub-hosted runner with the production skill sandbox settings and no
+  provider secrets, and compare structural rejection rates through the branch
+  validator. Without model calls SkillSpector runs with `--no-llm`, so this
+  trial proves static-phase shape drift only, not production's
+  semantic-analyzer accounting; until it exists, a pin bump needs a manual trial
+  on real uploads in the Test environment before merge.
 
-Changes since that binding: [ClawScan #226](https://github.com/openclaw/clawscan/pull/226) reads SkillSpector's JSON from stdout when ClawScan's Docker sandbox is on (prepublication skill workers run with `PREPUBLICATION_CLAWSCAN_SANDBOX=off`, so they keep the file-output path), and ClawScan #227 makes the `clawhub` evidence-only judge declare a 1,000,000-character / 200,000-estimated-token input limit. Evidence over that limit is reviewed in bounded, equally confined chunks that must account for every finding item, then judged once with every item's location and review and the full text of every flagged item. Evidence that cannot be delivered completely fails the judge with a typed `judge.errorCode` and no verdict; ClawHub keeps treating any failed judge as a failed ClawScan check. The verdict prompt and schema paths are unchanged, so existing provenance checks apply. A staged run adds review model calls inside ClawScan's existing 20-minute judge budget.
+## ClawScan judge input limit binding
+
+PENDING: this names the [ClawScan #227](https://github.com/openclaw/clawscan/pull/227) candidate head. Replace it with the merge commit and its source tree, and record the qualification in the pull request, before this binding is used.
+
+The default host source for both workers is `7902473f41b1fbd9c51bb758e345285285ab1e11`, with source tree `efa33fdad2b8b8cb8171857434c9e3c49c7f9975`. The runtime tree is unchanged at `b2a30606b8e045254a197690a453efaf676e2b1b`, so plugins and Templates keep the immutable tools image `ghcr.io/openclaw/clawscan-runtime@sha256:72c4c360b8761d190a60d873528c9e72748cc5a32b907e8dd51d30e7ca37ab53` and the scanner tools qualified for the SkillSpector 2.13.7 binding below.
+
+Changes since that binding:
+
+- [ClawScan #226](https://github.com/openclaw/clawscan/pull/226) reads SkillSpector's JSON from stdout when ClawScan's Docker sandbox is on. Prepublication skill workers run with `PREPUBLICATION_CLAWSCAN_SANDBOX=off` and keep the file-output path.
+- ClawScan #227: the `clawhub` evidence-only judge declares a 1,000,000-character / 200,000-estimated-token input limit. An oversized prompt fails with `judge.errorCode: input_too_large` and no model call, where Codex previously refused it. The judge command also fails closed when Codex reports 244,800 or more tokens (the point where Codex 0.164 may compact context). Staged review is shipped **disabled**; ClawHub additionally rejects staged verdicts unless `CLAWHUB_CLAWSCAN_ALLOW_STAGED_JUDGE=true`. The verdict prompt and schema paths are unchanged, so existing provenance checks apply.
 
 ## SkillSpector 2.13.7 binding
 
@@ -323,15 +371,43 @@ verdict.
 Prepublication does not swallow this error as ordinary scan failure; it retains
 workspace custody, emits workerMustStop, and stops after already-active batch
 work settles. Before stopping it releases its exact check claim into the
-five-minute retry backoff, without counting a scanner failure, and the backend
-dispatches a targeted worker for the attempt, so custody of one host never holds
-the attempt for the full lease. Retryable scanner failures likewise dispatch a
-targeted retry after the backoff rather than waiting for the scheduled sweep. Manual scan workers similarly stop, including when recording the
+five-minute retry backoff and the backend dispatches a targeted worker for the
+attempt, so custody of one host never holds the attempt for the full lease.
+Retryable scanner failures likewise dispatch a targeted retry after the backoff
+rather than waiting for the scheduled sweep.
+
+Each release counts against the same consecutive scanner-failure budget
+(`checkFailureCount`, three). Every non-normal native exit ends in this
+release: a failed or timed-out native run cannot prove child finality, so the
+bounded sweep always fails closed regardless of what Docker shows. Treating
+the release as purely operational let one deterministic failure redispatch
+forever and stop a fresh runner about every ten minutes (Dec 4 2026:
+`i43403-d2@1.0.0` stopped 34 runners between 17:11 and 22:27 UTC, ~15s each;
+three `@superagnt/social-data` versions each stopped a runner after ~30m).
+The third consecutive failure makes the attempt terminal `failed` with a
+fixed operational ClawScan check summary and the existing scan-failure notice.
+It is never `blocked` and records no findings, so the existing operator retry
+remains available. Runner custody is unchanged: each stop still preserves its
+workspace and stops claiming. Manual scan workers similarly stop, including when recording the
 backend failure itself is unavailable. Legacy/nonqualified command paths are
 unchanged. Real process-supervisor tests and executable mocked-daemon tests
 cover multiple/late containers, ownership mismatches, daemon/removal failures,
 unknown finality and contained overview cancellation. There is no real local
 Docker-daemon claim; native image qualification remains the upstream evidence.
+
+The prepublication cleanup-unconfirmed event distinguishes host/child finality
+(`cleanupFinality`) from the first failed Docker sweep stage (`cleanupSweep`).
+A confirmed host/child outcome does not certify container removal. Both fields
+use fixed labels from the supervisor's existing checks, never error text,
+container identifiers, or a second read of the mounted workspace.
+
+A cleanup stop still retains the host-captured native execution (exit code,
+stdout/stderr and the host-written run artifact) through the existing private
+prepublication report, bound to the exact claim and stored before the claim is
+released. The projection is a fixed failed check, not a verdict. Without it the
+custody exception skipped retention and left no record of why native ClawScan
+stopped. Retention is time-bounded, never logged, and its failure does not
+change the stop or the release.
 
 Repair validation: four cleanup/worker seam suites passed 213 tests; full unit
 coverage with serialized file execution passed 8993 tests, 5 skipped. Full

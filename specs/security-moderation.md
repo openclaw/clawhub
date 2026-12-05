@@ -714,11 +714,33 @@ See also: [acceptable-usage.md](./acceptable-usage.md) for the marketplace polic
   retaining the native `exit status 1` diagnostic and stderr. Typed worker
   consumers accept that findings exit only with actual command/timing provenance,
   a nonempty usable findings report explicitly declaring successful execution,
-  and explicit successful, complete accounting. Unknown process errors, crash
+  and explicit successful, complete accounting. SkillSpector (2.13+) reports
+  `complete_with_caveats`, with `is_complete: true`, when its only ledger
+  exceptions are nonfatal `reference_missing` rows: SKILL.md mentions a
+  file-like name (for example a backticked domain) that is not in the upload.
+  A missing _referenced_ file is not a missing inspection of an _uploaded_
+  file, so that status qualifies for the findings exit, but only with the full
+  shape SkillSpector itself requires plus positive evidence of work: at least one
+  in-scope component, a component inventory no shorter than that total, every
+  in-scope component fully inspected and scanned at 100% coverage, no
+  limitations, a nonempty ledger of solely nonfatal `reference_missing`
+  exceptions, any scope exclusions classified as nonfatal `out_of_scope`, and a
+  nonempty analyzer ledger where every analyzer is `completed` (all planned work
+  completed) or `not_applicable` (no planned work), with explicit zero partial,
+  skipped, failed and unaccounted counters and at least one analyzer that
+  completed real work. Any other caveat reason, fatal row, analyzer gap, zero or
+  absent work, or contradiction rejects the run. Retain those caveats in the
+  original report; they are not missing execution. Plain `complete` keeps its
+  earlier contract. Unknown process errors, crash
   exits, unsuccessful/malformed evidence, missing required scanners and failed
   judges still fail closed. The original report and process diagnostics remain
   unchanged; the completed independent judge remains the risk authority, so
   malicious still blocks and suspicious retains its warning semantics.
+- Changes to these admission rules, the ClawScan pin or the scanner runtime must
+  pass the structural replay gate described in
+  [ClawScan consumer runtime](plugin-qualified-runtime.md#replay-gate-for-pin-and-validator-changes):
+  no shape accepted today may become rejected, fail-closed shapes must stay
+  rejected, and every newly accepted shape is listed for review.
 - Published skill verification retains complete upstream A.I.G and SkillSpector
   JSON in a version-owned storage blob, separate from capped database summaries.
   `/verify` returns these reports under `security.scannerReports`, alongside the
@@ -830,6 +852,13 @@ See also: [acceptable-usage.md](./acceptable-usage.md) for the marketplace polic
 - The production scan-worker timeout defaults to 15 minutes. Package-release
   SkillSpector runs can validly exceed four minutes, so a lower timeout must not
   be used as the normal capacity control.
+- Pre-publication skill checks hold a 55-minute check lease (`skillScanBudget`):
+  large skills run SkillSpector and A.I.G sequentially (~15 minutes for 152 files)
+  and the evidence-only judge may review oversized evidence in stages. The worker
+  bounds the ClawScan subprocess by the smaller of its 45-minute budget and the
+  claim's remaining lease minus completion headroom, so a verdict is never
+  committed after the lease expires; the backend also rejects completion on an
+  expired claim. Deploy the lease before relying on the longer worker budget.
 - A ClawScan judge result is complete only when ClawScan verifies
   a workspace-only inspection challenge and the SHA-256 of a required artifact
   file. Missing or mismatched inspection receipts fail the judge and use the

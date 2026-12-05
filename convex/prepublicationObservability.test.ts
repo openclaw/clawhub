@@ -130,15 +130,52 @@ describe("prepublication observability", () => {
       oldestPendingAgeSeconds: 901,
       oldestReadyAgeSeconds: 901,
     };
+    const terminalOutcomes = {
+      windowHours: 24,
+      isEstimate: false,
+      lastHour: { finalized: 40, blocked: 1, failed: 4, repeatOutcomes: 0 },
+      last24Hours: { finalized: 900, blocked: 9, failed: 60, repeatOutcomes: 1 },
+    };
+    const alert = {
+      rule: "burst",
+      outcomeClass: "skillspector_provenance",
+      windowStart: 900_000,
+      windowEnd: 4_500_000,
+      attempts: 4,
+      distinctPublishers: 4,
+      finalizedInWindow: 40,
+      outcomesInWindow: 45,
+      failureRate: 0.0889,
+    };
     const runQuery = vi.fn(async () => snapshot);
+    const runMutation = vi.fn(async () => ({ terminalOutcomes, alerts: [alert] }));
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
 
-    await expect(logQueueHealthHandler({ runQuery }, {})).resolves.toEqual(snapshot);
-    expect(log).toHaveBeenCalledWith(
-      JSON.stringify({
-        event: "prepublication_queue.snapshot",
-        ...snapshot,
-      }),
-    );
+    await expect(logQueueHealthHandler({ runQuery, runMutation }, {})).resolves.toEqual(snapshot);
+    expect(log.mock.calls).toEqual([
+      [JSON.stringify({ event: "prepublication_queue.snapshot", ...snapshot, terminalOutcomes })],
+      [JSON.stringify({ event: "publication_outcome.alert", ...alert, alertedAt: 1_000_000 })],
+    ]);
+    log.mockRestore();
+  });
+
+  it("keeps the queue snapshot when the terminal-outcome evaluation fails", async () => {
+    const snapshot = { snapshotAt: 1_000_000, pendingChecks: 1 };
+    const runQuery = vi.fn(async () => snapshot);
+    const runMutation = vi.fn(async () => {
+      throw new Error("raw detail that must not be logged");
+    });
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    await expect(logQueueHealthHandler({ runQuery, runMutation }, {})).resolves.toEqual(snapshot);
+    expect(log.mock.calls).toEqual([
+      [JSON.stringify({ event: "prepublication_queue.snapshot", ...snapshot })],
+    ]);
+    expect(error.mock.calls).toEqual([
+      [JSON.stringify({ event: "publication_outcome.evaluation_failed", errorName: "Error" })],
+    ]);
+    log.mockRestore();
+    error.mockRestore();
   });
 });

@@ -1709,10 +1709,18 @@ export const backoffFailedPrePublicationHandoffInternal = internalMutation({
   },
 });
 
+const CLEANUP_UNCONFIRMED_RETRY_ERROR =
+  "ClawScan container cleanup was unconfirmed; retrying on another worker.";
+const CLEANUP_UNCONFIRMED_TERMINAL_ERROR =
+  "ClawScan did not finish in its Docker sandbox and container cleanup could not be confirmed on repeated workers. Publication checks stopped; an operator must review before retrying.";
+
 // A worker that cannot confirm ClawScan container cleanup keeps custody of its
 // workspace and stops claiming, but must not hold the attempt for the whole
 // lease: release the exact claim into the retry backoff and dispatch a fresh
-// worker. This is operational, so it does not count as a scanner failure.
+// worker. The worker's custody stop is unchanged; this only bounds the attempt.
+// Every non-normal native exit (scanner failure, native timeout) ends in this
+// release, so it shares the consecutive scanner-failure budget. Without that, a
+// deterministic failure was redispatched forever and stopped a runner each time.
 export const releasePrePublicationChecksClaimInternal = internalMutation({
   args: {
     attemptId: v.id("publishAttempts"),
@@ -1729,17 +1737,44 @@ export const releasePrePublicationChecksClaimInternal = internalMutation({
     ) {
       return { released: false };
     }
+    const checkFailureCount = previousScannerFailureCount(attempt) + 1;
+    if (checkFailureCount >= MAX_CONSECUTIVE_SCANNER_FAILURES) {
+      // Operator recovery retains the count: a fourth failure is not another notice.
+      if (checkFailureCount === MAX_CONSECUTIVE_SCANNER_FAILURES) {
+        await scheduleTemplateCheckFailureEmail(ctx, attempt, "scan_failed");
+      }
+      // Operational failure, never a policy verdict: no blocked state or findings.
+      await ctx.db.patch(attempt._id, {
+        status: "failed",
+        checks: {
+          ...attempt.checks,
+          clawscan: {
+            status: "failed",
+            summary: CLEANUP_UNCONFIRMED_TERMINAL_ERROR,
+            checkedAt: now,
+          },
+        },
+        checkClaimId: undefined,
+        checkClaimedAt: undefined,
+        checkClaimExpiresAt: undefined,
+        checkClaimLastError: CLEANUP_UNCONFIRMED_TERMINAL_ERROR,
+        checkFailureCount,
+        failedAt: now,
+        updatedAt: now,
+      });
+      return { released: true, terminal: true };
+    }
     await ctx.db.patch(attempt._id, {
       checkClaimExpiresAt: Math.min(
         attempt.checkClaimExpiresAt ?? now,
         now + CHECK_RETRY_BACKOFF_MS,
       ),
-      checkClaimLastError:
-        "ClawScan container cleanup was unconfirmed; retrying on another worker.",
+      checkClaimLastError: CLEANUP_UNCONFIRMED_RETRY_ERROR,
+      checkFailureCount,
       updatedAt: now,
     });
     await requestPublishAttemptDispatch(ctx, attempt._id, CHECK_RETRY_BACKOFF_MS);
-    return { released: true };
+    return { released: true, terminal: false };
   },
 });
 

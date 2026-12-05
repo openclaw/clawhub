@@ -4,13 +4,19 @@ import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "../../convex/_generated/dataModel";
+import { skillScanBudget } from "../../convex/lib/securityWorkerBudgets";
 import { createTestTempDirectories } from "../lib/testTempDirectories";
-import { ClawScanContainerCleanupError } from "./clawscan-docker-cleanup";
+import {
+  ClawScanContainerCleanupError,
+  withClawScanDockerCleanup,
+} from "./clawscan-docker-cleanup";
 import { summarizeClawScanExposure } from "./clawscan-exposure";
 import partialReport from "./fixtures/skillspector-usable-partial.json";
 import {
+  ClawScanLeaseExhaustedError,
   DEFAULT_PREPUBLICATION_CLAWSCAN_TIMEOUT_MS,
   clawScanTimeoutMs,
+  skillClawScanTimeoutMs,
   claimBatchDrainedQueue,
   claimPrePublicationAttempt,
   claimPrePublicationBatch,
@@ -145,7 +151,7 @@ const attempt = {
   displayName: "Demo Skill",
   version: "1.2.3",
   artifactFingerprint: "f".repeat(64),
-  checkClaimExpiresAt: Date.now() + 60_000,
+  checkClaimExpiresAt: Date.now() + 60 * 60_000,
   createdAt: Date.now(),
   files: [
     {
@@ -159,20 +165,60 @@ const attempt = {
 };
 
 describe("pre-publication worker", () => {
-  it("preserves the artifact and requests worker stop when MCP cleanup is unconfirmed", async () => {
+  it("logs only bounded cleanup reasons while preserving the artifact and stopping the worker", async () => {
     let preserved: string | undefined;
     const client = { action: vi.fn(async (..._args: unknown[]) => ({})) };
-    const result = await processPrePublicationAttempt(client, "fixture", attempt, {
-      writeWorkspace: async (_job, workspace) => {
-        preserved = workspace;
-        await mkdir(join(workspace, "artifact"));
-        await writeFile(join(workspace, "artifact/SKILL.md"), "retained mounted fixture");
+    diagnosticLogs.error.mockClear();
+    const confirmChildFinality = vi.fn();
+    const result = await processPrePublicationAttempt(
+      client,
+      "fixture",
+      { ...attempt, kind: "package" },
+      {
+        writeWorkspace: async (_job, workspace) => {
+          preserved = workspace;
+          await mkdir(join(workspace, "artifact"));
+          await writeFile(join(workspace, "artifact/SKILL.md"), "retained mounted fixture");
+        },
+        runTruffleHog: async () => ({ status: "clean" }),
+        runClawScan: async (_job, workspace) => {
+          await writeFile(
+            join(workspace, "docker"),
+            "#!/bin/sh\necho private-daemon-stderr >&2\nexit 1\n",
+            { mode: 0o700 },
+          );
+          return withClawScanDockerCleanup({
+            workspace,
+            env: { PATH: workspace },
+            confirmChildFinality,
+            run: async (_env, notify) => {
+              notify({
+                elapsedMs: 1,
+                cleanupMs: 0,
+                processGroup: "absent",
+                exitCode: 3,
+                timedOut: false,
+                outputLimitExceeded: null,
+              });
+              throw new Error("private-host-stderr /private/workspace?token=fixture");
+            },
+          });
+        },
       },
-      runTruffleHog: async () => ({ status: "clean" }),
-      runClawScan: async () => {
-        throw new ClawScanContainerCleanupError("ClawScan Docker cleanup unconfirmed");
-      },
-    });
+    );
+    tempDirs.track(preserved!);
+    expect(confirmChildFinality).not.toHaveBeenCalled();
+    expect(diagnosticLogs.error.mock.calls).toEqual([
+      [
+        {
+          attemptId: attempt.attemptId,
+          event: "prepublication_container_cleanup_unconfirmed",
+          cleanupFinality: "host_exit",
+          cleanupSweep: "list",
+        },
+        "ClawScan container removal unconfirmed; preserving workspace and stopping worker",
+      ],
+    ]);
     expect(result).toEqual({ completed: false, result: undefined, workerMustStop: true });
     // Custody is kept locally, but the exact claim is released for another worker.
     expect(client.action).toHaveBeenCalledTimes(1);
@@ -181,7 +227,6 @@ describe("pre-publication worker", () => {
       attemptId: attempt.attemptId,
       claimId: attempt.claimId,
     });
-    tempDirs.track(preserved!);
     expect(await readFile(join(preserved!, "artifact/SKILL.md"), "utf8")).toBe(
       "retained mounted fixture",
     );
@@ -195,8 +240,29 @@ describe("pre-publication worker", () => {
     ]);
   });
 
-  it("allows production ClawScan runs up to 15 minutes by default", () => {
-    expect(DEFAULT_PREPUBLICATION_CLAWSCAN_TIMEOUT_MS).toBe(900_000);
+  it("allows skill ClawScan runs up to the 45-minute skill budget by default", () => {
+    expect(DEFAULT_PREPUBLICATION_CLAWSCAN_TIMEOUT_MS).toBe(45 * 60_000);
+    expect(DEFAULT_PREPUBLICATION_CLAWSCAN_TIMEOUT_MS).toBe(skillScanBudget.subprocessMs);
+  });
+
+  it("bounds a skill ClawScan run by the remaining check lease", () => {
+    const now = () => 1_000_000;
+    const minute = 60_000;
+    // A fresh 55m lease leaves the full 45m budget.
+    expect(skillClawScanTimeoutMs({ checkClaimExpiresAt: now() + 55 * minute, now })).toBe(
+      45 * minute,
+    );
+    // An older backend's 30m lease, after 3m of TruffleHog, still completes in time.
+    expect(skillClawScanTimeoutMs({ checkClaimExpiresAt: now() + 27 * minute, now })).toBe(
+      24 * minute,
+    );
+    expect(() =>
+      skillClawScanTimeoutMs({
+        checkClaimExpiresAt: now() + skillScanBudget.completionHeadroomMs,
+        now,
+      }),
+    ).toThrow(ClawScanLeaseExhaustedError);
+    expect(skillClawScanTimeoutMs()).toBe(45 * minute);
   });
 
   it("treats empty scheduled recovery flags as absent", () => {
@@ -1718,6 +1784,97 @@ wait "$child_pid"
     }
   });
 
+  it("stops a hung skill ClawScan before the check lease expires", async () => {
+    const workspace = await tempDirs.create();
+    await mkdir(join(workspace, "artifact"), { recursive: true });
+    await writeFile(join(workspace, "artifact", "SKILL.md"), "# Demo\n");
+    const fakeClawScan = join(workspace, "fake-clawscan");
+    await writeFile(
+      fakeClawScan,
+      `#!/usr/bin/env bash
+printf '%s' "$$" > "\${PWD}/started.pid"
+while true; do sleep 1; done
+`,
+    );
+    await chmod(fakeClawScan, 0o755);
+    vi.stubEnv("PREPUBLICATION_CLAWSCAN_COMMAND", fakeClawScan);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      const started = Date.now();
+      const scanPromise = runNativeClawScan(
+        { job: { targetKind: "skillVersion" }, target: {} } as Parameters<
+          typeof runNativeClawScan
+        >[0],
+        workspace,
+        undefined,
+        undefined,
+        // Only 10 minutes of usable lease remain: far less than the 45m budget.
+        { checkClaimExpiresAt: started + skillScanBudget.completionHeadroomMs + 10 * 60_000 },
+      );
+      const outcome = scanPromise.then(
+        () => "resolved",
+        (error: { timedOut?: boolean }) => error,
+      );
+      await readStartedPid(join(workspace, "started.pid"));
+      await vi.advanceTimersByTimeAsync(10 * 60_000 - 1_000);
+      let settled = false;
+      void outcome.then(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(settled).toBe(false);
+      // Past the lease bound plus the shared runner's bounded cleanup allowance.
+      await vi.advanceTimersByTimeAsync(62_000);
+      expect(await outcome).toMatchObject({ timedOut: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("lets a legitimately slow skill ClawScan run past the old 15-minute limit", async () => {
+    const workspace = await tempDirs.create();
+    await mkdir(join(workspace, "artifact"), { recursive: true });
+    await writeFile(join(workspace, "artifact", "SKILL.md"), "# Demo\n");
+    const fakeClawScan = join(workspace, "fake-clawscan");
+    const release = join(workspace, "release");
+    await writeFile(
+      fakeClawScan,
+      `#!/usr/bin/env bash
+printf '%s' "$$" > "\${PWD}/started.pid"
+while [ ! -e "${release}" ]; do sleep 0.05; done
+exit 0
+`,
+    );
+    await chmod(fakeClawScan, 0o755);
+    vi.stubEnv("PREPUBLICATION_CLAWSCAN_COMMAND", fakeClawScan);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      const scanPromise = runNativeClawScan(
+        { job: { targetKind: "skillVersion" }, target: {} } as Parameters<
+          typeof runNativeClawScan
+        >[0],
+        workspace,
+        undefined,
+        undefined,
+        { checkClaimExpiresAt: Date.now() + skillScanBudget.publicationLeaseMs },
+      );
+      const outcome = scanPromise.then(
+        () => "resolved",
+        (error: { timedOut?: boolean }) => error,
+      );
+      await readStartedPid(join(workspace, "started.pid"));
+      // 30 simulated minutes: twice the old limit, still inside the skill budget.
+      await vi.advanceTimersByTimeAsync(30 * 60_000);
+      vi.useRealTimers();
+      await writeFile(release, "");
+      const settled = await outcome;
+      // The run is not timed out; it ends normally (here without a result file).
+      expect(settled === "resolved" || !(settled as { timedOut?: boolean }).timedOut).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     ["stdout", 33 * 1024 * 1024],
     ["stderr", 2 * 1024 * 1024],
@@ -1773,4 +1930,7 @@ it("gives only the qualified plugin subprocess stage headroom beyond native 30m"
   vi.stubEnv("PREPUBLICATION_CLAWSCAN_TIMEOUT_MS", "123456");
   expect(clawScanTimeoutMs()).toBe(123456);
   expect(clawScanTimeoutMs(true)).toBe(3600000);
+  // An override can only shorten the skill budget the lease is sized for.
+  vi.stubEnv("PREPUBLICATION_CLAWSCAN_TIMEOUT_MS", String(4 * 60 * 60_000));
+  expect(clawScanTimeoutMs()).toBe(45 * 60_000);
 });
