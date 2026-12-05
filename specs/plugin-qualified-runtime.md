@@ -49,12 +49,12 @@ including #5010 (SkillSpector 2.13.7 `complete_with_caveats`).
 
 PENDING: this names the [ClawScan #227](https://github.com/openclaw/clawscan/pull/227) candidate head. Replace it with the merge commit and its source tree, and record the qualification in the pull request, before this binding is used.
 
-The default host source for both workers is `7902473f41b1fbd9c51bb758e345285285ab1e11`, with source tree `efa33fdad2b8b8cb8171857434c9e3c49c7f9975`. The runtime tree is unchanged at `b2a30606b8e045254a197690a453efaf676e2b1b`, so plugins and Templates keep the immutable tools image `ghcr.io/openclaw/clawscan-runtime@sha256:72c4c360b8761d190a60d873528c9e72748cc5a32b907e8dd51d30e7ca37ab53` and the scanner tools qualified for the SkillSpector 2.13.7 binding below.
+The default host source for both workers is `1f73a040647143a19fe6e8e7cae239b5a3bef010`, with source tree `96e45ed5f58c05c87f1b78dd6c823b875b35ff3f`. The runtime tree is unchanged at `b2a30606b8e045254a197690a453efaf676e2b1b`, so plugins and Templates keep the immutable tools image `ghcr.io/openclaw/clawscan-runtime@sha256:72c4c360b8761d190a60d873528c9e72748cc5a32b907e8dd51d30e7ca37ab53` and the scanner tools qualified for the SkillSpector 2.13.7 binding below.
 
 Changes since that binding:
 
 - [ClawScan #226](https://github.com/openclaw/clawscan/pull/226) reads SkillSpector's JSON from stdout when ClawScan's Docker sandbox is on. Prepublication skill workers run with `PREPUBLICATION_CLAWSCAN_SANDBOX=off` and keep the file-output path.
-- ClawScan #227: the `clawhub` evidence-only judge declares a 1,000,000-character / 200,000-estimated-token input limit. An oversized prompt fails with `judge.errorCode: input_too_large` and no model call, where Codex previously refused it. The judge command also fails closed when Codex reports 244,800 or more tokens (the point where Codex 0.164 may compact context). Staged review is shipped **disabled**; ClawHub additionally rejects staged verdicts unless `CLAWHUB_CLAWSCAN_ALLOW_STAGED_JUDGE=true`. The verdict prompt and schema paths are unchanged, so existing provenance checks apply.
+- ClawScan #227: the `clawhub` evidence-only judge declares an input limit equal to the Codex app-server's own (1,048,576 characters, refused only above). A prompt Codex would refuse now fails with `judge.errorCode: input_too_large` and no model call; every accepted prompt and the judge command stay byte-identical to the previous binding (replay of 10,881 published uploads: 0 prompt differences, 0 refusals). Staged review is shipped **disabled**; ClawHub additionally rejects staged verdicts unless `CLAWHUB_CLAWSCAN_ALLOW_STAGED_JUDGE=true`. The verdict prompt and schema paths are unchanged, so existing provenance checks apply.
 
 ## SkillSpector 2.13.7 binding
 
