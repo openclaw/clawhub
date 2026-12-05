@@ -1444,34 +1444,49 @@ describe("ClawScan judge delivery", () => {
     expect((await runFixture(artifact, "skillVersion")).check.status).toBe("failed");
   });
 
-  async function typedFailureFixture(errorCode: string, commandStarted: boolean) {
+  async function typedFailureFixture(errorCode: string, commandStarted: boolean, size = 1_500_000) {
     const artifact = await completedSkillFixture("benign");
     artifact.status = "failed";
     artifact.complete = false;
+    const single = errorCode === "input_too_large";
     artifact.judge = {
       status: "failed",
       commandStarted,
-      error: "judge prompt is 2346449 characters, over the declared input limit",
+      error: "judge prompt is over the declared input limit",
       errorCode,
       result: null,
-      input: { delivery: errorCode === "input_too_large" ? "single" : "staged" },
-      ...(errorCode === "input_too_large" ? {} : { review: stagedReview([[0], [1]]) }),
+      input: single
+        ? { delivery: "single", maxChars: 1_048_576, maxEstimatedTokens: 0, singleChars: size }
+        : {
+            delivery: "staged",
+            chars: size,
+            estimatedTokens: Math.ceil(size / 3),
+            maxChars: 1_000_000,
+            maxEstimatedTokens: 200_000,
+          },
+      ...(single ? {} : { review: stagedReview([[0], [1]]) }),
     };
     return artifact;
   }
 
   it.each([
-    ["input_too_large", false, "input_too_large"],
-    ["staged_evidence_too_large", false, "staged_evidence_too_large"],
-    ["staged_synthesis_too_large", false, "staged_synthesis_too_large"],
+    // 1,500,000 is 43% over 1,048,576; 1,200,000 is 14% over.
+    ["input_too_large", false, 1_500_000, "input_too_large"],
+    ["input_too_large", false, 1_363_149, "input_too_large"],
+    ["input_too_large", false, 1_363_148, undefined],
+    ["input_too_large", false, 1_200_000, undefined],
+    ["staged_synthesis_too_large", false, 1_500_000, "staged_synthesis_too_large"],
+    ["staged_synthesis_too_large", false, 650_000, undefined],
     // After review commands ran, the outcome depended on model output.
-    ["staged_synthesis_too_large", true, undefined],
-    ["staged_review_incomplete", true, undefined],
-    ["staged_verdict_failed", true, undefined],
+    ["staged_synthesis_too_large", true, 1_500_000, undefined],
+    ["staged_evidence_too_large", false, 1_500_000, undefined],
+    ["staged_setup_failed", false, 1_500_000, undefined],
+    ["staged_review_incomplete", true, 1_500_000, undefined],
+    ["staged_verdict_failed", true, 1_500_000, undefined],
   ] as const)(
-    "classifies %s (commands started: %s) for retries",
-    async (errorCode, commandStarted, expected) => {
-      const artifact = await typedFailureFixture(errorCode, commandStarted);
+    "classifies %s (commands started: %s, size %d) for retries",
+    async (errorCode, commandStarted, size, expected) => {
+      const artifact = await typedFailureFixture(errorCode, commandStarted, size);
       const result = await runFixture(
         artifact,
         "skillVersion",

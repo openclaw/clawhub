@@ -112,30 +112,48 @@ export function hasScannerExecution(value: unknown) {
     (scanner.exitCode as number) <= 255,
   );
 }
-// ClawScan judge failures that are a property of the evidence and the pinned
-// limits, not of the run: retrying the same bytes cannot succeed. A synthesis
-// failure is deterministic only when ClawScan refused it before any review
-// command started (the severity floor alone cannot fit).
-const deterministicJudgeErrorCodes = new Set([
-  "input_too_large",
-  "staged_evidence_too_large",
-  "staged_setup_failed",
-]);
+// A ClawScan judge refusal by size is worth retrying unless the evidence is far
+// over the limit: SkillSpector's own model calls make the same upload's prompt
+// vary between runs (median 3%, 90th percentile 14%, maximum 29% across 297
+// retried large attempts). At 30% or more over the limit on a measured
+// dimension, a retry of the same bytes cannot plausibly fit.
+const NON_RETRYABLE_SIZE_MARGIN = 1.3;
 export type NonRetryableClawScanFailure =
   | "input_too_large"
-  | "staged_evidence_too_large"
-  | "staged_setup_failed"
   | "staged_synthesis_too_large"
   | "staged_delivery_not_allowed";
+function farOverLimit(size: unknown, limit: unknown) {
+  return (
+    Number.isSafeInteger(size) &&
+    Number.isSafeInteger(limit) &&
+    (limit as number) > 0 &&
+    (size as number) >= NON_RETRYABLE_SIZE_MARGIN * (limit as number)
+  );
+}
 export function deterministicJudgeFailure(
   run: Record<string, unknown> | undefined,
 ): NonRetryableClawScanFailure | undefined {
   const judge = object(run?.judge);
   const code = judge?.errorCode;
-  if (judge?.status !== "failed" || typeof code !== "string") return;
-  if (deterministicJudgeErrorCodes.has(code)) return code as NonRetryableClawScanFailure;
-  if (code === "staged_synthesis_too_large" && judge.commandStarted === false)
+  const input = object(judge?.input);
+  if (judge?.status !== "failed" || judge.commandStarted !== false || !input) return;
+  // The single prompt that was never sent.
+  if (
+    code === "input_too_large" &&
+    (farOverLimit(input.singleChars, input.maxChars) ||
+      farOverLimit(input.singleEstimatedTokens, input.maxEstimatedTokens))
+  )
+    return "input_too_large";
+  // The severity floor alone did not fit the staged verdict prompt, before any
+  // review command started.
+  if (
+    code === "staged_synthesis_too_large" &&
+    (farOverLimit(input.chars, input.maxChars) ||
+      farOverLimit(input.estimatedTokens, input.maxEstimatedTokens))
+  )
     return "staged_synthesis_too_large";
+  // Other staged codes (evidence over chunk caps, setup failures that may be
+  // a cancelled or timed-out run) keep the normal retry budget.
 }
 
 // Staged delivery (ClawScan judge.stagedReview) adds model review calls whose

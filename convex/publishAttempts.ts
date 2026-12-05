@@ -67,8 +67,6 @@ const nonRetryableClawScanFailureValidator = v.object({
   nonRetryable: v.literal(true),
   code: v.union(
     v.literal("input_too_large"),
-    v.literal("staged_evidence_too_large"),
-    v.literal("staged_setup_failed"),
     v.literal("staged_synthesis_too_large"),
     v.literal("staged_delivery_not_allowed"),
   ),
