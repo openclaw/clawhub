@@ -203,6 +203,8 @@ import type * as lib_publicApiOrigin from "../lib/publicApiOrigin.js";
 import type * as lib_publicBrowse from "../lib/publicBrowse.js";
 import type * as lib_publicPluginArtwork from "../lib/publicPluginArtwork.js";
 import type * as lib_publicRouteReservations from "../lib/publicRouteReservations.js";
+import type * as lib_publicationOutcomeContract from "../lib/publicationOutcomeContract.js";
+import type * as lib_publicationOutcomes from "../lib/publicationOutcomes.js";
 import type * as lib_publishAttemptOperationalRecovery from "../lib/publishAttemptOperationalRecovery.js";
 import type * as lib_publishAttemptState from "../lib/publishAttemptState.js";
 import type * as lib_publishLimits from "../lib/publishLimits.js";
@@ -606,6 +608,8 @@ declare const fullApi: ApiFromModules<{
   "lib/publicBrowse": typeof lib_publicBrowse;
   "lib/publicPluginArtwork": typeof lib_publicPluginArtwork;
   "lib/publicRouteReservations": typeof lib_publicRouteReservations;
+  "lib/publicationOutcomeContract": typeof lib_publicationOutcomeContract;
+  "lib/publicationOutcomes": typeof lib_publicationOutcomes;
   "lib/publishAttemptOperationalRecovery": typeof lib_publishAttemptOperationalRecovery;
   "lib/publishAttemptState": typeof lib_publishAttemptState;
   "lib/publishLimits": typeof lib_publishLimits;
