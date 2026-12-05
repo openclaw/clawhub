@@ -170,7 +170,8 @@ jobs:
       PREPUBLICATION_CHECK_KIND: ${{ github.event.client_payload.kind || inputs.kind || '' }}
       PREPUBLICATION_CHECK_SLUG: ${{ github.event.client_payload.slug || inputs.slug || '' }}
       PREPUBLICATION_CHECK_VERSION: ${{ github.event.client_payload.version || inputs.version || '' }}
-      PREPUBLICATION_CLAWSCAN_TIMEOUT_MS: ${{ vars.PREPUBLICATION_CLAWSCAN_TIMEOUT_MS || '900000' }}
+      # The skill ClawScan budget is owned by code and sized with the 55m check
+      # lease (convex/lib/securityWorkerBudgets.ts); the repository variable is unused.
       # Enable only after the backend accepts scannerSource on worker claims.
       PREPUBLICATION_REPORT_SCANNER_SOURCE: ${{ vars.PREPUBLICATION_REPORT_SCANNER_SOURCE || 'false' }}
       # The runner is disposable and installs the reviewed, source-pinned host scanners below.

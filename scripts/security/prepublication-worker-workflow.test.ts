@@ -141,13 +141,13 @@ describe("pre-publication publish worker workflow", () => {
       "${{ fromJSON((github.event_name == 'repository_dispatch' || (github.event_name == 'workflow_dispatch' && inputs['attempt-id'] != '')) && '[0]' || '[0,1]') }}",
     );
     expect(job.strategy?.["max-parallel"]).toBe(2);
+    // The skill ClawScan budget is owned by code and sized with the check lease.
+    expect(job.env).not.toHaveProperty("PREPUBLICATION_CLAWSCAN_TIMEOUT_MS");
     expect(job.env).toMatchObject({
       CONVEX_URL:
         "${{ github.ref == 'refs/heads/staging' && 'https://cheery-civet-733.convex.cloud' || (github.ref == 'refs/heads/main' && inputs['target-environment'] == 'test' && 'https://academic-chihuahua-392.convex.cloud' || vars.CONVEX_URL || vars.VITE_CONVEX_URL || 'https://wry-manatee-359.convex.cloud') }}",
       PREPUBLICATION_WORKER_ENVIRONMENT:
         "${{ github.ref == 'refs/heads/staging' && 'staging' || (github.ref == 'refs/heads/main' && inputs['target-environment'] == 'test' && 'test' || 'production') }}",
-      PREPUBLICATION_CLAWSCAN_TIMEOUT_MS:
-        "${{ vars.PREPUBLICATION_CLAWSCAN_TIMEOUT_MS || '900000' }}",
       PREPUBLICATION_CLAWSCAN_SANDBOX: "off",
       PREPUBLICATION_CHECK_ATTEMPT_ID:
         "${{ github.event.client_payload.attempt_id || inputs['attempt-id'] || '' }}",
