@@ -45,9 +45,18 @@ including #5010 (SkillSpector 2.13.7 `complete_with_caveats`).
   semantic-analyzer accounting; until it exists, a pin bump needs a manual trial
   on real uploads in the Test environment before merge.
 
+## ClawScan judge input limit binding
+
+The default host source for both workers is `ed969ee5cba3cd1577ec402506e66704e6c1f9c5` (merged [ClawScan #227](https://github.com/openclaw/clawscan/pull/227)), with source tree `96e45ed5f58c05c87f1b78dd6c823b875b35ff3f`. The runtime tree is unchanged at `b2a30606b8e045254a197690a453efaf676e2b1b`, so plugins and Templates keep the immutable tools image `ghcr.io/openclaw/clawscan-runtime@sha256:72c4c360b8761d190a60d873528c9e72748cc5a32b907e8dd51d30e7ca37ab53` and the scanner tools qualified for the SkillSpector 2.13.7 binding below.
+
+Changes since that binding:
+
+- [ClawScan #226](https://github.com/openclaw/clawscan/pull/226) reads SkillSpector's JSON from stdout when ClawScan's Docker sandbox is on. Prepublication skill workers run with `PREPUBLICATION_CLAWSCAN_SANDBOX=off` and keep the file-output path.
+- ClawScan #227: the `clawhub` evidence-only judge declares an input limit equal to the Codex app-server's own (1,048,576 characters, refused only above). A prompt Codex would refuse now fails with `judge.errorCode: input_too_large` and no model call; every accepted prompt and the judge command stay byte-identical to the previous binding (replay of 10,881 published uploads: 0 prompt differences, 0 refusals). Staged review is shipped **disabled**; ClawHub additionally rejects staged verdicts unless `CLAWHUB_CLAWSCAN_ALLOW_STAGED_JUDGE=true`. The verdict prompt and schema paths are unchanged, so existing provenance checks apply.
+
 ## SkillSpector 2.13.7 binding
 
-The default host source for both workers is `d5c03ade5570e18d656be01a176f4fab595b3def` ([ClawScan #225](https://github.com/openclaw/clawscan/pull/225)), with source tree `ec9f95360c6de96d25fc2ea9745e4486e236d0a7` and runtime tree `b2a30606b8e045254a197690a453efaf676e2b1b`. Plugins and Templates use the matching immutable tools image `ghcr.io/openclaw/clawscan-runtime@sha256:72c4c360b8761d190a60d873528c9e72748cc5a32b907e8dd51d30e7ca37ab53`. The [native publication](https://github.com/openclaw/clawscan/actions/runs/46527933418/attempts/2) produced both platform proofs in the same attempt. These are producer checks, not a stored production scan.
+The previous default host source for both workers was `d5c03ade5570e18d656be01a176f4fab595b3def` ([ClawScan #225](https://github.com/openclaw/clawscan/pull/225)), with source tree `ec9f95360c6de96d25fc2ea9745e4486e236d0a7` and runtime tree `b2a30606b8e045254a197690a453efaf676e2b1b`. Plugins and Templates use the matching immutable tools image `ghcr.io/openclaw/clawscan-runtime@sha256:72c4c360b8761d190a60d873528c9e72748cc5a32b907e8dd51d30e7ca37ab53`. The [native publication](https://github.com/openclaw/clawscan/actions/runs/46527933418/attempts/2) produced both platform proofs in the same attempt. These are producer checks, not a stored production scan.
 
 SkillSpector leaves budget-only gaps visible as partial inspection without scoring those gaps as HIGH findings. Content-related failures and failed artifact inventory retain their findings. No historical scan is rewritten.
 
