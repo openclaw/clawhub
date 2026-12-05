@@ -9,8 +9,8 @@
 // security-sensitive and needs a reviewer's eyes. Without --base-root the
 // recorded decisions in the corpus are used as the base.
 
-import { appendFileSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { DEFAULT_CORPUS_PATH, loadValidator } from "./clawscan-replay-build";
 import {
@@ -42,6 +42,27 @@ export function loadCorpus(path = DEFAULT_CORPUS_PATH): ReplayCorpus {
   if (corpus.schemaVersion !== CORPUS_SCHEMA_VERSION)
     throw new Error(`unsupported replay corpus schema ${String(corpus.schemaVersion)}`);
   return corpus;
+}
+
+/**
+ * Union of the base branch's corpus and this branch's corpus, so a branch
+ * cannot pass the gate by deleting shapes or dropping fail-closed flags.
+ */
+export function mergeCorpora(branch: ReplayCorpus, base: ReplayCorpus | undefined): ReplayCase[] {
+  if (!base) return branch.cases;
+  const key = (entry: ReplayCase) =>
+    JSON.stringify([entry.kind, entry.profile, entry.scannerSet, entry.artifact]);
+  const merged = new Map(branch.cases.map((entry) => [key(entry), entry]));
+  const ids = new Set(branch.cases.map((entry) => entry.id));
+  for (const entry of base.cases) {
+    const existing = merged.get(key(entry));
+    if (existing) {
+      if (entry.mustReject && !existing.mustReject)
+        merged.set(key(entry), { ...existing, mustReject: true, failClosed: entry.failClosed });
+    } else
+      merged.set(key(entry), { ...entry, id: ids.has(entry.id) ? `base:${entry.id}` : entry.id });
+  }
+  return [...merged.values()];
 }
 
 export function compareReplay(
@@ -153,8 +174,13 @@ async function main() {
     );
   });
   const base = baseRoot ? await loadValidator(baseRoot) : undefined;
+  const baseCorpusPath = baseRoot ? join(baseRoot, DEFAULT_CORPUS_PATH) : undefined;
+  // The base corpus is absent only before this gate first lands.
+  const baseCorpus =
+    baseCorpusPath && existsSync(baseCorpusPath) ? loadCorpus(baseCorpusPath) : undefined;
+  const cases = mergeCorpora(corpus, baseCorpus);
   const report = compareReplay(
-    corpus.cases,
+    cases,
     base
       ? (entry, artifact) => decide(base, artifact, entry.scannerSet, entry.profile)
       : (entry) => entry.expected,
@@ -162,7 +188,7 @@ async function main() {
   );
   const text = `${formatReplayReport(report, corpus.realReports)}\nBase: ${
     baseRoot ? resolve(baseRoot) : `recorded decisions (${corpus.builtAgainst})`
-  }\n`;
+  }${baseCorpus ? ` (corpus: union of base and branch, ${cases.length} shapes)` : ""}\n`;
   console.log(text);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
   if (!replayPassed(report)) process.exit(1);

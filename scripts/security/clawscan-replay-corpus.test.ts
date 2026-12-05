@@ -17,6 +17,7 @@ import {
   compareReplay,
   formatReplayReport,
   loadCorpus,
+  mergeCorpora,
   replayPassed,
 } from "./clawscan-replay-gate";
 import * as validator from "./run-codex-scan-worker";
@@ -364,6 +365,17 @@ describe("replay gate comparison", () => {
     );
     expect(report.failClosedAccepted.map((diff) => diff.entry.id)).toEqual(["case-2"]);
     expect(replayPassed(report)).toBe(false);
+  });
+
+  it("replays shapes the branch deleted and keeps the base's fail-closed flags", () => {
+    const [first, second] = corpus.cases;
+    const branch = { ...corpus, cases: [{ ...first!, mustReject: undefined }] };
+    const base = { ...corpus, cases: [{ ...first!, mustReject: true as const }, second!] };
+    const merged = mergeCorpora(branch, base);
+    expect(merged).toHaveLength(2);
+    expect(merged[0]!.mustReject).toBe(true);
+    expect(merged[1]!.id).toBe(second!.id);
+    expect(mergeCorpora(branch, undefined)).toBe(branch.cases);
   });
 
   it("passes when only acceptance mappings are unchanged", () => {
