@@ -1347,3 +1347,160 @@ describe("Template-only native MCP consumer", () => {
     }
   });
 });
+
+describe("ClawScan judge delivery", () => {
+  function stagedReview(chunks: number[][], status = "completed") {
+    const manifest = chunks.flatMap((refs, chunk) =>
+      refs.map((index) => ({
+        ref: `skillspector:issues#${index}`,
+        sha256: createHash("sha256").update(String(index)).digest("hex"),
+        chunk: chunk + 1,
+      })),
+    );
+    return {
+      manifestSha256: createHash("sha256").update(JSON.stringify(manifest)).digest("hex"),
+      items: manifest.length,
+      manifest,
+      chunks: chunks.map((refs, index) => ({
+        index: index + 1,
+        items: refs.length,
+        status,
+        attempts: 1,
+        attemptResults: [{ commandStarted: true, status, error: "", result: {}, durationMs: 5 }],
+      })),
+    };
+  }
+  async function stagedSkillFixture(review = stagedReview([[0], [1]])) {
+    const artifact = await completedSkillFixture("suspicious");
+    artifact.judge.input = { delivery: "staged", chars: 400_000, estimatedTokens: 150_000 };
+    artifact.judge.review = review;
+    return artifact;
+  }
+
+  it("keeps accepting single-prompt runs with or without an input record", async () => {
+    const artifact = await completedSkillFixture("suspicious");
+    expect((await runFixture(artifact, "skillVersion")).analysis?.verdict).toBe("suspicious");
+    artifact.judge.input = { delivery: "single", chars: 1000, estimatedTokens: 400 };
+    expect((await runFixture(artifact, "skillVersion")).analysis?.verdict).toBe("suspicious");
+    artifact.judge.input = { delivery: "chunked" };
+    expect(() => validateDecisionsRun(artifact, ["skillspector", "aig"])).toThrow(
+      "delivery record was invalid",
+    );
+  });
+
+  it("rejects a staged verdict unless ClawHub enables staged delivery, without retrying it", async () => {
+    const artifact = await stagedSkillFixture();
+    const result = await runFixture(artifact, "skillVersion");
+    expect(result.check.status).toBe("failed");
+    expect(result.analysis).toBeUndefined();
+    expect("nonRetryable" in result ? result.nonRetryable : undefined).toBe(
+      "staged_delivery_not_allowed",
+    );
+    expect(() => validateDecisionsRun(artifact, ["skillspector", "aig"])).toThrow(
+      "staged judge delivery is not enabled",
+    );
+  });
+
+  it("accepts a consistent staged verdict when enabled and counts its review calls", async () => {
+    vi.stubEnv("CLAWHUB_CLAWSCAN_ALLOW_STAGED_JUDGE", "true");
+    const artifact = await stagedSkillFixture();
+    expect((await runFixture(artifact, "skillVersion")).analysis?.verdict).toBe("suspicious");
+    // Two review calls plus the verdict call.
+    expect(clawScanExposure(artifact).judgeInvocations).toBe(3);
+  });
+
+  it.each([
+    [
+      "an item outside every chunk",
+      () => {
+        const review = stagedReview([[0], [1]]);
+        review.manifest[1]!.chunk = 3;
+        review.manifestSha256 = createHash("sha256")
+          .update(JSON.stringify(review.manifest))
+          .digest("hex");
+        return review;
+      },
+    ],
+    [
+      "a chunk count that disagrees",
+      () => {
+        const review = stagedReview([[0], [1]]);
+        review.chunks[0]!.items = 2;
+        return review;
+      },
+    ],
+    ["an incomplete chunk", () => stagedReview([[0], [1]], "failed")],
+    [
+      "a manifest digest that does not match",
+      () => ({ ...stagedReview([[0], [1]]), manifestSha256: "0".repeat(64) }),
+    ],
+    ["more than eight chunks", () => stagedReview([[0], [1], [2], [3], [4], [5], [6], [7], [8]])],
+  ])("rejects a staged verdict with %s", async (_label, review) => {
+    vi.stubEnv("CLAWHUB_CLAWSCAN_ALLOW_STAGED_JUDGE", "true");
+    const artifact = await stagedSkillFixture(review());
+    expect(() => validateDecisionsRun(artifact, ["skillspector", "aig"])).toThrow(
+      /staged judge (review|manifest)/,
+    );
+    expect((await runFixture(artifact, "skillVersion")).check.status).toBe("failed");
+  });
+
+  async function typedFailureFixture(errorCode: string, commandStarted: boolean) {
+    const artifact = await completedSkillFixture("benign");
+    artifact.status = "failed";
+    artifact.complete = false;
+    artifact.judge = {
+      status: "failed",
+      commandStarted,
+      error: "judge prompt is 2346449 characters, over the declared input limit",
+      errorCode,
+      result: null,
+      input: { delivery: errorCode === "input_too_large" ? "single" : "staged" },
+      ...(errorCode === "input_too_large" ? {} : { review: stagedReview([[0], [1]]) }),
+    };
+    return artifact;
+  }
+
+  it.each([
+    ["input_too_large", false, "input_too_large"],
+    ["staged_evidence_too_large", false, "staged_evidence_too_large"],
+    ["staged_synthesis_too_large", false, "staged_synthesis_too_large"],
+    // After review commands ran, the outcome depended on model output.
+    ["staged_synthesis_too_large", true, undefined],
+    ["staged_review_incomplete", true, undefined],
+    ["staged_verdict_failed", true, undefined],
+  ] as const)(
+    "classifies %s (commands started: %s) for retries",
+    async (errorCode, commandStarted, expected) => {
+      const artifact = await typedFailureFixture(errorCode, commandStarted);
+      const result = await runFixture(
+        artifact,
+        "skillVersion",
+        false,
+        false,
+        "code-plugin",
+        false,
+        undefined,
+        {
+          exitCode: 1,
+        },
+      );
+      expect(result.check.status).toBe("failed");
+      expect("nonRetryable" in result ? result.nonRetryable : undefined).toBe(expected);
+      if (expected)
+        expect(result.check.summary).toContain("retrying the same upload cannot succeed");
+    },
+  );
+
+  it("accounts for model calls of typed judge failures", async () => {
+    const refused = await typedFailureFixture("input_too_large", false);
+    expect(clawScanExposure(refused)).toMatchObject({
+      judgeInvocations: 0,
+      judgeOperationalFailures: 0,
+    });
+    const reviewed = await typedFailureFixture("staged_review_incomplete", true);
+    expect(clawScanExposure(reviewed)).toMatchObject({
+      judgeInvocations: 2,
+      judgeOperationalFailures: 0,
+    });
+  });
+});

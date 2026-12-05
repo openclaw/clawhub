@@ -97,6 +97,8 @@ jobs:
       CODEX_SECURITY_SCAN_ASSIGNED_JOBS: ${{ inputs['assigned-jobs'] || '' }}
       CODEX_SECURITY_SCAN_LANE: ${{ matrix.lane }}
       CODEX_SECURITY_SCAN_CLAWSCAN_TIMEOUT_MS: ${{ vars.CODEX_SECURITY_SCAN_CLAWSCAN_TIMEOUT_MS || '900000' }}
+      # Staged ClawScan judge delivery stays rejected until a real-model qualification.
+      CLAWHUB_CLAWSCAN_ALLOW_STAGED_JUDGE: ${{ vars.CLAWHUB_CLAWSCAN_ALLOW_STAGED_JUDGE || 'false' }}
       # Report-only Endor analysis for code-plugin releases; set to 0 to stop it.
       CODEX_SECURITY_SCAN_ENDOR_ENABLED: ${{ vars.CODEX_SECURITY_SCAN_ENDOR_ENABLED || '0' }}
       CODEX_SECURITY_SCAN_ENDOR_IMAGE: ${{ vars.CODEX_SECURITY_SCAN_ENDOR_IMAGE }}
