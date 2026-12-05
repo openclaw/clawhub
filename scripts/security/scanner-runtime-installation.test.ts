@@ -19,7 +19,7 @@ import { describe, expect, it } from "vitest";
 const run = promisify(execFile);
 const scripts = resolve("scripts/security");
 const pin = "c3cfaf1515a47685786d72f031c714b1e5d9b34e";
-const candidate = "1f73a040647143a19fe6e8e7cae239b5a3bef010";
+const candidate = "ed969ee5cba3cd1577ec402506e66704e6c1f9c5";
 const candidateTree = "96e45ed5f58c05c87f1b78dd6c823b875b35ff3f";
 const runtimeTree = "b2a30606b8e045254a197690a453efaf676e2b1b";
 const image =

@@ -47,9 +47,7 @@ including #5010 (SkillSpector 2.13.7 `complete_with_caveats`).
 
 ## ClawScan judge input limit binding
 
-PENDING: this names the [ClawScan #227](https://github.com/openclaw/clawscan/pull/227) candidate head. Replace it with the merge commit and its source tree, and record the qualification in the pull request, before this binding is used.
-
-The default host source for both workers is `1f73a040647143a19fe6e8e7cae239b5a3bef010`, with source tree `96e45ed5f58c05c87f1b78dd6c823b875b35ff3f`. The runtime tree is unchanged at `b2a30606b8e045254a197690a453efaf676e2b1b`, so plugins and Templates keep the immutable tools image `ghcr.io/openclaw/clawscan-runtime@sha256:72c4c360b8761d190a60d873528c9e72748cc5a32b907e8dd51d30e7ca37ab53` and the scanner tools qualified for the SkillSpector 2.13.7 binding below.
+The default host source for both workers is `ed969ee5cba3cd1577ec402506e66704e6c1f9c5` (merged [ClawScan #227](https://github.com/openclaw/clawscan/pull/227)), with source tree `96e45ed5f58c05c87f1b78dd6c823b875b35ff3f`. The runtime tree is unchanged at `b2a30606b8e045254a197690a453efaf676e2b1b`, so plugins and Templates keep the immutable tools image `ghcr.io/openclaw/clawscan-runtime@sha256:72c4c360b8761d190a60d873528c9e72748cc5a32b907e8dd51d30e7ca37ab53` and the scanner tools qualified for the SkillSpector 2.13.7 binding below.
 
 Changes since that binding:
 
