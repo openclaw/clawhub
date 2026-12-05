@@ -736,6 +736,23 @@ See also: [acceptable-usage.md](./acceptable-usage.md) for the marketplace polic
   judges still fail closed. The original report and process diagnostics remain
   unchanged; the completed independent judge remains the risk authority, so
   malicious still blocks and suspicious retains its warning semantics.
+- ClawScan may declare a judge input limit and, optionally, stage oversized
+  evidence through model review calls (`judge.input.delivery: staged`). ClawHub
+  rejects a staged verdict unless `CLAWHUB_CLAWSCAN_ALLOW_STAGED_JUDGE=true`
+  (default off, enable only after a real-model qualification); when allowed,
+  every manifest item must be assigned to a completed chunk, chunk counts and the
+  manifest digest must agree, and review calls count as judge invocations.
+  A ClawScan judge refused by size (`input_too_large`, or
+  `staged_synthesis_too_large` before any review started) cannot succeed on a
+  retry of the same bytes only when it is far over the limit: SkillSpector's
+  own model calls make the same upload's prompt vary between runs (up to 29%
+  in retried large attempts). At 30% or more over a measured limit, and once
+  the backend accepts `clawscanFailure` and
+  `PREPUBLICATION_REPORT_NONRETRYABLE_FAILURES=true`, such an attempt fails once
+  instead of spending three automatic retries; so does a staged verdict while
+  staged delivery is disabled. Smaller overruns, other staged codes (including
+  setup failures, which may come from a cancelled or timed-out run) and all
+  other failures keep the retry budget; operator retries remain available.
 - Changes to these admission rules, the ClawScan pin or the scanner runtime must
   pass the structural replay gate described in
   [ClawScan consumer runtime](plugin-qualified-runtime.md#replay-gate-for-pin-and-validator-changes):

@@ -75,6 +75,9 @@ export function clawScanExposure(
     return unknown;
   if (
     isTypedScannerJudgeRun(run) ||
+    // Typed ClawScan judge failures (input over the declared limit, staged
+    // review) carry review accounting even when no verdict command ran.
+    typeof record(run.judge)?.errorCode === "string" ||
     record(run.judge)?.command?.toString().includes("clawscan-decisions-judge")
   ) {
     const accounting = decisionsJudgeAccounting(run);

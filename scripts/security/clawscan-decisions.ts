@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import {
@@ -111,15 +112,161 @@ export function hasScannerExecution(value: unknown) {
     (scanner.exitCode as number) <= 255,
   );
 }
+// A ClawScan judge refusal by size is worth retrying unless the evidence is far
+// over the limit: SkillSpector's own model calls make the same upload's prompt
+// vary between runs (median 3%, 90th percentile 14%, maximum 29% across 297
+// retried large attempts). At 30% or more over the limit on a measured
+// dimension, a retry of the same bytes cannot plausibly fit.
+const NON_RETRYABLE_SIZE_MARGIN = 1.3;
+export type NonRetryableClawScanFailure =
+  | "input_too_large"
+  | "staged_synthesis_too_large"
+  | "staged_delivery_not_allowed";
+function farOverLimit(size: unknown, limit: unknown) {
+  return (
+    Number.isSafeInteger(size) &&
+    Number.isSafeInteger(limit) &&
+    (limit as number) > 0 &&
+    (size as number) >= NON_RETRYABLE_SIZE_MARGIN * (limit as number)
+  );
+}
+export function deterministicJudgeFailure(
+  run: Record<string, unknown> | undefined,
+): NonRetryableClawScanFailure | undefined {
+  const judge = object(run?.judge);
+  const code = judge?.errorCode;
+  const input = object(judge?.input);
+  if (judge?.status !== "failed" || judge.commandStarted !== false || !input) return;
+  // The single prompt that was never sent.
+  if (
+    code === "input_too_large" &&
+    (farOverLimit(input.singleChars, input.maxChars) ||
+      farOverLimit(input.singleEstimatedTokens, input.maxEstimatedTokens))
+  )
+    return "input_too_large";
+  // The severity floor alone did not fit the staged verdict prompt, before any
+  // review command started.
+  if (
+    code === "staged_synthesis_too_large" &&
+    (farOverLimit(input.chars, input.maxChars) ||
+      farOverLimit(input.estimatedTokens, input.maxEstimatedTokens))
+  )
+    return "staged_synthesis_too_large";
+  // Other staged codes (evidence over chunk caps, setup failures that may be
+  // a cancelled or timed-out run) keep the normal retry budget.
+}
+
+// Staged delivery (ClawScan judge.stagedReview) adds model review calls whose
+// output reaches the verdict. ClawHub admits it only when explicitly enabled,
+// after a real-model qualification; ClawScan's built-in profiles keep it off.
+export function stagedJudgeDeliveryAllowed(env: NodeJS.ProcessEnv = process.env) {
+  return env.CLAWHUB_CLAWSCAN_ALLOW_STAGED_JUDGE === "true";
+}
+export function judgeDelivery(judge: Record<string, unknown> | undefined) {
+  if (!judge || (judge.input === undefined && judge.review === undefined)) return "single";
+  const input = object(judge.input);
+  if (input?.delivery === "single" && judge.review === undefined) return "single";
+  if (input?.delivery === "staged" && object(judge.review)) return "staged";
+  return "invalid";
+}
+const sha256Hex = /^[a-f0-9]{64}$/;
+// Every manifest item must be assigned to a completed review chunk, the chunk
+// counts must agree, and the manifest digest must match its content.
+export function validateStagedReview(value: unknown) {
+  const review = object(value);
+  const manifest = review?.manifest;
+  const chunks = review?.chunks;
+  if (
+    !review ||
+    !Array.isArray(manifest) ||
+    !Array.isArray(chunks) ||
+    !Number.isSafeInteger(review.items) ||
+    (review.items as number) < 1 ||
+    manifest.length !== review.items ||
+    chunks.length < 1 ||
+    chunks.length > 8 ||
+    typeof review.manifestSha256 !== "string" ||
+    createHash("sha256").update(JSON.stringify(manifest)).digest("hex") !== review.manifestSha256
+  )
+    throw new Error("ClawScan staged judge review record was incomplete");
+  const perChunk = new Array<number>(chunks.length).fill(0);
+  const refs = new Set<string>();
+  for (const entry of manifest) {
+    const item = object(entry);
+    const chunk = item?.chunk;
+    if (
+      !item ||
+      typeof item.ref !== "string" ||
+      !item.ref ||
+      refs.has(item.ref) ||
+      typeof item.sha256 !== "string" ||
+      !sha256Hex.test(item.sha256) ||
+      !Number.isSafeInteger(chunk) ||
+      (chunk as number) < 1 ||
+      (chunk as number) > chunks.length
+    )
+      throw new Error("ClawScan staged judge manifest item was not assigned to a review chunk");
+    refs.add(item.ref);
+    perChunk[(chunk as number) - 1]! += 1;
+  }
+  chunks.forEach((entry, index) => {
+    const chunk = object(entry);
+    if (
+      !chunk ||
+      chunk.index !== index + 1 ||
+      chunk.status !== "completed" ||
+      chunk.items !== perChunk[index] ||
+      !Number.isSafeInteger(chunk.attempts) ||
+      (chunk.attempts as number) < 1 ||
+      (chunk.attempts as number) > 2
+    )
+      throw new Error("ClawScan staged judge review chunk was incomplete");
+  });
+}
+
+// Review model calls of a staged judge, counted like judge attempts: unknown
+// when a failed attempt has no start record.
+function stagedReviewAccounting(judge: Record<string, unknown>) {
+  const chunks = object(judge.review)?.chunks;
+  if (!Array.isArray(chunks)) return { invocations: 0, failures: 0 };
+  let invocations = 0;
+  let failures = 0;
+  for (const entry of chunks) {
+    const attempts = object(entry)?.attemptResults;
+    if (attempts === undefined) continue;
+    if (!Array.isArray(attempts)) return;
+    for (const value of attempts) {
+      const attempt = object(value);
+      if (!attempt) return;
+      if (attempt.status === "failed" && attempt.commandStarted === undefined) return;
+      if (attempt.commandStarted === false) continue;
+      invocations += 1;
+      if (attempt.status !== "completed") failures += 1;
+    }
+  }
+  return { invocations, failures };
+}
+
 export function decisionsJudgeAccounting(run: Record<string, unknown>) {
   const judge = object(run.judge);
+  if (!judge) return;
+  const reviews = stagedReviewAccounting(judge);
+  // A typed ClawScan failure before the verdict command (input too large or a
+  // staged review that could not complete) has no verdict attempts.
   if (
-    !judge ||
-    !Array.isArray(judge.attempts) ||
-    !judge.attempts.length ||
-    judge.attempts.length > 2
-  )
-    return;
+    judge.status === "failed" &&
+    typeof judge.errorCode === "string" &&
+    (judge.attempts === undefined || (Array.isArray(judge.attempts) && !judge.attempts.length))
+  ) {
+    return reviews
+      ? {
+          judgeInvocations: reviews.invocations,
+          judgeOperationalFailures: reviews.failures,
+          recoveredReceiptRetries: 0,
+        }
+      : { judgeInvocations: null, judgeOperationalFailures: null, recoveredReceiptRetries: 0 };
+  }
+  if (!Array.isArray(judge.attempts) || !judge.attempts.length || judge.attempts.length > 2) return;
   const attempts = judge.attempts.map(object);
   if (
     attempts.some(
@@ -155,18 +302,23 @@ export function decisionsJudgeAccounting(run: Record<string, unknown>) {
   // Native Docker deliberately omits positive shell-start flags. Completed
   // validated output proves an invocation; a failed unknown-start attempt does
   // not justify inventing execution/failure counts. Preserve that uncertainty.
-  const unknownFailedStart = attempts.some(
-    (attempt) => attempt!.status === "failed" && attempt!.commandStarted === undefined,
-  );
+  const unknownFailedStart =
+    !reviews ||
+    attempts.some(
+      (attempt) => attempt!.status === "failed" && attempt!.commandStarted === undefined,
+    );
+  // Staged review calls are model invocations too.
   return {
     judgeInvocations: unknownFailedStart
       ? null
-      : attempts.filter(
+      : reviews.invocations +
+        attempts.filter(
           (attempt) => attempt!.commandStarted === true || attempt!.status === "completed",
         ).length,
     judgeOperationalFailures: unknownFailedStart
       ? null
-      : attempts.filter(
+      : reviews.failures +
+        attempts.filter(
           (attempt) => attempt!.commandStarted === true && attempt!.status === "failed",
         ).length,
     recoveredReceiptRetries: 0,
@@ -422,6 +574,13 @@ export function validateDecisionsRun(
     !decisionsJudgeAccounting(run)
   ) {
     throw new Error("ClawScan Decisions judge completion/provenance was invalid");
+  }
+  const delivery = judgeDelivery(judge);
+  if (delivery === "invalid") throw new Error("ClawScan judge delivery record was invalid");
+  if (delivery === "staged") {
+    if (!evidenceOnly || !stagedJudgeDeliveryAllowed())
+      throw new Error("ClawScan staged judge delivery is not enabled in ClawHub");
+    validateStagedReview(judge.review);
   }
   const parsed = evidenceOnly
     ? evidenceJudgeSchema.safeParse(judge.result)

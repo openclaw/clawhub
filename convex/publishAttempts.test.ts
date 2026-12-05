@@ -1154,6 +1154,87 @@ describe("publishAttempts", () => {
     expect(patch.checkClaimExpiresAt).toBeGreaterThan(now);
   });
 
+  describe("non-retryable ClawScan failures", () => {
+    function failingCtx(now: number, overrides: Record<string, unknown> = {}) {
+      return {
+        db: {
+          ...createMockDb(),
+          get: vi.fn(async () => ({
+            _id: "publishAttempts:demo",
+            kind: "skill",
+            status: "pending_checks",
+            artifactFingerprint: "fingerprint",
+            checkClaimId: "checks:claim",
+            checkClaimExpiresAt: now + 60_000,
+            checks: { trufflehog: { status: "pending" }, clawscan: { status: "pending" } },
+            ...overrides,
+          })),
+        },
+        scheduler: { runAfter: vi.fn(async () => "_scheduled_functions:1") },
+        storage: { delete: vi.fn() },
+      };
+    }
+    const args = {
+      attemptId: "publishAttempts:demo",
+      claimId: "checks:claim",
+      artifactFingerprint: "fingerprint",
+      trufflehog: { status: "clean" as const },
+      clawscan: {
+        status: "failed" as const,
+        summary: "ClawScan judge evidence cannot be delivered",
+      },
+    };
+
+    it("fails the attempt once instead of spending automatic retries", async () => {
+      const ctx = failingCtx(Date.now());
+      await expect(
+        completePendingChecksHandler(ctx, {
+          ...args,
+          clawscanFailure: { nonRetryable: true, code: "input_too_large" },
+        }),
+      ).resolves.toEqual({ attemptId: "publishAttempts:demo", kind: "skill", status: "failed" });
+      expect(ctx.db.patch).toHaveBeenCalledWith(
+        "publishAttempts:demo",
+        expect.objectContaining({
+          status: "failed",
+          checkClaimExpiresAt: undefined,
+          checkClaimLastError: "ClawScan judge evidence cannot be delivered",
+          checkFailureCount: 1,
+          failedAt: expect.any(Number),
+        }),
+      );
+      expect(ctx.scheduler.runAfter).not.toHaveBeenCalledWith(
+        5 * 60_000,
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+
+    it("keeps the retry budget for ordinary ClawScan failures and TruffleHog failures", async () => {
+      for (const failure of [
+        args,
+        {
+          ...args,
+          trufflehog: { status: "failed" as const, summary: "scanner unavailable" },
+          clawscanFailure: { nonRetryable: true as const, code: "input_too_large" as const },
+        },
+      ]) {
+        const ctx = failingCtx(Date.now());
+        await expect(completePendingChecksHandler(ctx, failure)).resolves.toMatchObject({
+          status: "pending_checks",
+        });
+        expect(ctx.db.patch).toHaveBeenCalledWith(
+          "publishAttempts:demo",
+          expect.objectContaining({
+            status: "pending_checks",
+            checkFailureCount: 1,
+            failedAt: undefined,
+          }),
+        );
+      }
+    });
+  });
+
   describe("stalled check retries", () => {
     function enableDispatch() {
       vi.stubEnv("SECURITY_SCAN_EVENT_DISPATCH_ENABLED", "1");

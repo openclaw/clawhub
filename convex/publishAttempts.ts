@@ -60,6 +60,18 @@ const workerCheckResultValidator = v.object({
 
 const workerLlmAnalysisValidator = llmAnalysisValidator;
 
+// A ClawScan failure that is a property of the upload and the pinned limits
+// (for example evidence over the judge's input limit). Retrying the same bytes
+// cannot succeed, so the attempt fails once instead of spending retries.
+const nonRetryableClawScanFailureValidator = v.object({
+  nonRetryable: v.literal(true),
+  code: v.union(
+    v.literal("input_too_large"),
+    v.literal("staged_synthesis_too_large"),
+    v.literal("staged_delivery_not_allowed"),
+  ),
+});
+
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -713,6 +725,7 @@ export const completePendingPublishAttemptChecksInternal = internalMutation({
     clawscanAnalysis: v.optional(workerLlmAnalysisValidator),
     aigAnalysis: v.optional(aigAnalysisValidator),
     skillSpectorAnalysis: v.optional(skillSpectorAnalysisValidator),
+    clawscanFailure: v.optional(nonRetryableClawScanFailureValidator),
   },
   handler: async (ctx, args) => {
     const attempt = await ctx.db.get(args.attemptId);
@@ -859,9 +872,19 @@ export const completePendingPublishAttemptChecksInternal = internalMutation({
 
     if (args.trufflehog.status === "failed" || args.clawscan.status === "failed") {
       const checkFailureCount = previousScannerFailureCount(attempt) + 1;
-      const terminal = checkFailureCount >= MAX_CONSECUTIVE_SCANNER_FAILURES;
-      // Operator recovery retains the count: a fourth failure is not another notice.
-      if (checkFailureCount === MAX_CONSECUTIVE_SCANNER_FAILURES) {
+      // Only a ClawScan failure with a clean TruffleHog can be non-retryable;
+      // other scanner failures keep the bounded automatic retries.
+      const nonRetryable =
+        args.clawscan.status === "failed" &&
+        args.trufflehog.status !== "failed" &&
+        args.clawscanFailure?.nonRetryable === true;
+      const terminal = nonRetryable || checkFailureCount >= MAX_CONSECUTIVE_SCANNER_FAILURES;
+      // Operator recovery retains the count: a fourth failure is not another
+      // notice, and a non-retryable failure notifies once on first terminal.
+      if (
+        checkFailureCount === MAX_CONSECUTIVE_SCANNER_FAILURES ||
+        (nonRetryable && checkFailureCount < MAX_CONSECUTIVE_SCANNER_FAILURES && !attempt.failedAt)
+      ) {
         await scheduleTemplateCheckFailureEmail(ctx, attempt, "scan_failed");
       }
       await ctx.db.patch(attempt._id, {
@@ -1954,6 +1977,7 @@ export const completePrePublicationChecks: ReturnType<typeof action> = action({
     clawscanAnalysis: v.optional(workerLlmAnalysisValidator),
     aigAnalysis: v.optional(aigAnalysisValidator),
     skillSpectorAnalysis: v.optional(skillSpectorAnalysisValidator),
+    clawscanFailure: v.optional(nonRetryableClawScanFailureValidator),
   },
   handler: async (ctx, args): Promise<unknown> => {
     assertWorkerToken(args.token);
@@ -1968,6 +1992,7 @@ export const completePrePublicationChecks: ReturnType<typeof action> = action({
         clawscanAnalysis: args.clawscanAnalysis,
         aigAnalysis: args.aigAnalysis,
         skillSpectorAnalysis: args.skillSpectorAnalysis,
+        ...(args.clawscanFailure ? { clawscanFailure: args.clawscanFailure } : {}),
       },
     )) as {
       attemptId: Id<"publishAttempts">;

@@ -1934,3 +1934,33 @@ it("gives only the qualified plugin subprocess stage headroom beyond native 30m"
   vi.stubEnv("PREPUBLICATION_CLAWSCAN_TIMEOUT_MS", String(4 * 60 * 60_000));
   expect(clawScanTimeoutMs()).toBe(45 * 60_000);
 });
+
+describe("non-retryable ClawScan failures", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it.each([
+    ["false", false],
+    ["true", true],
+  ])("reports the failure code to the backend only when enabled (%s)", async (enabled, sent) => {
+    vi.stubEnv("PREPUBLICATION_REPORT_NONRETRYABLE_FAILURES", enabled);
+    const client = { action: vi.fn().mockResolvedValue({ status: "failed" }) };
+    await processPrePublicationAttempt(client, "worker-token", attempt, {
+      writeWorkspace: async (_job, workspace) => {
+        await mkdir(join(workspace, "artifact"), { recursive: true });
+        await writeFile(join(workspace, "artifact/SKILL.md"), "# Demo\n");
+      },
+      runTruffleHog: vi.fn().mockResolvedValue({ status: "clean" }),
+      runClawScan: vi.fn().mockResolvedValue({
+        nonRetryable: "input_too_large",
+        check: { status: "failed", summary: "ClawScan judge evidence cannot be delivered" },
+      }),
+    });
+    const completion = client.action.mock.calls.at(-1)?.[1] as Record<string, unknown>;
+    expect(completion.clawscan).toEqual({
+      status: "failed",
+      summary: "ClawScan judge evidence cannot be delivered",
+    });
+    expect(completion.clawscanFailure).toEqual(
+      sent ? { nonRetryable: true, code: "input_too_large" } : undefined,
+    );
+  });
+});

@@ -25,8 +25,13 @@ import {
   redactWorkerPublicErrorMessage,
   redactWorkerPublicText,
 } from "../lib/workerRedaction";
-import type { ClawHubProfile } from "./clawscan-decisions";
-import { isTypedScannerJudgeRun } from "./clawscan-decisions";
+import type { ClawHubProfile, NonRetryableClawScanFailure } from "./clawscan-decisions";
+import {
+  deterministicJudgeFailure,
+  isTypedScannerJudgeRun,
+  judgeDelivery,
+  stagedJudgeDeliveryAllowed,
+} from "./clawscan-decisions";
 import { projectSkillSpectorReport } from "./clawscan-diagnostic-skillspector";
 import {
   withClawScanDockerCleanup,
@@ -120,6 +125,8 @@ type TruffleHogResult = WorkerCheckResult & {
 
 type ClawScanResult = {
   check: WorkerCheckResult;
+  // Set when retrying the same bytes cannot succeed (see deterministicJudgeFailure).
+  nonRetryable?: NonRetryableClawScanFailure;
   analysis?: StoredLlmAnalysis;
   aigAnalysis?: AigAnalysis;
   skillSpectorAnalysis?: SkillSpectorAnalysis;
@@ -819,6 +826,19 @@ export async function runNativeClawScan(
     };
     if (output.code !== 0) {
       logFailureDiagnostic();
+      const root = artifactPresence === "present" ? asRecord(artifact) : undefined;
+      const deterministic = deterministicJudgeFailure(root);
+      if (deterministic) {
+        return {
+          nonRetryable: deterministic,
+          check: {
+            status: "failed",
+            summary: publicText(
+              `ClawScan judge evidence cannot be delivered within the judge's limits (${deterministic}); retrying the same upload cannot succeed: ${String(asRecord(root?.judge)?.error ?? "")}`,
+            ),
+          },
+        };
+      }
       return {
         check: {
           status: "failed",
@@ -858,7 +878,13 @@ export async function runNativeClawScan(
     );
     if (parsed.error || !parsed.analysis) {
       logFailureDiagnostic();
+      // A staged verdict while staged delivery is disabled in ClawHub fails the
+      // same way on every retry of the same bytes and pin.
+      const staged =
+        judgeDelivery(asRecord(asRecord(artifact)?.judge)) === "staged" &&
+        !stagedJudgeDeliveryAllowed();
       return {
+        ...(staged ? { nonRetryable: "staged_delivery_not_allowed" as const } : {}),
         check: {
           status: "failed",
           summary: publicText(parsed.error ?? "ClawScan did not return a usable result."),
@@ -939,6 +965,7 @@ async function completeAttempt(
   clawscanAnalysis?: StoredLlmAnalysis,
   aigAnalysis?: AigAnalysis,
   skillSpectorAnalysis?: SkillSpectorAnalysis,
+  nonRetryable?: NonRetryableClawScanFailure,
 ) {
   return await client.action(api.publishAttempts.completePrePublicationChecks, {
     token,
@@ -950,7 +977,16 @@ async function completeAttempt(
     ...(clawscanAnalysis ? { clawscanAnalysis } : {}),
     ...(aigAnalysis ? { aigAnalysis } : {}),
     ...(skillSpectorAnalysis ? { skillSpectorAnalysis } : {}),
+    // Older backends reject unknown fields: send only once enabled after the
+    // backend accepting clawscanFailure is deployed.
+    ...(nonRetryable && clawscan.status === "failed" && reportNonRetryableFailures()
+      ? { clawscanFailure: { nonRetryable: true as const, code: nonRetryable } }
+      : {}),
   });
+}
+
+export function reportNonRetryableFailures(env: NodeJS.ProcessEnv = process.env) {
+  return env.PREPUBLICATION_REPORT_NONRETRYABLE_FAILURES === "true";
 }
 
 async function retainExecutionReport(
@@ -1161,6 +1197,7 @@ export async function processPrePublicationAttempt(
     let clawscanAnalysis: StoredLlmAnalysis | undefined;
     let aigAnalysis: AigAnalysis | undefined;
     let skillSpectorAnalysis: SkillSpectorAnalysis | undefined;
+    let clawscanNonRetryable: NonRetryableClawScanFailure | undefined;
     const existingClawscanAnalysis = attempt.existingClawscanAnalysis;
     const existingAigAnalysis = attempt.existingAigAnalysis;
     if (
@@ -1201,6 +1238,7 @@ export async function processPrePublicationAttempt(
         aigAnalysis = review.aigAnalysis;
         skillSpectorAnalysis = review.skillSpectorAnalysis;
         clawscan = review.check;
+        clawscanNonRetryable = review.nonRetryable;
       } catch (error) {
         if (error instanceof ClawScanContainerCleanupError) throw error;
         clawscan = {
@@ -1228,6 +1266,7 @@ export async function processPrePublicationAttempt(
       clawscanAnalysis,
       aigAnalysis,
       skillSpectorAnalysis,
+      clawscanNonRetryable,
     );
     logger.info(
       {
