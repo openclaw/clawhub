@@ -855,7 +855,7 @@ describe("targeted recovery of expired finalizing uploads (#4234)", () => {
       // Conflict integration: retain targeted recovery error/evidence while
       // applying the consumer's conservative package versus skill claim budget.
       expect(after.checkClaimExpiresAt! - after.checkClaimedAt!).toBe(
-        (kind === "package" ? 70 : 30) * 60_000,
+        (kind === "package" ? 70 : 55) * 60_000,
       );
       const target = await t.run((ctx) =>
         ctx.db.get((ids.skillVersionId ?? ids.packageReleaseId)!),

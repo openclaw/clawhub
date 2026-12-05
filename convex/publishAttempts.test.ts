@@ -427,7 +427,7 @@ describe("publishAttempts", () => {
       checkClaimedAt: number;
       checkClaimExpiresAt: number;
     };
-    expect(patch.checkClaimExpiresAt - patch.checkClaimedAt).toBe(30 * 60 * 1000);
+    expect(patch.checkClaimExpiresAt - patch.checkClaimedAt).toBe(55 * 60 * 1000);
   });
 
   it.each([undefined, "bundle-plugin", "code-plugin"])(

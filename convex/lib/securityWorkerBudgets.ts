@@ -13,10 +13,25 @@ export const pluginScanBudget = {
   manualWorkerMs: 100 * minute,
 } as const;
 
+// Skills run SkillSpector and A.I.G one after another, then a judge that may
+// review large evidence in stages. 152-file skills spent ~15m in the scanners
+// alone, and the staged judge can add 5-15m. The worker bounds ClawScan by the
+// remaining lease minus completionHeadroomMs, so it never commits after expiry.
+export const skillScanBudget = {
+  subprocessMs: 45 * minute,
+  // TruffleHog (3m default), artifact preparation and completion headroom.
+  publicationJobMs: 52 * minute,
+  publicationLeaseMs: 55 * minute,
+  // Reserved after ClawScan for private report retention and the completion call.
+  completionHeadroomMs: 3 * minute,
+} as const;
+
 export function publicationCheckLeaseMs(kind: string, _family: string | undefined) {
   // Physical `claw` Templates now use the same whole-package native MCP budget.
   // Their former 30m lease must not expire during a valid 65m publication job.
-  return kind === "package" ? pluginScanBudget.publicationLeaseMs : 30 * minute;
+  return kind === "package"
+    ? pluginScanBudget.publicationLeaseMs
+    : skillScanBudget.publicationLeaseMs;
 }
 
 export function securityScanLeaseMs(
