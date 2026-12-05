@@ -736,6 +736,11 @@ See also: [acceptable-usage.md](./acceptable-usage.md) for the marketplace polic
   judges still fail closed. The original report and process diagnostics remain
   unchanged; the completed independent judge remains the risk authority, so
   malicious still blocks and suspicious retains its warning semantics.
+- Changes to these admission rules, the ClawScan pin or the scanner runtime must
+  pass the structural replay gate described in
+  [ClawScan consumer runtime](plugin-qualified-runtime.md#replay-gate-for-pin-and-validator-changes):
+  no shape accepted today may become rejected, fail-closed shapes must stay
+  rejected, and every newly accepted shape is listed for review.
 - Published skill verification retains complete upstream A.I.G and SkillSpector
   JSON in a version-owned storage blob, separate from capped database summaries.
   `/verify` returns these reports under `security.scannerReports`, alongside the

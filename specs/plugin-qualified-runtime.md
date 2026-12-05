@@ -1,5 +1,50 @@
 # ClawScan consumer runtime
 
+## Replay gate for pin and validator changes
+
+A change to the ClawScan pin (`scripts/security/clawscan-source-commit.txt`), the
+scanner install/runtime scripts, or the worker validator
+(`clawscan-decisions.ts`, `skillSpectorReportPolicy.ts`,
+`run-codex-scan-worker.ts`) is only **qualified** once it passes the CI
+`clawscan-replay` job, in addition to the producer checks above. Hand-made
+fixtures alone do not qualify it: seven of ten publication incidents from July
+to December 2026 passed their fixtures and then failed on real uploads,
+including #5010 (SkillSpector 2.13.7 `complete_with_caveats`).
+
+- **Tier 1, validator replay (enforced in CI).** `scripts/security/clawscan-replay-gate.ts`
+  replays `scripts/security/fixtures/clawscan-replay-corpus.json` through the base
+  branch's validator and the branch's validator. A shape accepted on the base and
+  rejected on the branch fails the job; so does accepting any `mustReject`
+  shape (real crashes, judge refusals, failed scanners, and synthetic controls for
+  exit code 2, fatal ledger rows, partial without `judge-gaps`, analyzer gaps and
+  zero inspected components). Newly accepted shapes never fail the job but are
+  always listed, because loosening the validator is security-sensitive and a
+  reviewer must confirm each one.
+- **The corpus is structural and safe to commit.** It is built from retained
+  private prepublication reports by `scripts/security/clawscan-replay-build.ts`
+  outside the repository: only control fields survive (statuses, exit codes,
+  completeness/accounting and analyzer counters, ledger reason codes and fatal
+  flags, key presence, array lengths); every other string becomes a fixed
+  placeholder and every other number a fixed class value. The builder refuses to
+  write a corpus unless every real report gets the same decision before and after
+  redaction under each validator it is given, and the committed corpus must pass
+  the leak test in `clawscan-replay-corpus.test.ts`. Never commit retained
+  reports, receipts, signed URLs or digests of uploads. Refresh the corpus when a
+  scanner upgrade has run in production, so new output shapes are covered.
+- **Limit.** Tier 1 only sees output shapes that the corpus already contains. It
+  catches a validator regression immediately, but a scanner upgrade only after its
+  output has reached the corpus. It would not have blocked #5010 before merge; a
+  revert of #5134 is blocked today (all 2.13.7 caveat shapes are in the corpus).
+- **Tier 2, candidate scanner trial (designed, not yet enforced).** A pin or
+  install change must also run the candidate and current ClawScan on the same
+  sample of about 100 recently published public skills, on a disposable
+  GitHub-hosted runner with the production skill sandbox settings and no
+  provider secrets, and compare structural rejection rates through the branch
+  validator. Without model calls SkillSpector runs with `--no-llm`, so this
+  trial proves static-phase shape drift only, not production's
+  semantic-analyzer accounting; until it exists, a pin bump needs a manual trial
+  on real uploads in the Test environment before merge.
+
 ## SkillSpector 2.13.7 binding
 
 The default host source for both workers is `d5c03ade5570e18d656be01a176f4fab595b3def` ([ClawScan #225](https://github.com/openclaw/clawscan/pull/225)), with source tree `ec9f95360c6de96d25fc2ea9745e4486e236d0a7` and runtime tree `b2a30606b8e045254a197690a453efaf676e2b1b`. Plugins and Templates use the matching immutable tools image `ghcr.io/openclaw/clawscan-runtime@sha256:72c4c360b8761d190a60d873528c9e72748cc5a32b907e8dd51d30e7ca37ab53`. The [native publication](https://github.com/openclaw/clawscan/actions/runs/46527933418/attempts/2) produced both platform proofs in the same attempt. These are producer checks, not a stored production scan.
