@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "../../convex/_generated/dataModel";
 import { createTestTempDirectories } from "../lib/testTempDirectories";
-import { ClawScanContainerCleanupError } from "./clawscan-docker-cleanup";
+import {
+  ClawScanContainerCleanupError,
+  withClawScanDockerCleanup,
+} from "./clawscan-docker-cleanup";
 import { summarizeClawScanExposure } from "./clawscan-exposure";
 import partialReport from "./fixtures/skillspector-usable-partial.json";
 import {
@@ -159,20 +162,60 @@ const attempt = {
 };
 
 describe("pre-publication worker", () => {
-  it("preserves the artifact and requests worker stop when MCP cleanup is unconfirmed", async () => {
+  it("logs only bounded cleanup reasons while preserving the artifact and stopping the worker", async () => {
     let preserved: string | undefined;
     const client = { action: vi.fn(async (..._args: unknown[]) => ({})) };
-    const result = await processPrePublicationAttempt(client, "fixture", attempt, {
-      writeWorkspace: async (_job, workspace) => {
-        preserved = workspace;
-        await mkdir(join(workspace, "artifact"));
-        await writeFile(join(workspace, "artifact/SKILL.md"), "retained mounted fixture");
+    diagnosticLogs.error.mockClear();
+    const confirmChildFinality = vi.fn();
+    const result = await processPrePublicationAttempt(
+      client,
+      "fixture",
+      { ...attempt, kind: "package" },
+      {
+        writeWorkspace: async (_job, workspace) => {
+          preserved = workspace;
+          await mkdir(join(workspace, "artifact"));
+          await writeFile(join(workspace, "artifact/SKILL.md"), "retained mounted fixture");
+        },
+        runTruffleHog: async () => ({ status: "clean" }),
+        runClawScan: async (_job, workspace) => {
+          await writeFile(
+            join(workspace, "docker"),
+            "#!/bin/sh\necho private-daemon-stderr >&2\nexit 1\n",
+            { mode: 0o700 },
+          );
+          return withClawScanDockerCleanup({
+            workspace,
+            env: { PATH: workspace },
+            confirmChildFinality,
+            run: async (_env, notify) => {
+              notify({
+                elapsedMs: 1,
+                cleanupMs: 0,
+                processGroup: "absent",
+                exitCode: 3,
+                timedOut: false,
+                outputLimitExceeded: null,
+              });
+              throw new Error("private-host-stderr /private/workspace?token=fixture");
+            },
+          });
+        },
       },
-      runTruffleHog: async () => ({ status: "clean" }),
-      runClawScan: async () => {
-        throw new ClawScanContainerCleanupError("ClawScan Docker cleanup unconfirmed");
-      },
-    });
+    );
+    tempDirs.track(preserved!);
+    expect(confirmChildFinality).not.toHaveBeenCalled();
+    expect(diagnosticLogs.error.mock.calls).toEqual([
+      [
+        {
+          attemptId: attempt.attemptId,
+          event: "prepublication_container_cleanup_unconfirmed",
+          cleanupFinality: "host_exit",
+          cleanupSweep: "list",
+        },
+        "ClawScan container removal unconfirmed; preserving workspace and stopping worker",
+      ],
+    ]);
     expect(result).toEqual({ completed: false, result: undefined, workerMustStop: true });
     // Custody is kept locally, but the exact claim is released for another worker.
     expect(client.action).toHaveBeenCalledTimes(1);
@@ -181,7 +224,6 @@ describe("pre-publication worker", () => {
       attemptId: attempt.attemptId,
       claimId: attempt.claimId,
     });
-    tempDirs.track(preserved!);
     expect(await readFile(join(preserved!, "artifact/SKILL.md"), "utf8")).toBe(
       "retained mounted fixture",
     );
