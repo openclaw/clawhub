@@ -1215,9 +1215,26 @@ export async function processPrePublicationAttempt(
     if (error instanceof ClawScanContainerCleanupError) {
       preserveWorkspace = true;
       logger.error(
-        { event: "prepublication_container_cleanup_unconfirmed", attemptId: attempt.attemptId },
+        {
+          event: "prepublication_container_cleanup_unconfirmed",
+          attemptId: attempt.attemptId,
+          ...ClawScanContainerCleanupError.diagnostics(error),
+        },
         "ClawScan container removal unconfirmed; preserving workspace and stopping worker",
       );
+      // The custody error skips normal retention, which dropped the only record of
+      // why native ClawScan stopped. Store the execution already captured by the
+      // host supervisor privately while this exact claim is still active. Nothing
+      // from it reaches logs; retention is time-bounded and its failure never
+      // changes the stop or the release.
+      if (executionReport) {
+        await retainExecutionReport(token, attempt, executionReport, {
+          check: {
+            status: "failed",
+            summary: "ClawScan Docker cleanup could not be confirmed; worker stopped.",
+          },
+        });
+      }
       // Custody stays here; the attempt itself retries on another worker.
       try {
         await client.action(api.publishAttempts.releasePrePublicationChecksClaim, {

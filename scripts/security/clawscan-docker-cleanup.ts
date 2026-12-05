@@ -44,7 +44,46 @@ export function hasKnownClawScanChildFinality(value: unknown) {
   return overview.status === "completed" && overview.error === "";
 }
 
+type SweepStage =
+  | "unknown"
+  | "deadline"
+  | "list"
+  | "inspect"
+  | "ownership"
+  | "remove"
+  | "postcheck";
+type SweepTrace = { stage: SweepStage; firstFailure?: SweepStage };
+
+function finalityReason(
+  termination: WorkerCommandTermination | undefined,
+  completed: boolean,
+  childFinalityKnown: boolean,
+  childFinalityUnreadable: boolean,
+) {
+  if (!termination) return "host_termination_unknown";
+  if (termination.timedOut) return "host_timeout";
+  if (termination.outputLimitExceeded !== null) return "host_output_limit";
+  if (termination.processGroup !== "absent") return "host_process_group_unconfirmed";
+  if (termination.exitCode !== 0) return "host_exit";
+  if (!completed) return "host_run_failed";
+  if (childFinalityUnreadable) return "child_finality_unreadable";
+  return childFinalityKnown ? "confirmed" : "child_finality_unproven";
+}
+
+type CleanupDiagnostics = {
+  cleanupFinality: ReturnType<typeof finalityReason> | "unknown";
+  cleanupSweep: SweepStage;
+};
+// Only the supervising wrapper can attach public diagnostics. Never inspect a
+// thrown object's properties, causes, or private command output for log fields.
+const cleanupDiagnostics = new WeakMap<ClawScanContainerCleanupError, CleanupDiagnostics>();
+
 export class ClawScanContainerCleanupError extends Error {
+  static diagnostics(error: ClawScanContainerCleanupError): CleanupDiagnostics {
+    const known = cleanupDiagnostics.get(error);
+    return known ? { ...known } : { cleanupFinality: "unknown", cleanupSweep: "unknown" };
+  }
+
   readonly preserveWorkspace = true;
   readonly workerMustStop = true;
 
@@ -135,14 +174,19 @@ async function cleanupRun(input: {
   env: NodeJS.ProcessEnv;
   runId: string;
   normalCompletion: boolean;
+  trace: SweepTrace;
   timeoutMs: number;
   pollIntervalMs: number;
 }) {
   const deadline = performance.now() + input.timeoutMs;
   const env = cleanupEnv(input.workspace, input.env);
+  const deadlineExceeded = () => {
+    input.trace.stage = "deadline";
+    return new Error("ClawScan Docker cleanup deadline exceeded");
+  };
   const remaining = () => {
     const ms = Math.floor(deadline - performance.now());
-    if (ms <= 0) throw new Error("ClawScan Docker cleanup deadline exceeded");
+    if (ms <= 0) throw deadlineExceeded();
     return ms;
   };
   const runDocker = async (args: string[]) => {
@@ -163,10 +207,7 @@ async function cleanupRun(input: {
       const result = await Promise.race([
         command,
         new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () => reject(new Error("ClawScan Docker cleanup deadline exceeded")),
-            timeoutMs,
-          );
+          timer = setTimeout(() => reject(deadlineExceeded()), timeoutMs);
         }),
       ]);
       remaining();
@@ -175,7 +216,8 @@ async function cleanupRun(input: {
       if (timer) clearTimeout(timer);
     }
   };
-  const list = async () => {
+  const list = async (stage: "list" | "postcheck") => {
+    input.trace.stage = stage;
     const result = await runDocker([
       "container",
       "ls",
@@ -192,7 +234,8 @@ async function cleanupRun(input: {
     return [...new Set(ids)];
   };
   const inspectedCommands = new Map<string, string>();
-  const inspect = async (id: string) => {
+  const inspect = async (id: string, stage: "inspect" | "postcheck") => {
+    input.trace.stage = stage;
     let output;
     try {
       output = await runDocker(["container", "inspect", "--format", INSPECT_FORMAT, id]);
@@ -210,28 +253,33 @@ async function cleanupRun(input: {
       extra.length ||
       (previousCommand !== undefined && previousCommand !== commandId)
     ) {
+      input.trace.stage = "ownership";
       throw new Error("Refusing to remove ClawScan container: ownership does not match");
     }
     inspectedCommands.set(id, commandId);
     return true;
   };
   const remove = async (id: string) => {
-    if (!(await inspect(id))) return;
+    if (!(await inspect(id, "inspect"))) return;
+    input.trace.stage = "remove";
     try {
       await runDocker(["container", "rm", "--force", "--volumes", id]);
     } catch (error) {
       if (!objectMissing(error, id)) throw error;
     }
-    if (await inspect(id)) throw new Error("Removed ClawScan container is still present");
+    if (await inspect(id, "postcheck"))
+      throw new Error("Removed ClawScan container is still present");
   };
 
   while (true) {
-    const ids = await list();
+    const ids = await list("list");
     const failures: unknown[] = [];
     for (const id of ids) {
       try {
         await remove(id);
       } catch (error) {
+        // A later sibling's successful postcheck must not hide the first failure.
+        input.trace.firstFailure ??= input.trace.stage;
         failures.push(error);
       }
     }
@@ -239,7 +287,7 @@ async function cleanupRun(input: {
     if (failures.length)
       throw new AggregateError(failures, "ClawScan container removal unconfirmed");
     if (input.normalCompletion) {
-      if ((await list()).length === 0) return;
+      if ((await list("postcheck")).length === 0) return;
     }
     // Cancellation can leave multiple create requests pending in the daemon. Neither
     // one removed container nor an empty poll proves that those requests are done.
@@ -286,11 +334,12 @@ export async function withClawScanDockerCleanup<T>(input: {
     commandError = error;
   }
   let childFinalityKnown = false;
+  let childFinalityUnreadable = false;
   if (completed && input.confirmChildFinality) {
     try {
       childFinalityKnown = await input.confirmChildFinality(result as T);
     } catch {
-      /* Unknown stays fail-closed. */
+      childFinalityUnreadable = true;
     }
   }
   const normalCompletion =
@@ -300,20 +349,33 @@ export async function withClawScanDockerCleanup<T>(input: {
     termination.exitCode === 0 &&
     !termination.timedOut &&
     termination.outputLimitExceeded === null;
+  const cleanupFinality = finalityReason(
+    termination,
+    completed,
+    childFinalityKnown,
+    childFinalityUnreadable,
+  );
+  const trace: SweepTrace = { stage: "unknown" };
   try {
     await cleanupRun({
       workspace: input.workspace,
       env,
       runId,
       normalCompletion,
+      trace,
       timeoutMs,
       pollIntervalMs,
     });
   } catch (cleanupError) {
-    throw new ClawScanContainerCleanupError(
+    const error = new ClawScanContainerCleanupError(
       "ClawScan Docker cleanup could not be confirmed; preserve workspace and stop worker",
       { cause: completed ? cleanupError : new AggregateError([commandError, cleanupError]) },
     );
+    cleanupDiagnostics.set(error, {
+      cleanupFinality,
+      cleanupSweep: trace.firstFailure ?? trace.stage,
+    });
+    throw error;
   }
   if (!completed) throw commandError;
   return result as T;
