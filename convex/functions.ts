@@ -18,6 +18,7 @@ import { isPublishedPackageRelease } from "./lib/packageReleaseVisibility";
 import { deletePackageSearchDigests, upsertPackageSearchDigest } from "./lib/packageSearchDigest";
 import { extractPackageDigestFields } from "./lib/packageSearchDigestProjection";
 import { isPackageBlockedFromPublic, resolvePackageReleaseScanStatus } from "./lib/packageSecurity";
+import { recordPublishAttemptTerminalOutcome } from "./lib/publicationOutcomes";
 import { getOwnerPublisher } from "./lib/publishers";
 import {
   adjustPublisherStatsForPackageChange,
@@ -486,6 +487,12 @@ triggers.register("publishers", async (ctx, change) => {
   if (!shouldScheduleOwnerPublisherDigestSyncForPublisherChange(change)) return;
   const ownerPublisherId = change.operation === "delete" ? change.id : change.newDoc._id;
   await scheduleOwnerPublisherDigestSync(ctx, ownerPublisherId);
+});
+
+// Every terminal publish-attempt transition, whichever mutation makes it, is
+// counted in the same transaction. See specs/publication-outcome-alerts.md.
+triggers.register("publishAttempts", async (ctx, change) => {
+  await recordPublishAttemptTerminalOutcome(ctx, change);
 });
 
 triggers.register("skillDailyStats", async () => {
