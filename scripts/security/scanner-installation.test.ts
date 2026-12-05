@@ -66,7 +66,8 @@ describe("reviewed ClawScan installation", () => {
       expect(job["timeout-minutes"]).toBe(hostedMinutes);
       // Rescans keep their configurable 15m skill timeout; pre-publication skill
       // checks use the code-owned budget sized with their check lease.
-      if (lane === "PREPUBLICATION") expect(job.env).not.toHaveProperty(lane + "_CLAWSCAN_TIMEOUT_MS");
+      if (lane === "PREPUBLICATION")
+        expect(job.env).not.toHaveProperty(lane + "_CLAWSCAN_TIMEOUT_MS");
       else expect(job.env[lane + "_CLAWSCAN_TIMEOUT_MS"]).toContain("900000");
       expect(job.env[lane + "_CLAWSCAN_SANDBOX"]).toBe("off");
       expect(job.env[lane + "_CLAWSCAN_PLUGIN_SANDBOX"]).toBe("docker");
