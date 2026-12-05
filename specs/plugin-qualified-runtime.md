@@ -315,10 +315,24 @@ verdict.
 Prepublication does not swallow this error as ordinary scan failure; it retains
 workspace custody, emits workerMustStop, and stops after already-active batch
 work settles. Before stopping it releases its exact check claim into the
-five-minute retry backoff, without counting a scanner failure, and the backend
-dispatches a targeted worker for the attempt, so custody of one host never holds
-the attempt for the full lease. Retryable scanner failures likewise dispatch a
-targeted retry after the backoff rather than waiting for the scheduled sweep. Manual scan workers similarly stop, including when recording the
+five-minute retry backoff and the backend dispatches a targeted worker for the
+attempt, so custody of one host never holds the attempt for the full lease.
+Retryable scanner failures likewise dispatch a targeted retry after the backoff
+rather than waiting for the scheduled sweep.
+
+Each release counts against the same consecutive scanner-failure budget
+(`checkFailureCount`, three). Every non-normal native exit ends in this
+release: a failed or timed-out native run cannot prove child finality, so the
+bounded sweep always fails closed regardless of what Docker shows. Treating
+the release as purely operational let one deterministic failure redispatch
+forever and stop a fresh runner about every ten minutes (Dec 4 2026:
+`i43403-d2@1.0.0` stopped 34 runners between 17:11 and 22:27 UTC, ~15s each;
+three `@superagnt/social-data` versions each stopped a runner after ~30m).
+The third consecutive failure makes the attempt terminal `failed` with a
+fixed operational ClawScan check summary and the existing scan-failure notice.
+It is never `blocked` and records no findings, so the existing operator retry
+remains available. Runner custody is unchanged: each stop still preserves its
+workspace and stops claiming. Manual scan workers similarly stop, including when recording the
 backend failure itself is unavailable. Legacy/nonqualified command paths are
 unchanged. Real process-supervisor tests and executable mocked-daemon tests
 cover multiple/late containers, ownership mismatches, daemon/removal failures,
