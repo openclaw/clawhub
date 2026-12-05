@@ -188,7 +188,8 @@ describe("publish attempt runtime recovery", () => {
               db: {
                 ...ctx.db,
                 patch: async (...args: Parameters<typeof ctx.db.patch>) => {
-                  if (failure === "receipt" && args[0] === fixture.attemptId)
+                  // The publishAttempts trigger wrapper calls patch(table, id, value).
+                  if (failure === "receipt" && args.includes(fixture.attemptId))
                     throw new Error("injected receipt failure");
                   return await ctx.db.patch(...args);
                 },
@@ -502,7 +503,8 @@ describe("publish attempt runtime recovery", () => {
                   ...ctx.db,
                   patch: async (...args: Parameters<typeof ctx.db.patch>) => {
                     await ctx.db.patch(...args);
-                    if (failure === "receipt" && args[0] === fixture.attemptId)
+                    // The publishAttempts trigger wrapper calls patch(table, id, value).
+                    if (failure === "receipt" && args.includes(fixture.attemptId))
                       throw new Error("injected package failure");
                   },
                 },

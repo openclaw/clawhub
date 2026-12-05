@@ -7,6 +7,7 @@
 // file names, slugs and report contents never leave the attempt document.
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
+import { Events, logErrorEvent } from "./observabilityEvents";
 import type {
   PublicationOutcome,
   PublicationOutcomeAlertRule,
@@ -140,8 +141,21 @@ export async function recordPublishAttemptTerminalOutcome(
   ctx: Pick<MutationCtx, "db">,
   change: PublishAttemptChange,
 ) {
+  // Telemetry must never be the reason a publish transition fails: a broken
+  // recorder is reported by a fixed event and the transition still commits.
+  try {
+    await recordTerminalOutcome(ctx, change);
+  } catch (error) {
+    logErrorEvent(Events.PublicationOutcomeRecordFailed, {
+      errorName: error instanceof Error ? error.name : "unknown",
+    });
+  }
+}
+
+async function recordTerminalOutcome(ctx: Pick<MutationCtx, "db">, change: PublishAttemptChange) {
   if (change.operation === "delete") return;
-  const attempt = change.newDoc;
+  const attempt: Doc<"publishAttempts"> | null = change.newDoc ?? null;
+  if (!attempt) return;
   const outcome = terminalOutcomeFor(attempt.status);
   if (!outcome) return;
   const previous = change.operation === "update" ? change.oldDoc : null;

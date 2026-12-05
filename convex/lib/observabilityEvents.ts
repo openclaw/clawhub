@@ -6,6 +6,7 @@ export const Events = {
   PrePublicationQueueSnapshot: "prepublication_queue.snapshot",
   PublicationOutcomeAlert: "publication_outcome.alert",
   PublicationOutcomeEvaluationFailed: "publication_outcome.evaluation_failed",
+  PublicationOutcomeRecordFailed: "publication_outcome.record_failed",
   SecurityScanQueueSnapshot: "security_scan_queue.snapshot",
 } as const;
 

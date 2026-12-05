@@ -1,9 +1,10 @@
 /* @vitest-environment node */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { PublicationOutcomeClass } from "./publicationOutcomeContract";
 import {
   classifyPublishAttemptOutcome,
   evaluatePublicationOutcomeRollups,
+  recordPublishAttemptTerminalOutcome,
 } from "./publicationOutcomes";
 
 const HOUR = 60 * 60 * 1000;
@@ -210,5 +211,37 @@ describe("evaluatePublicationOutcomeRollups", () => {
     );
     expect(candidates).toEqual([]);
     expect(summary.lastHour).toMatchObject({ failed: 0, repeatOutcomes: 9 });
+  });
+});
+
+describe("recordPublishAttemptTerminalOutcome", () => {
+  it("never fails the publish transition when the rollup write fails", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const ctx = {
+      db: {
+        query: vi.fn(() => {
+          throw new Error("rollup unavailable: octopus-private-slug");
+        }),
+      },
+    };
+    const attempt = {
+      ...failedAttempt("clawscan timed out"),
+      _id: "publishAttempts:a",
+      kind: "skill",
+      userId: "users:u",
+      failedAt: 1,
+      updatedAt: 1,
+    };
+    await expect(
+      recordPublishAttemptTerminalOutcome(ctx as never, {
+        operation: "update",
+        oldDoc: { ...attempt, status: "pending_checks", failedAt: undefined } as never,
+        newDoc: attempt as never,
+      }),
+    ).resolves.toBeUndefined();
+    expect(error.mock.calls).toEqual([
+      [JSON.stringify({ event: "publication_outcome.record_failed", errorName: "Error" })],
+    ]);
+    error.mockRestore();
   });
 });
