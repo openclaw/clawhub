@@ -3,6 +3,7 @@ import {
   canAdmitSecurityScan,
   pluginScanBudget,
   publicationCheckLeaseMs,
+  skillScanBudget,
   securityScanLeaseMs,
   securityWorkerDeadline,
 } from "./securityWorkerBudgets";
@@ -16,7 +17,7 @@ describe("plugin scan deadline hierarchy", () => {
     expect(publicationCheckLeaseMs("package", "code-plugin")).toBe(70 * minute);
     expect(publicationCheckLeaseMs("package", "bundle-plugin")).toBe(70 * minute);
     expect(publicationCheckLeaseMs("package", undefined)).toBe(70 * minute);
-    expect(publicationCheckLeaseMs("skill", undefined)).toBe(30 * minute);
+    expect(publicationCheckLeaseMs("skill", undefined)).toBe(55 * minute);
     expect(publicationCheckLeaseMs("package", "claw")).toBe(70 * minute);
     expect(publicationCheckLeaseMs("package", "template")).toBe(70 * minute);
   });
@@ -35,6 +36,32 @@ describe("plugin scan deadline hierarchy", () => {
     );
     expect(canAdmitSecurityScan(0, 15 * minute, 60 * minute, 65 * minute)).toBe(false);
     expect(canAdmitSecurityScan(15 * minute, 15 * minute, 100 * minute, 65 * minute)).toBe(false);
+  });
+});
+
+describe("skill scan deadline hierarchy", () => {
+  it("lets a large skill run its scanners and a staged judge inside the lease", () => {
+    // ~15m measured scanners for 152-file skills plus up to 15m staged judge.
+    expect(skillScanBudget.subprocessMs).toBe(45 * minute);
+    expect(skillScanBudget.subprocessMs).toBeGreaterThan((15 + 15) * minute);
+    // TruffleHog's 3m default, the subprocess and completion fit the job budget,
+    // and the job fits the lease, so a verdict is committed before it expires.
+    expect(
+      3 * minute + skillScanBudget.subprocessMs + skillScanBudget.completionHeadroomMs,
+    ).toBeLessThanOrEqual(skillScanBudget.publicationJobMs);
+    expect(skillScanBudget.publicationJobMs).toBeLessThan(skillScanBudget.publicationLeaseMs);
+    expect(publicationCheckLeaseMs("skill", undefined)).toBe(skillScanBudget.publicationLeaseMs);
+    // The worker drains admitted work for the plugin job budget, which also
+    // covers the largest skill job, within the 75m hosted worker step.
+    expect(skillScanBudget.publicationJobMs).toBeLessThanOrEqual(pluginScanBudget.publicationJobMs);
+    expect(
+      canAdmitSecurityScan(
+        10 * minute,
+        15 * minute,
+        75 * minute,
+        pluginScanBudget.publicationJobMs,
+      ),
+    ).toBe(true);
   });
 });
 

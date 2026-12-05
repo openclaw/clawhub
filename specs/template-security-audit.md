@@ -85,7 +85,7 @@ their existing scanners and profile.
 Physical `claw` and public `template` publication claims retain the same 70-minute
 lease as other native package scans, covering the 65-minute publication/drain
 budget rather than expiring at the old 30-minute skill-style boundary. Skill
-leases remain unchanged.
+leases are 55 minutes (see `skillScanBudget` in `convex/lib/securityWorkerBudgets.ts`).
 
 ## Verification and release scope
 

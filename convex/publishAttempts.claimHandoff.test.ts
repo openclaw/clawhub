@@ -180,7 +180,7 @@ describe("failed finalization claim handoff", () => {
       expect(claim).toMatchObject({ attemptId, status: "ready_to_finalize" });
       const claimed = (await state(t, attemptId))!;
       expect(claimed.checkClaimExpiresAt).toBe(
-        claimed.checkClaimedAt! + (kind === "package" ? 70 : 30) * 60_000,
+        claimed.checkClaimedAt! + (kind === "package" ? 70 : 55) * 60_000,
       );
       await t.mutation(finalizers[kind].claim, { attemptId, claimId: "finalizer:failed" });
       await t.mutation(finalizers[kind].release, {
@@ -463,7 +463,7 @@ describe("bounded pre-publication URL hydration", () => {
       const after = (await state(t, fixture.attemptId))!;
       expect(after.files).toEqual(fixture.files);
       expect(after.checkFailureCount).toBe(2);
-      expect(after.checkClaimExpiresAt).toBe(after.checkClaimedAt! + 30 * 60_000);
+      expect(after.checkClaimExpiresAt).toBe(after.checkClaimedAt! + 55 * 60_000);
       expect(await bytes(t, fixture.storageId)).toBe("synthetic retained original");
     },
   );
@@ -602,13 +602,13 @@ describe("pre-publication failed handoff backoff", () => {
       handler(
         actionContext(t, async () => {
           originalClaim = await state(t, fixture.attemptId);
-          vi.setSystemTime(originalClaim!.checkClaimedAt! + 29 * 60_000);
+          vi.setSystemTime(originalClaim!.checkClaimedAt! + 54 * 60_000);
           throw new Error("late URL failure");
         }),
         { token, attemptId: fixture.attemptId },
       ),
     ).rejects.toThrow("late URL failure");
-    expect(originalClaim!.checkClaimExpiresAt).toBe(originalClaim!.checkClaimedAt! + 30 * 60_000);
+    expect(originalClaim!.checkClaimExpiresAt).toBe(originalClaim!.checkClaimedAt! + 55 * 60_000);
     expect((await state(t, fixture.attemptId))?.checkClaimExpiresAt).toBe(
       originalClaim!.checkClaimExpiresAt,
     );

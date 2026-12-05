@@ -847,6 +847,13 @@ See also: [acceptable-usage.md](./acceptable-usage.md) for the marketplace polic
 - The production scan-worker timeout defaults to 15 minutes. Package-release
   SkillSpector runs can validly exceed four minutes, so a lower timeout must not
   be used as the normal capacity control.
+- Pre-publication skill checks hold a 55-minute check lease (`skillScanBudget`):
+  large skills run SkillSpector and A.I.G sequentially (~15 minutes for 152 files)
+  and the evidence-only judge may review oversized evidence in stages. The worker
+  bounds the ClawScan subprocess by the smaller of its 45-minute budget and the
+  claim's remaining lease minus completion headroom, so a verdict is never
+  committed after the lease expires; the backend also rejects completion on an
+  expired claim. Deploy the lease before relying on the longer worker budget.
 - A ClawScan judge result is complete only when ClawScan verifies
   a workspace-only inspection challenge and the SHA-256 of a required artifact
   file. Missing or mismatched inspection receipts fail the judge and use the
