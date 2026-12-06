@@ -269,7 +269,10 @@ export async function resolveLegacySkillBySlugOrAlias(
   const candidateSkills = options.ownerHandle
     ? await filterLegacySkillsByOwnerHandle(ctx, unscopedCandidateSkills, options.ownerHandle)
     : unscopedCandidateSkills;
-  if (slugPageOverflow) {
+  // A bare lookup must not guess from a truncated page. An owner-qualified
+  // caller, including admin cleanup of a banned legacy owner, still resolves
+  // that owner's row when it is inside the page.
+  if (slugPageOverflow && !options.ownerHandle) {
     const ambiguousMatches = await buildLegacyAmbiguousSkillMatches(ctx, unscopedCandidateSkills);
     return {
       ...emptyResult,
