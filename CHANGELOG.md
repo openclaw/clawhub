@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Skill lookup: an unscoped slug with more than 25 stored rows stays ambiguous instead of resolving to the only skill in the oldest page.
+
 - Skill archives: discard rejected storage response bodies without delaying or replacing the download error.
 
 - Skill exports: report stream failures without waiting for storage cleanup and release canceled transport readers.
