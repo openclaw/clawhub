@@ -911,6 +911,17 @@ See also: [acceptable-usage.md](./acceptable-usage.md) for the marketplace polic
   or claim complete scanner coverage. The fixed038 run name binds the public age
   recipient even when no artifact is uploaded. This nonpublishing diagnostic adds
   no recovery count or retry authority.
+- Fixed encrypted diagnostics accept one native age X25519 (`age1`) or native
+  age v1.3.2 hybrid ML-KEM-768 + X25519 (`age1pq1`) recipient. The pinned age
+  executable validates its checksum and key before encryption. SSH keys,
+  plugins, passphrases, unknown formats and recipient lists remain excluded.
+  Encrypted custody, credential exclusion, manifest receipts and fail-closed
+  artifact publication remain mandatory. Classic recipients and recovery of
+  existing ciphertext remain supported. Authorized decryptors must support the
+  chosen format before a recipient is provisioned or rotated; real recipient
+  changes and retained-data migration require the credential/data owner's
+  separate approval. The hybrid format is a general-purpose PQC profile, not
+  strict ML-KEM-1024/CNSA compliance.
 - The manual diagnostic workflow always dispatches from `main`. Its default
   `consumer: workflow` executes that workflow revision. The bounded
   `consumer: recovery-approved` mode instead checks out the reviewed immutable

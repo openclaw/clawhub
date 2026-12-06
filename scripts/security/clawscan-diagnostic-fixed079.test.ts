@@ -72,7 +72,7 @@ it("dispatches only the exact fixed plugin route and refuses missing encryption 
   });
   await expect(
     main(["--fixture", "original-079-encrypted", "--source", "reviewed"]),
-  ).rejects.toThrow("age X25519 recipient");
+  ).rejects.toThrow("native age X25519 or hybrid recipient");
   await expect(mainFixedOriginalDiagnostic("unbounded" as "079")).rejects.toThrow(
     "Only fixed originals",
   );
