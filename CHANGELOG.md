@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Package publishing: reject a GitHub source whose owner or repository name decodes into a different repository path. A normal `owner/repo` URL still downloads that repository.
+
 - Skill archives: discard rejected storage response bodies without delaying or replacing the download error.
 
 - Skill exports: report stream failures without waiting for storage cleanup and release canceled transport readers.
