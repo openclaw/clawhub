@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Plugins: summarize a bundle plugin from its manifest description when `package.json` has none, instead of the first line of its README.
+
 - Skill archives: discard rejected storage response bodies without delaying or replacing the download error.
 
 - Skill exports: report stream failures without waiting for storage cleanup and release canceled transport readers.
