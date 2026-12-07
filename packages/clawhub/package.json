@@ -50,7 +50,7 @@
     "p-retry": "9.0.0",
     "semver": "7.8.6",
     "undici": "7.30.2",
-    "unicode-case-folding": "1.1.2",
+    "unicode-case-folding": "2.1.0",
     "yaml": "2.9.1"
   },
   "devDependencies": {
