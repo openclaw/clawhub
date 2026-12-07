@@ -20,15 +20,7 @@ Convex bundles each runtime's functions with esbuild. A deployment's code, inclu
    - `modules [module]`: how much code loads to run one function module, which drives cold start and memory.
    - `components`: size per component per runtime, to pick which component to look at first.
      These take `--json` and `--limit <n>`. `explore` is an interactive terminal treemap; don't run it as an agent.
-5. Fix by insight `kind`:
-   - `duplicate-package`: align the versions in package.json, or dedupe with the project's package manager.
-   - `alternate-package-implementations`: the ESM and CJS builds of one package are both bundled; standardize imports on one entry point.
-   - `use-node-file-in-convex-runtime`: a non-node file imports a `"use node"` file. Each item's `fixes` says whether to add `"use node"` to the importer (`add-use-node`, which only works if the importer defines no queries or mutations, since `"use node"` files can only define actions) or move the shared code into a file without `"use node"` (`move`).
-   - `package-in-both-runtimes`: remove its use from the runtime that doesn't need it.
-   - `external-package-candidate`: only `"use node"` code uses it (the analyzer names the dependency from package.json that brings it in), so adding it to `node.externalPackages` in convex.json shrinks the upload. The whole installed package then counts toward the code size limit, so it can increase the total; `savedBytes` is 0 for this kind on purpose. Use it when upload size or bundling is the problem, not the total.
-   - `dev-dependency-bundled`: either a runtime dependency is listed under devDependencies (move it), or test or script code reaches a deployed module (cut that import; `items[].importedBy` names the importing files).
-   - `test-file-bundled`: a test file is bundled; stop importing it or move or rename it so it isn't a function module.
-   - `package-in-many-components`: each component bundles its own copy; expected for components, so only act if one copy is large.
+5. Act on each insight from its `title` and `detail`, which explain the problem and the fix, and from `items[].fixes` and `items[].importedBy` where present. Follow the analyzer's remedies and caveats rather than assuming one from the `kind`; they change as the analyzer does.
 6. Present a plan ranked by expected savings before editing anything, and get the user's go-ahead.
 7. Apply one fix at a time. After each, re-run `summary` and report the total (and the cold-start size, if that was the complaint) before and after. When done, typecheck and run `npx convex dev --once` to confirm the push succeeds.
 
@@ -36,7 +28,6 @@ Convex bundles each runtime's functions with esbuild. A deployment's code, inclu
 
 - Measure with the analyzer before changing anything, and report before and after sizes for every fix.
 - Present the plan before editing; package.json, convex.json and `"use node"` changes affect every function in the bundle.
-- Don't count `external-package-candidate` as a saving: externals shrink the upload but the whole installed package counts toward the code size limit.
 - For Node cold starts, the code a module loads (the `modules` size) matters more than gzipped size. Move code out of `"use node"` when it can run in the Convex runtime.
 - The usual culprits are WASM or native binary dependencies and SDKs that don't tree-shake (e.g. aws-sdk, snowflake-sdk). If one dependency can't be shrunk, move it behind a sandbox component or an external service.
 - Keep `convex` up to date: newer versions can bundle more efficiently. Projects on a version before 1.31.5 get a large saving from upgrading alone, since bundled source maps no longer include source code. The analyzer always bundles with its own `convex`, so it can't show what an upgrade saves; compare pushes instead.
