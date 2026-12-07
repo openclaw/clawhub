@@ -12,9 +12,10 @@ grants no repository access, publication, deployment or communication authority.
 ## 1. Fix the input and write boundary
 
 Use the requested one-off SDK or technology migration; ask for it only when
-absent. Limit this skill to objective, source-backed contract changes. Exclude
-plugin UI, design, branding, adoption campaigns and subjective improvements;
-do not turn them into a generic plugin sweep. Record the
+absent. Include required contract migrations and explicitly requested optional
+SDK feature adoption when current source gives a mechanical selection rule.
+Exclude plugin UI, design, branding, speculative adoption campaigns and subjective
+improvements; do not turn them into a generic plugin sweep. Record the
 requested outcome, target OpenClaw version/ref, originating conversation and
 requester's verified identity. Distinguish research, dry run and authorized
 publication. A dry run permits local candidate diffs, never remote branches,
@@ -37,8 +38,9 @@ For tool loading, use [the loading checklist](references/tool-loading.md).
 For other changes, derive the equivalent contract instead of reusing that example's
 predicate. Do not undo an intentional budget, timeout or rollout decision.
 
-Check: each proposed edit has a source-backed cause and a meaningful outcome check;
-uncertain intent is recorded as unknown, not automatically migrated. Reconcile
+Check: each proposed edit has a source-backed requirement or requested adoption
+outcome and a meaningful check; optional does not mean out of scope.
+Record uncertain intent as unknown, not automatically migrated. Reconcile
 any expected candidates against their actual current APIs and registration
 conditions; an expected tool count is not a migration predicate.
 

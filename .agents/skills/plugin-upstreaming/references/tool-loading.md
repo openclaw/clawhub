@@ -7,8 +7,8 @@ Pin the corresponding OpenClaw source SHA and inspect registration types,
 manifest validation, catalog construction and loading selection tests. The
 contract can evolve; do not replace source inspection with this checklist.
 
-1. Identify the exact requested deferral migration and its source change before
-   considering optional always-loaded preferences. Inspect actual registration
+1. Identify whether the request covers automatic deferral, always-loaded feature
+   adoption, or both; assess each independently. Inspect actual registration
    factories, manifest contracts and configuration-dependent branches. Count the
    real native tools, separating default tools, opt-in aliases, MCP tools and
    mutually exclusive modes. Do not infer a required migration from a tool-count
@@ -25,20 +25,27 @@ contract can evolve; do not replace source inspection with this checklist.
 4. Check explicit Tool Search include/exclude selectors, Code Mode, direct-only
    exceptions and Codex/Claude native deferral separately. A loading preference
    is neither permission nor a promise to fit the shared budget in every run.
-5. Read the original change and later fixes to establish whether an edit is
-   required at all. A new optional loading preference is not itself a required
-   SDK migration. Do not choose hot tools subjectively, set every tool always
-   loaded, promote MCP bundles to native tools, force `direct-only`, reorder
-   registrations or enlarge the budget merely to create a diff. Preserve the
-   correct existing default when no objective migration applies.
-6. For an applicable migration, verify declared names match registered names,
-   metadata survives any generated-manifest path, and eligible tools still
-   discover/execute when over budget. Check non-selected tools remain unchanged
-   and explicit policy/selector/native-harness behavior is preserved.
+5. Read the original change and later fixes to distinguish required repair from
+   requested feature adoption. Optional loading metadata can be applicable even
+   when automatic deferral already works. Derive an everyday entrypoint set from
+   plugin-owned capability declarations, prompt builders, tool-selection guidance
+   or measured usage, and record the selection rule and evidence. Preserve the
+   existing contract order unless that evidence also specifies priority. Do not
+   guess hot tools, mark every tool by default, promote MCP bundles to native
+   tools, force `direct-only`, reorder registrations or enlarge the host budget.
+   If a choice lacks evidence, name that missing choice instead of dismissing all
+   optional adoption or manufacturing a diff.
+6. For an applicable migration or adoption, pass the actual before/after manifests
+   and constructed tool factories through the owning metadata and surface-planning
+   path. Verify declared names, direct versus deferred placement, shared-budget
+   fairness and searchable overflow. Preserve admission flags, registration order,
+   conditional tools and explicit selector/native-harness overrides. Eligibility
+   alone does not prove always-loaded adoption. State when only schema placement,
+   not execute callbacks or live providers, was exercised.
 
-An explicit deferral migration may already be implemented by the host for
-unmarked native tools. Prove that from the current registration, eligibility and
-planning owners; do not substitute an always-loaded preference analysis for it.
+Automatic deferral may already be implemented by the host for unmarked native
+tools. Prove that from the current registration, eligibility and planning owners;
+that result neither proves nor rejects a requested always-loaded adoption.
 Never change `optional` admission flags to simulate schema deferral. A no-op
 decision requires inspected evidence for that candidate; an inaccessible source
 stays unknown. Keep such skips distinct from skill implementation readiness and
