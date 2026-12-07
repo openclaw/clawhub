@@ -61,7 +61,9 @@ def collect(get, official, rows):
     cursor, seen = None, set()
     names = {}
     while True:
-        params = {"isOfficial": str(official).lower(), "sort": "downloads", "limit": 100}
+        params = {"isOfficial": str(official).lower(), "limit": 100}
+        if not official:
+            params["sort"] = "downloads"
         if cursor is not None:
             params["cursor"] = cursor
         page = get("/plugins", params)

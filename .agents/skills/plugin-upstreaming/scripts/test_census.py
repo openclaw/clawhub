@@ -15,11 +15,17 @@ class CensusTests(unittest.TestCase):
         pages = iter([
             {"items": [plugin("one")], "nextCursor": "first"},
             {"items": [], "nextCursor": "second"},
-            {"items": [plugin("one"), plugin("two")], "nextCursor": None},
+            {"items": [plugin("one"), {
+                **plugin("two"), "family": "bundle-plugin",
+                "channel": "community", "ownerOfficial": False,
+            }], "nextCursor": None},
         ])
         requests = []
 
         def get(path, params):
+            self.assertEqual(path, "/plugins")
+            self.assertEqual(params["isOfficial"], "true")
+            self.assertFalse({"family", "channel", "sort"} & params.keys())
             requests.append(params)
             return next(pages)
 

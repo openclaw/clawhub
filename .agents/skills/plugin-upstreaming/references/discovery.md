@@ -7,8 +7,10 @@ Confirm the implementation in `convex/httpApiV1/packagesV1.ts` and
 
 ## Public inventory
 
-- Official query: `/api/v1/plugins?isOfficial=true&sort=downloads&limit=100`.
-  Do not add a channel or family filter that would silently drop official rows.
+- Official query: `GET https://clawhub.ai/api/v1/plugins?isOfficial=true&limit=100`.
+  Consume `items`, then append `&cursor=<URL-encoded nextCursor>` until
+  `nextCursor` is null. Keep both code and bundle plugins and classify each one's
+  applicability. Never stop on a short page or add a channel/family filter.
 - Community query: `/api/v1/plugins?isOfficial=false&sort=downloads&limit=100`.
   Select the first three unique canonical package names, in returned order.
   Downloads are lifetime totals, not installs or the 24-hour trending score.
@@ -20,10 +22,11 @@ Confirm the implementation in `convex/httpApiV1/packagesV1.ts` and
   The census helper does this and exits nonzero on incomplete collection.
   It accepts only a new output directory, uses no login, cookies, auth headers,
   environment proxy credentials or GitHub CLI, and refuses redirects.
-- The server owns official classification. Preserve `isOfficial`,
-  `ownerOfficial`, `channel` and family independently; the detail's raw package
-  flag may differ from the browse classification. Publisher endorsement is not
-  write permission or a guarantee that code is safe.
+- The listing's `isOfficial` is authoritative. Never substitute `ownerOfficial`,
+  namespace, publisher name or channel: official entries can have
+  `channel=community`. Preserve those fields independently; the detail's raw
+  package flag may differ from the browse classification. Publisher endorsement
+  is not write permission or a guarantee that code is safe.
 - The API excludes unpublished, private, deleted and blocked entries. Reconcile
   against OpenClaw's pinned `scripts/lib/official-external-{channel,provider,plugin}-catalog.json`
   and `extensions/*/openclaw.plugin.json`, following the current catalog loader
@@ -31,8 +34,10 @@ Confirm the implementation in `convex/httpApiV1/packagesV1.ts` and
   entry `id` and install candidates rather than assuming the browse row shape.
   Keep fallback-catalog-only entries, and inspect their pinned npm/package
   metadata anonymously when they are absent from public browse. Never claim
-  this feed proves a census of inaccessible packages. The homepage overview,
-  search and Featured shelves are bounded, not inventories.
+  this feed proves a census of inaccessible packages. Never use search for
+  official enumeration: search requires `q` and has no pagination. The homepage
+  overview and Featured shelves are also bounded, not inventories. Treat counts
+  and page sizes as dated observations, never constants.
 
 ## Resolve each selected entry
 
