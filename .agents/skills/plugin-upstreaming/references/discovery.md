@@ -11,9 +11,6 @@ Confirm the implementation in `convex/httpApiV1/packagesV1.ts` and
   Consume `items`, then append `&cursor=<URL-encoded nextCursor>` until
   `nextCursor` is null. Keep both code and bundle plugins and classify each one's
   applicability. Never stop on a short page or add a channel/family filter.
-- Community query: `/api/v1/plugins?isOfficial=false&sort=downloads&limit=100`.
-  Select the first three unique canonical package names, in returned order.
-  Downloads are lifetime totals, not installs or the 24-hour trending score.
 - Keep filters fixed; pass each opaque `nextCursor` verbatim through URL encoding
   until null. A short/empty page is not completion. Repeated/invalid cursors,
   malformed responses, rate limits and inaccessible pages are incomplete census,
@@ -27,17 +24,18 @@ Confirm the implementation in `convex/httpApiV1/packagesV1.ts` and
   `channel=community`. Preserve those fields independently; the detail's raw
   package flag may differ from the browse classification. Publisher endorsement
   is not write permission or a guarantee that code is safe.
-- The API excludes unpublished, private, deleted and blocked entries. Reconcile
-  against OpenClaw's pinned `scripts/lib/official-external-{channel,provider,plugin}-catalog.json`
-  and `extensions/*/openclaw.plugin.json`, following the current catalog loader
-  if those paths move. Compare the hosted `/v1/feeds/plugins` too, using its
-  entry `id` and install candidates rather than assuming the browse row shape.
-  Keep fallback-catalog-only entries, and inspect their pinned npm/package
-  metadata anonymously when they are absent from public browse. Never claim
-  this feed proves a census of inaccessible packages. Never use search for
-  official enumeration: search requires `q` and has no pagination. The homepage
-  overview and Featured shelves are also bounded, not inventories. Treat counts
-  and page sizes as dated observations, never constants.
+- The authoritative listing is the entire cohort. Exclude community entries and
+  all off-list bundled/fallback entries. OpenClaw source catalogs and manifests
+  may corroborate a listed package's identity, but never expand selection.
+- Use the listing's `ownerHandle` and exact-release detail's owner identity to
+  order inspection: OpenClaw's publisher first, then other official publishers.
+  Reconcile disagreement before attributing a package. Count the actual distinct
+  publishers and packages; never hardcode a presumed organization count.
+- The API excludes unpublished, private, deleted and blocked entries. Record that
+  scope without claiming access to unseen packages. Never use search for official
+  enumeration: a query is needed for candidates and search has no pagination.
+  Homepage overviews and Featured shelves are also bounded, not inventories.
+  Treat counts and page sizes as dated observations, never constants.
 
 ## Resolve each selected entry
 

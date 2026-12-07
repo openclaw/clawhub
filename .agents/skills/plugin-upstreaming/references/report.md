@@ -7,9 +7,12 @@ Include:
 
 - UTC date, input change, mode, authority boundary, source docs/history URLs and
   source SHAs; distinguish released provenance from current candidate bases.
-- Exact discovery/ranking queries, cursor/page history, completeness and scope.
-- Complete official census, bundled/catalog reconciliation, and three ranked
-  non-official names with download totals and observation time.
+- A prominent applicable-plugin list: canonical name, repository/subpath,
+  proposed change, and verified successful PR URL or actual dry-run patch/no PR.
+  If empty, explain why and reconcile any expected candidates.
+- Exact official discovery query, cursor/page history, completeness and scope.
+- Complete official ClawHub census with authoritative publisher identities and
+  observed counts; OpenClaw inspection first. Do not include off-list packages.
 - One row per selected/skipped/blocked plugin: classification evidence, family,
   release, repository, subpath, base SHA, source/provenance confidence,
   applicability decision and reason. Preserve unknowns, not just counts.

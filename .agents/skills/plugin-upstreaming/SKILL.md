@@ -1,6 +1,6 @@
 ---
 name: plugin-upstreaming
-description: "Upstream an OpenClaw technology change across official and top ClawHub plugins, with source-backed selection, local dry runs, and authorized PRs."
+description: "Apply an objective OpenClaw SDK migration to official ClawHub plugins, with source-backed applicability, dry-run patches, and authorized PRs."
 ---
 
 # Plugin upstreaming
@@ -11,7 +11,10 @@ grants no repository access, publication, deployment or communication authority.
 
 ## 1. Fix the input and write boundary
 
-Use the requested technology change; ask for it only when absent. Record the
+Use the requested one-off SDK or technology migration; ask for it only when
+absent. Limit this skill to objective, source-backed contract changes. Exclude
+plugin UI, design, branding, adoption campaigns and subjective improvements;
+do not turn them into a generic plugin sweep. Record the
 requested outcome, target OpenClaw version/ref, originating conversation and
 requester's verified identity. Distinguish research, dry run and authorized
 publication. A dry run permits local candidate diffs, never remote branches,
@@ -35,7 +38,9 @@ For other changes, derive the equivalent contract instead of reusing that exampl
 predicate. Do not undo an intentional budget, timeout or rollout decision.
 
 Check: each proposed edit has a source-backed cause and a meaningful outcome check;
-uncertain intent is recorded as unknown, not automatically migrated.
+uncertain intent is recorded as unknown, not automatically migrated. Reconcile
+any expected candidates against their actual current APIs and registration
+conditions; an expected tool count is not a migration predicate.
 
 ## 3. Discover the complete cohort
 
@@ -46,22 +51,23 @@ python3 .agents/skills/plugin-upstreaming/scripts/census.py \
   .artifacts/plugin-upstreaming/<run>/catalog
 ```
 
-The helper uses only anonymous GETs to the existing ClawHub API. It snapshots
-**every public official plugin**, across both plugin families, following cursors
-through short and empty pages. It also selects **three non-official plugins by
-lifetime downloads**, preserving the API's order. That is a reproducible default,
-not a popularity estimate from search results. Do not silently replace an
-inaccessible top plugin with a lower-ranked one.
+The helper uses only anonymous GETs to the existing ClawHub API. Its complete
+cohort is **every public official ClawHub plugin**, across code and bundle
+families, following cursors through short and empty pages. Do not add community
+plugins, popularity rankings, off-list bundled plugins or fallback entries.
+Source catalogs and manifests may corroborate listed packages, not expand the
+cohort. Do not infer official status from a scope, title, repository owner,
+publisher badge or channel: the listing's `isOfficial` owns classification.
 
-Reconcile the registry census with the current OpenClaw-owned plugin catalog and
-bundled manifests at the pinned source ref. Include official plugins absent from
-ClawHub; distinguish built-in-only, removed, private and unresolved entries.
-Do not infer official status from a scope, title, repository owner or publisher
-badge alone. The public API's official filter owns its classification.
+Inspect OpenClaw-published entries first, then the other official publishers,
+using authoritative catalog/detail publisher identity rather than a package-name
+prefix. Record observed publisher/package counts, not an assumed organization
+count. Keep inaccessible official entries with explicit unknown dispositions;
+do not replace them or claim their source was verified.
 
-Check: official pagination reached null, every official entry has a disposition,
-the three ranked entries are named (or a shortfall is explicit), and any coverage
-gap prevents an exhaustive-success claim.
+Check: pagination reached null, every listed official entry has a disposition,
+no off-list entry was added, and any source gap prevents an all-source-success
+claim rather than disappearing from the report.
 
 ## 4. Inspect source and prepare only applicable changes
 
@@ -126,8 +132,12 @@ before retrying, not repeated blindly.
 
 ## 7. Return results and clean owned resources
 
-End with the actual successful PR list, existing matching PRs, skipped/no-op
-plugins, failures/unknowns and incomplete checks. In dry-run mode state that the
+Lead with **applicable plugins**, one row each: canonical package, repository,
+subpath, minimal change and verified successful PR URL. For a dry run, give the
+actual proposed patch path and state **no PR** instead. If none apply, say so
+and show the source-backed reason, including reconciled expected candidates.
+Then list existing matching PRs, skipped/no-op plugins, failures/unknowns and
+incomplete checks. In dry-run mode state that the
 successful PR list is empty by design. Attach the plain TXT report through an
 authorized delivery path; a local path alone is not delivery. Preserve raw
 observations and patches for inspection, then release only this run's test leases,

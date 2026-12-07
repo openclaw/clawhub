@@ -57,13 +57,11 @@ class Snapshot:
         raise AssertionError("unreachable")
 
 
-def collect(get, official, rows):
+def collect(get, rows):
     cursor, seen = None, set()
     names = {}
     while True:
-        params = {"isOfficial": str(official).lower(), "limit": 100}
-        if not official:
-            params["sort"] = "downloads"
+        params = {"isOfficial": "true", "limit": 100}
         if cursor is not None:
             params["cursor"] = cursor
         page = get("/plugins", params)
@@ -73,7 +71,7 @@ def collect(get, official, rows):
             if (
                 not isinstance(item, dict) or not isinstance(item.get("name"), str)
                 or not item["name"] or item.get("family") not in ("code-plugin", "bundle-plugin")
-                or item.get("isOfficial") is not official
+                or item.get("isOfficial") is not True
             ):
                 raise ValueError("Catalog row does not match the requested plugin cohort")
             key = item["name"].casefold()
@@ -86,11 +84,7 @@ def collect(get, official, rows):
         cursor = page["nextCursor"]
         if cursor is not None and (not isinstance(cursor, str) or not cursor or cursor in seen):
             raise ValueError("Invalid or repeated catalog cursor; census is incomplete")
-        if not official and len(rows) >= 3:
-            return rows[:3]
         if cursor is None:
-            if not official and len(rows) < 3:
-                raise ValueError("Fewer than three non-official plugins; retain the partial cohort")
             return rows
         seen.add(cursor)
 
@@ -98,19 +92,14 @@ def collect(get, official, rows):
 def run(snapshot):
     result = {
         "startedAt": datetime.now(timezone.utc).isoformat(),
-        "ranking": "Public /plugins?isOfficial=false&sort=downloads; first three unique package names",
-        "scope": "Public, published code-plugin and bundle-plugin catalog; not private/blocked/unpublished packages",
-        "official": [], "community": [], "details": [], "errors": [],
+        "scope": "Official public ClawHub code-plugin and bundle-plugin listing only; no off-list or private/blocked/unpublished packages",
+        "official": [], "details": [], "errors": [],
     }
-    for official, key in ((True, "official"), (False, "community")):
-        try:
-            result[key] = collect(snapshot.get, official, result[key])
-        except Exception as error:
-            result["errors"].append({"stage": key, "error": str(error)})
-    selected = {}
-    for row in result["official"] + result["community"]:
-        selected.setdefault(row["name"].casefold(), row)
-    for row in selected.values():
+    try:
+        result["official"] = collect(snapshot.get, result["official"])
+    except Exception as error:
+        result["errors"].append({"stage": "official", "error": str(error)})
+    for row in result["official"]:
         try:
             detail = snapshot.get("/packages/" + urllib.parse.quote(row["name"], safe="") + "/detail",
                                   {"version": row["latestVersion"]})
@@ -132,5 +121,5 @@ if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("Usage: python3 census.py <new-ignored-output-directory>")
     result = run(Snapshot(sys.argv[1]))
-    print(json.dumps({key: len(result[key]) for key in ("official", "community", "details", "errors")}))
+    print(json.dumps({key: len(result[key]) for key in ("official", "details", "errors")}))
     sys.exit(0 if result["complete"] else 1)
