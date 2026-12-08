@@ -36,6 +36,8 @@ The publisher profile lists the two kinds on separate tabs. `publishers.getProfi
 
 `publishers.listPublishedPage` applies the same split. `kind: "plugin"` returns every package family except templates, and `kind: "template"` returns only templates, linked at `/<publisher>/templates/<slug>`.
 
+When a publisher has at least one plugin, Plugins is the first tab and opens by default. Otherwise Skills stays first, and a template-only publisher still opens on Templates. An explicit tab link takes precedence over the default.
+
 The website shows the Templates tab only when the profile response carries `templates`. A website build that is newer than the deployed backend therefore keeps the previous two tabs and never sends the `template` kind to a backend that would reject it.
 
 ## Membership-only UI reads

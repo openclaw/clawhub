@@ -167,29 +167,28 @@ function hasTemplatesTab(publisher: Pick<PublicPublisherProfileItem, "stats">) {
 export function resolveDefaultCatalogTab(
   publisher: Pick<PublicPublisherProfileItem, "stats">,
 ): Extract<ProfileCatalogTab, "skills" | "plugins" | "templates"> {
-  if (publisher.stats.skills > 0) return "skills";
   if (readPluginCount(publisher) > 0) return "plugins";
+  if (publisher.stats.skills > 0) return "skills";
   if ((publisher.stats.templates ?? 0) > 0) return "templates";
   return "skills";
 }
 
 function buildCatalogTabOptions(publisher: PublicPublisherProfileItem) {
+  const skills = {
+    value: "skills",
+    label: "Skills",
+    count: formatCatalogTabCount(publisher.stats.skills),
+  } as const;
+  const plugins = {
+    value: "plugins",
+    label: "Plugins",
+    count: formatCatalogTabCount(readPluginCount(publisher)),
+  } as const;
   const options: Array<{
     value: ProfileCatalogTab;
     label: string;
     count?: string;
-  }> = [
-    {
-      value: "skills",
-      label: "Skills",
-      count: formatCatalogTabCount(publisher.stats.skills),
-    },
-    {
-      value: "plugins",
-      label: "Plugins",
-      count: formatCatalogTabCount(readPluginCount(publisher)),
-    },
-  ];
+  }> = resolveDefaultCatalogTab(publisher) === "plugins" ? [plugins, skills] : [skills, plugins];
   if (publisher.stats.templates !== undefined) {
     options.push({
       value: "templates",
