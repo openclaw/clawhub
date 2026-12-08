@@ -8,7 +8,7 @@ read_when:
 # CLI schema artifact boundary
 
 The registry owns the canonical implementations in `packages/schema/src`.
-The CLI reuses thirteen canonical modules: `ark`, `openclawContract`, `packageShared`,
+The CLI reuses fourteen canonical modules: `ark`, `arkConfig`, `openclawContract`, `packageShared`,
 `packageUploadLimits`, `pluginInput`, `schemaShared`, `templateAgent`, `templateBundled`,
 `templateManifestSummary`, `templatePackage`, `templatePaths`, `templates`, and
 `textFiles`. Their CLI source modules forward to the canonical built `dist`
@@ -37,7 +37,7 @@ include every public CLI source as an admin compilation root: unrelated public
 commands should not enter the admin artifact. Keep the admin bin path, emitted
 module paths, and copied canonical schema artifacts unchanged.
 
-Only the thirteen modules above are copied. The registry and CLI have distinct
+Only the fourteen modules above are copied. The registry and CLI have distinct
 `packages`, `schemas`, and other contracts; do not copy the entire schema
 package to remove those differences.
 
@@ -48,7 +48,8 @@ The shared leaf must not import either `packages` or `schemas`, which would crea
 cycle or couple the distinct wire contracts.
 
 `schemaShared` applies the same closed-declaration rule to the core API contracts.
-Its only dependency is ArkType. Each `schemas` parent retains its different lockfile,
+Its only dependencies are ArkType and `arkConfig`, the global ArkType configuration
+that every module importing ArkType loads first (see `arktype-validation-contract.md`). Each `schemas` parent retains its different lockfile,
 license, scan-batch response, and skill metadata validators. Do not replace either
 parent with the other or widen a distinct contract merely to share its implementation.
 
@@ -63,6 +64,6 @@ workspace checkout. Do not embed absolute build-machine paths.
 Validate changes with registry and CLI conformance cases, schema/CLI typechecks,
 and the packed-artifact test. The latter extracts a real local npm pack into a
 temporary directory, supplies only declared runtime dependencies, and loads the
-CLI plus all thirteen schema modules without a sibling schema package. Retain the
+CLI plus all fourteen schema modules without a sibling schema package. Retain the
 admin CLI's existing packed-artifact test too. This is
 artifact validation, not an npm publication.

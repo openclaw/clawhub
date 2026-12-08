@@ -8,6 +8,7 @@ const schemaRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../schem
 const schemaDist = resolve(schemaRoot, "dist");
 const sharedSchemaModules = [
   "ark",
+  "arkConfig",
   "openclawContract",
   "packageShared",
   "packageUploadLimits",

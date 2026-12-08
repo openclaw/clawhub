@@ -1,3 +1,4 @@
+import "clawhub-schema/arkConfig";
 import { type } from "arktype";
 import type { TemplateDependencyInventory, TemplateManifest } from "clawhub-schema";
 import { useQuery } from "convex/react";
