@@ -243,7 +243,7 @@ export function DownloadsPage() {
         ) : null}
         {stale ? (
           <p role="status">
-            This summary is older than 30 minutes.
+            The reporting window ended at least 30 minutes ago.
             {refreshDisabled ? null : " Request a refresh to update it."}
           </p>
         ) : null}
