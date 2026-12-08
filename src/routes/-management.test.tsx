@@ -11,6 +11,7 @@ const useMutationMock = vi.fn();
 const useActionMock = vi.fn();
 const convexClientMock = { query: vi.fn(), watchQuery: vi.fn() };
 const navigateMock = vi.fn();
+const useBlockerMock = vi.fn();
 const useAuthStatusMock = vi.fn();
 const signInMock = vi.fn();
 let searchState: Record<string, unknown> = {};
@@ -285,6 +286,7 @@ vi.mock("@tanstack/react-router", () => ({
       state: { __TSR_index: historyIndex },
     }),
   useNavigate: () => navigateMock,
+  useBlocker: (...args: unknown[]) => useBlockerMock(...args),
 }));
 
 vi.mock("../lib/useAuthStatus", () => ({
@@ -302,6 +304,7 @@ describe("Management", () => {
     useMutationMock.mockReset();
     useActionMock.mockReset();
     navigateMock.mockReset();
+    useBlockerMock.mockReset();
     useAuthStatusMock.mockReset().mockImplementation(() => ({
       me: authUser,
       isAuthenticated: true,
@@ -1646,6 +1649,14 @@ describe("Management", () => {
     );
     const link = container.querySelector(`a[href="/management?view=${view}"]`);
     if (link) expect(link.querySelector("span")?.textContent).toBe(label);
+    if (view === "search-insights") {
+      expect(useBlockerMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          enableBeforeUnload: false,
+          shouldBlockFn: expect.any(Function),
+        }),
+      );
+    }
   });
 
   it.each(["constructor", "__proto__", "toString", "Skills", " skills", "skills ", "missing", ""])(

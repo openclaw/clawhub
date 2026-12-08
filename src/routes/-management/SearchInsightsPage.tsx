@@ -1,5 +1,6 @@
+import { useBlocker } from "@tanstack/react-router";
 import { useAction, useMutation, useQuery } from "convex/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import type { SearchInsightArgs, SearchInsightReport } from "../../../convex/lib/searchInsights";
 import { REPORT_SCAN_BUDGET_EXCEEDED } from "../../../convex/lib/searchReportContract";
@@ -9,6 +10,13 @@ import type {
   SearchReportStatus,
 } from "../../../packages/clawhub/src/schema/searchReports";
 import { Button } from "../../components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "../../components/ui/dialog";
 import { FeaturedEditorial } from "./FeaturedEditorial";
 import { FeaturedRecommendations } from "./FeaturedRecommendations";
 import { insightTime as date } from "./insightTime";
@@ -24,6 +32,58 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
   const [source, setSource] = useState<SearchInsightArgs["source"]>();
   const [window, setWindow] = useState<7 | 30>(7);
   const [view, setView] = useState("all");
+  const [editorialState, setEditorialState] = useState({ dirty: false, saving: false });
+  const editorialStateRef = useRef(editorialState);
+  editorialStateRef.current = editorialState;
+  const [leavePending, setLeavePending] = useState(false);
+  const leaveDecision = useRef<((leave: boolean) => void) | null>(null);
+  const keepEditingRef = useRef<HTMLButtonElement>(null);
+  const leaveOpener = useRef<HTMLElement | null>(null);
+  const finishLeave = useCallback((leave: boolean) => {
+    const resolve = leaveDecision.current;
+    leaveDecision.current = null;
+    if (leave) leaveOpener.current = null;
+    setLeavePending(false);
+    resolve?.(leave);
+  }, []);
+  const requestLeave = useCallback(() => {
+    const { dirty, saving } = editorialStateRef.current;
+    if (!dirty && !saving) return Promise.resolve(true);
+    // A second navigation must not replace the destination awaiting a decision.
+    if (leaveDecision.current) return Promise.resolve(false);
+    return new Promise<boolean>((resolve) => {
+      leaveOpener.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      leaveDecision.current = resolve;
+      setLeavePending(true);
+    });
+  }, []);
+  useEffect(() => {
+    if (leavePending && !editorialState.dirty && !editorialState.saving) finishLeave(true);
+  }, [leavePending, editorialState.dirty, editorialState.saving, finishLeave]);
+  useEffect(() => () => leaveDecision.current?.(false), []);
+  useBlocker({
+    shouldBlockFn: async ({ next }) => {
+      const { search } = next;
+      const selectsSkill =
+        "skill" in search && typeof search.skill === "string" && search.skill.trim().length > 0;
+      const selectsPlugin =
+        "plugin" in search && typeof search.plugin === "string" && search.plugin.trim().length > 0;
+      // Management gives selected artifacts precedence over the requested view.
+      if (
+        !selectsSkill &&
+        !selectsPlugin &&
+        next.pathname === "/management" &&
+        "view" in next.search &&
+        next.search.view === "search-insights"
+      ) {
+        finishLeave(false);
+        return false;
+      }
+      return !(await requestLeave());
+    },
+    enableBeforeUnload: editorialState.dirty || editorialState.saving,
+  });
   const [refresh, setRefresh] = useState(0);
   const [readAttempt, setReadAttempt] = useState(0);
   const [failedReadId, setFailedReadId] = useState<string | null>(null);
@@ -187,7 +247,12 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
           <select
             aria-label="Catalog"
             value={artifactKind}
-            onChange={(event) => setArtifactKind(event.target.value as "plugin" | "skill")}
+            onChange={(event) => {
+              const next = event.target.value as "plugin" | "skill";
+              void requestLeave().then((leave) => {
+                if (leave) setArtifactKind(next);
+              });
+            }}
           >
             <option value="plugin">Plugins</option>
             <option value="skill">Skills</option>
@@ -244,7 +309,16 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
         </label>
         <label>
           View
-          <select aria-label="View" value={view} onChange={(event) => setView(event.target.value)}>
+          <select
+            aria-label="View"
+            value={view}
+            onChange={(event) => {
+              const next = event.target.value;
+              void requestLeave().then((leave) => {
+                if (leave) setView(next);
+              });
+            }}
+          >
             <option value="all">All demand</option>
             <option value="gaps">Official gaps</option>
             <option value="company">Company opportunities</option>
@@ -256,9 +330,56 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
         <FeaturedEditorial
           key={artifactKind}
           artifactKind={artifactKind}
+          onNavigationStateChange={setEditorialState}
           reportRevision={intelligence?.recommendations.lineup.editorialRevision}
         />
       ) : null}
+      <Dialog
+        open={leavePending}
+        onOpenChange={(open) => {
+          if (!open) finishLeave(false);
+        }}
+      >
+        <DialogContent
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            const opener = leaveOpener.current;
+            leaveOpener.current = null;
+            if (opener?.isConnected && !opener.matches(":disabled")) {
+              opener.focus({ preventScroll: true });
+            }
+          }}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            keepEditingRef.current?.focus();
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>
+              {editorialState.saving
+                ? "Saving editorial choices…"
+                : "Discard unsaved editorial changes?"}
+            </DialogTitle>
+            <DialogDescription>
+              {editorialState.saving
+                ? "Wait for saving to finish before leaving."
+                : "Leaving this view will discard your changes. Your saved Featured choices will not change."}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end gap-2">
+            <Button ref={keepEditingRef} variant="outline" onClick={() => finishLeave(false)}>
+              Keep editing
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={editorialState.saving}
+              onClick={() => finishLeave(true)}
+            >
+              Discard changes
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
       {failure ? <p role="alert">{failure}</p> : null}
       <div className={loading ? undefined : "sr-only"}>
         <p role="status" aria-label="Report progress" aria-live="polite">
