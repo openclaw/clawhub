@@ -342,6 +342,9 @@ describe("user profile route", () => {
 
     const catalogTabs = screen.getByRole("group", { name: "Catalog" });
     expect(catalogTabs.className).toContain("clawhub-segmented");
+    expect(within(catalogTabs).getAllByRole("button")[0].getAttribute("aria-label")).toBe(
+      "Skills 136",
+    );
     expect(
       within(catalogTabs).getByRole("button", { name: /skills 136/i, pressed: true }),
     ).toBeTruthy();
@@ -487,14 +490,18 @@ describe("user profile route", () => {
     render(<Component />);
 
     const catalog = screen.getByLabelText("Publisher catalog");
-    expect(within(catalog).getByText("GPU Helper")).toBeTruthy();
-    expect(within(catalog).getByLabelText("Official")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: /plugins 1/i }));
-
+    const tabs = within(screen.getByRole("group", { name: "Catalog" }));
+    expect(tabs.getAllByRole("button")[0]).toBe(
+      tabs.getByRole("button", { name: /plugins 1/i, pressed: true }),
+    );
     expect(
       within(catalog).getByRole("link", { name: "Plugin: Diagnostics" }).getAttribute("href"),
     ).toBe("/nvidia/plugins/diagnostics");
+    expect(within(catalog).getByLabelText("Official")).toBeTruthy();
+
+    fireEvent.click(tabs.getByRole("button", { name: /skills 1/i }));
+
+    expect(within(catalog).getByText("GPU Helper")).toBeTruthy();
     expect(within(catalog).getByLabelText("Official")).toBeTruthy();
   });
 
@@ -889,7 +896,9 @@ describe("publisher profile helpers", () => {
     expect(resolveDefaultCatalogTab({ stats: { skills: 0, packages: 3 } } as never)).toBe(
       "plugins",
     );
-    expect(resolveDefaultCatalogTab({ stats: { skills: 5, packages: 2 } } as never)).toBe("skills");
+    expect(resolveDefaultCatalogTab({ stats: { skills: 5, packages: 2 } } as never)).toBe(
+      "plugins",
+    );
     expect(resolveDefaultCatalogTab({ stats: { skills: 0, packages: 0 } } as never)).toBe("skills");
     expect(
       resolveDefaultCatalogTab({
