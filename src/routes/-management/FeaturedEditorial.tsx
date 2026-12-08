@@ -13,9 +13,11 @@ import { insightTime as date } from "./insightTime";
 export function FeaturedEditorial({
   artifactKind,
   reportRevision,
+  onNavigationStateChange,
 }: {
   artifactKind: "plugin" | "skill";
   reportRevision?: number;
+  onNavigationStateChange?: (state: { dirty: boolean; saving: boolean }) => void;
 }) {
   const state = useQuery(api.featuredSelections.get, { artifactKind });
   const save = useMutation(api.featuredSelections.saveEditorial);
@@ -23,6 +25,15 @@ export function FeaturedEditorial({
     null,
   );
   const [saving, setSaving] = useState(false);
+  const originalItems = useRef("[]");
+  const dirty = draft !== null && JSON.stringify(draft.items) !== originalItems.current;
+  useLayoutEffect(() => {
+    onNavigationStateChange?.({ dirty, saving });
+  }, [dirty, saving, onNavigationStateChange]);
+  useEffect(
+    () => () => onNavigationStateChange?.({ dirty: false, saving: false }),
+    [onNavigationStateChange],
+  );
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const pendingFocus = useRef<{
@@ -31,9 +42,15 @@ export function FeaturedEditorial({
   } | null>(null);
   const slotRows = useRef<Array<HTMLFieldSetElement | null>>([]);
   const addChoiceRef = useRef<HTMLButtonElement>(null);
+  const editChoicesRef = useRef<HTMLButtonElement>(null);
+  const returnFocusToEdit = useRef(false);
   const saveErrorRef = useRef<HTMLDivElement>(null);
   const saveControlsRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
+    if (!draft && returnFocusToEdit.current) {
+      returnFocusToEdit.current = false;
+      editChoicesRef.current?.focus();
+    }
     const next = pendingFocus.current;
     if (!next || !draft) return;
     pendingFocus.current = null;
@@ -112,8 +129,10 @@ export function FeaturedEditorial({
         </div>
         {artifactKind === "plugin" && !editing ? (
           <Button
+            ref={editChoicesRef}
             variant="outline"
             onClick={() => {
+              originalItems.current = JSON.stringify(state.editorial);
               setDraft({
                 revision: state.revision,
                 items: state.editorial.map((item) => ({ ...item })),
@@ -310,6 +329,7 @@ export function FeaturedEditorial({
               variant="outline"
               disabled={saving}
               onClick={() => {
+                returnFocusToEdit.current = true;
                 setDraft(null);
                 setError(null);
               }}

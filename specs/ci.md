@@ -168,6 +168,10 @@ checks, so npm can refresh stale version lists when dependencies change. Both us
 and saves `~/.npm` keyed by `bun.lock` and `convex.json`. Action execution limits
 are not raised.
 
+Anonymous write-method permission checks run against the candidate’s local HTTP
+handlers in the unit gate, not production resources. The same 401/body assertions
+remain mandatory; authenticated live lifecycle checks remain opt-in.
+
 The full `bun run test:e2e` suite includes token-backed CLI flows. Keep that for
 local or secret-backed validation; PR CI should not require a developer auth
 token or a local global ClawHub config.

@@ -397,7 +397,9 @@ The prepublication cleanup-unconfirmed event distinguishes host/child finality
 (`cleanupFinality`) from the first failed Docker sweep stage (`cleanupSweep`).
 A confirmed host/child outcome does not certify container removal. Both fields
 use fixed labels from the supervisor's existing checks, never error text,
-container identifiers, or a second read of the mounted workspace.
+container identifiers, or a second read of the mounted workspace. A Docker command
+that exhausts the remaining cleanup budget reports `deadline`, whichever timeout
+timer settles first; the original failure and fail-closed custody are preserved.
 
 A cleanup stop still retains the host-captured native execution (exit code,
 stdout/stderr and the host-written run artifact) through the existing private
