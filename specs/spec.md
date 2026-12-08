@@ -261,6 +261,13 @@ unsupported, including raw search values retained by the router. A selected
 skill takes precedence over a selected plugin; both take precedence over `view`.
 View selection does not rewrite the URL.
 
+Recent pushes offers a public link only when the detail page's canonical publisher
+handle and slug select the release's exact public skill. A match before a redirect
+is not sufficient. This includes legacy personal publishers resolved
+through their handle user. Do not substitute a same-slug successor, or a personal
+page for an unavailable explicit publisher. Unresolvable slug history omits the
+link for that row, not the rest of the feed. Push attribution remains separate.
+
 The skill README request belongs to the current stored version. Equivalent live
 skill snapshots and publishing loading/result state must not restart it. Reuse
 SSR text (including an empty string) or errors for the matching version; reject
