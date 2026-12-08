@@ -1,6 +1,6 @@
 import { useBlocker } from "@tanstack/react-router";
 import { useAction, useMutation, useQuery } from "convex/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FocusEvent } from "react";
 import { api } from "../../../convex/_generated/api";
 import type { SearchInsightArgs, SearchInsightReport } from "../../../convex/lib/searchInsights";
 import { REPORT_SCAN_BUDGET_EXCEEDED } from "../../../convex/lib/searchReportContract";
@@ -22,6 +22,35 @@ import { FeaturedRecommendations } from "./FeaturedRecommendations";
 import { insightTime as date } from "./insightTime";
 
 type FeaturedIntelligenceReport = typeof FeaturedIntelligenceReportSchema.infer;
+
+function revealFocusedTableLink(event: FocusEvent<HTMLElement>) {
+  const region = event.currentTarget;
+  const link = event.target;
+  if (!(link instanceof HTMLAnchorElement) || !link.matches(":focus-visible")) return;
+
+  const innerLeft = region.getBoundingClientRect().left + region.clientLeft;
+  const left = Math.max(0, innerLeft);
+  const right = Math.min(
+    region.ownerDocument.documentElement.clientWidth,
+    innerLeft + region.clientWidth,
+  );
+  if (right <= left) return;
+
+  const style = getComputedStyle(link);
+  const pad = Math.max(
+    0,
+    (parseFloat(style.outlineWidth) || 0) + (parseFloat(style.outlineOffset) || 0),
+  );
+  const bounds = link.getBoundingClientRect();
+  const start = bounds.left - pad;
+  const end = bounds.right + pad;
+  // If the link cannot fit, leave its already-visible portion where the reader put it.
+  if (end - start > right - left && end > left && start < right) return;
+
+  // Reveal only on focus, and only within the table. Subsequent manual scroll must stick.
+  if (start < left) region.scrollLeft += Math.floor(start - left);
+  else if (end > right) region.scrollLeft += Math.ceil(end - right);
+}
 
 export function SearchInsightsPage({ endDay }: { endDay?: number }) {
   const startReport = useMutation(api.searchReports.start);
@@ -462,6 +491,7 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
               <section
                 className="search-insights-table-wrap"
                 aria-label="Search demand results"
+                onFocusCapture={revealFocusedTableLink}
                 tabIndex={0}
               >
                 <table className="search-insights-table">
