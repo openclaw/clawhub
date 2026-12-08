@@ -95,6 +95,7 @@ test("known public skill detail links to owner profile", async ({ page, request 
   const skills = page
     .getByRole("group", { name: "Catalog", exact: true })
     .getByRole("button", { name: /^Skills / });
+  await waitForHydration(page);
   await skills.click();
   await expect(skills).toHaveAttribute("aria-pressed", "true");
   await expect(catalog.locator("a.skill-list-item").first()).toBeVisible();
