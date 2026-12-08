@@ -212,6 +212,10 @@ async function cleanupRun(input: {
       ]);
       remaining();
       return result;
+    } catch (error) {
+      // The subprocess timer can settle before the outer deadline timer.
+      if (error instanceof CommandFailure && error.timedOut) input.trace.stage = "deadline";
+      throw error;
     } finally {
       if (timer) clearTimeout(timer);
     }
