@@ -305,8 +305,12 @@ export function SkillsPage({
               (option) => option.userId === selectedOwner,
             )?.userId;
             const transferTarget = visibleOwnerId !== ownerUserId ? visibleOwnerId : undefined;
-            const ownerHandle = owner?.handle ?? owner?.displayName ?? "user";
             const ownerRecord = ownerUsers.find((user) => user._id === ownerUserId);
+            const ownerActionLabel = ownerRecord
+              ? formatManagementUserLabel(ownerRecord, ownerUserId ?? undefined)
+              : owner?.kind === "user" && owner.linkedUserId === ownerUserId && owner.handle?.trim()
+                ? `@${owner.handle.trim()}`
+                : formatManagementUserLabel(null, ownerUserId ?? undefined);
             const isOwnerAdmin = ownerRecord?.role === "admin";
             const canBanOwner =
               staff && ownerUserId && ownerUserId !== currentUserId && (admin || !isOwnerAdmin);
@@ -573,7 +577,7 @@ export function SkillsPage({
                       disabled={!canBanOwner}
                       onClick={(event) => {
                         if (!ownerUserId || ownerUserId === currentUserId) return;
-                        onBanUser(ownerUserId, `@${ownerHandle}`, event.currentTarget);
+                        onBanUser(ownerUserId, ownerActionLabel, event.currentTarget);
                       }}
                     >
                       Ban user
