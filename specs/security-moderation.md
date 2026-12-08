@@ -359,6 +359,12 @@ See also: [acceptable-usage.md](./acceptable-usage.md) for the marketplace polic
 ## Reporting + moderation review
 
 - Reports are unique per user + target (skill/package).
+- In Management, opening a reported skill selects that row’s exact skill ID via a
+  staff-authorized read. The URL identifies a Reports handoff; the private history
+  state identifies the skill, not the caller or their permissions. Without a matching
+  result, select nothing: never fall back to manual slug search or a previous row.
+  Explicit Skill tools searches keep their existing slug semantics. Navigation does
+  not authorize a moderation action.
 - Report reason required (trimmed, max 500 chars). Abuse of reporting may result in account bans.
 - Per-user cap: 20 **active** reports.
   - Active skill report = skill exists, not soft-deleted, not `moderationStatus = removed`,
