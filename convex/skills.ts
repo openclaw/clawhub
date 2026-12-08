@@ -106,7 +106,9 @@ import { assertOperationalSkillRetryFinalization } from "./lib/publishAttemptOpe
 import {
   assertCanManageOwnedResource,
   canAccessPublisherOwnerScope,
+  derivePersonalPublisherHandle,
   ensurePersonalPublisherForUser,
+  getPersonalPublisherForUser,
   getPersonalPublisherForUserOrFallback,
   getOwnerPublisher,
   getPublisherByHandle,
@@ -3263,6 +3265,60 @@ export const listForManagement = query({
   },
 });
 
+async function recentVersionPublicHandle(
+  ctx: QueryCtx,
+  skill: Doc<"skills">,
+  owner: Doc<"users"> | null,
+  publisherHandles: Map<Id<"publishers">, string | null>,
+) {
+  if (!isPublicSkillDoc(skill)) return null;
+  let expectedPublisherId = skill.ownerPublisherId;
+  let handle: string | undefined;
+  if (!expectedPublisherId) {
+    if (!owner || owner.deletedAt || owner.deactivatedAt) return null;
+    const linked = await getPersonalPublisherForUser(ctx, owner._id);
+    if (linked && owner.personalPublisherId && linked._id !== owner.personalPublisherId)
+      return null;
+    expectedPublisherId = owner.personalPublisherId ?? linked?._id;
+    if (linked) publisherHandles.set(linked._id, isPublisherActive(linked) ? linked.handle : null);
+    if (!expectedPublisherId && owner.handle?.trim()) {
+      // With no materialized personal link, getOwnerPublisher synthesizes the detail page's
+      // canonical handle. Verify that destination, not an old handle that redirects to it.
+      handle = derivePersonalPublisherHandle(owner);
+    }
+  }
+
+  if (expectedPublisherId) {
+    if (!publisherHandles.has(expectedPublisherId)) {
+      const stored = await ctx.db.get(expectedPublisherId);
+      publisherHandles.set(
+        expectedPublisherId,
+        stored && isPublisherActive(stored) ? stored.handle : null,
+      );
+    }
+    handle = publisherHandles.get(expectedPublisherId) ?? undefined;
+  }
+  if (!handle) return null;
+
+  const { publisher } = await resolvePublisherByOwnerHandle(ctx, handle);
+  if (!publisher || (expectedPublisherId && publisher._id !== expectedPublisherId)) return null;
+  if (
+    !skill.ownerPublisherId &&
+    (publisher.kind !== "user" ||
+      (publisher.linkedUserId && publisher.linkedUserId !== skill.ownerUserId))
+  )
+    return null;
+
+  // The public lookup also resolves early personal publishers via their handle user. A namespace
+  // alone is never enough: the current slug might select another skill (including a successor).
+  const slug = normalizeSkillSlugKey(skill.slug);
+  if (!slug) return null;
+  const target = await getSkillBySlugForPublisher(ctx, slug, publisher, {
+    onHistoryConflict: "omit",
+  });
+  return target?._id === skill._id ? handle : null;
+}
+
 export const listRecentVersions = query({
   args: { limit: v.optional(v.number()) },
   handler: async (ctx, args) => {
@@ -3279,16 +3335,24 @@ export const listRecentVersions = query({
       version: Doc<"skillVersions">;
       skill: Doc<"skills"> | null;
       owner: Doc<"users"> | null;
+      publicOwnerHandle: string | null;
     }> = [];
+    const publisherHandles = new Map<Id<"publishers">, string | null>();
 
     for (const version of entries) {
       const skill = await ctx.db.get(version.skillId);
       if (!skill) {
-        results.push({ version, skill: null, owner: null });
+        results.push({ version, skill: null, owner: null, publicOwnerHandle: null });
         continue;
       }
       const owner = await ctx.db.get(skill.ownerUserId);
-      results.push({ version, skill, owner });
+      const publicOwnerHandle = await recentVersionPublicHandle(
+        ctx,
+        skill,
+        owner,
+        publisherHandles,
+      );
+      results.push({ version, skill, owner, publicOwnerHandle });
     }
 
     return results;

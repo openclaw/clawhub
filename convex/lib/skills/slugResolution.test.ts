@@ -150,6 +150,24 @@ function makeLegacySlugQuery(skills: Doc<"skills">[], aliases: Doc<"skillSlugAli
 }
 
 describe("skill slug owner fallbacks", () => {
+  it("does not convert a failed index read into an omitted history conflict", async () => {
+    const failure = new Error("fixture read unavailable");
+    const db = {
+      query: () => ({
+        withIndex: () => ({
+          take: async () => {
+            throw failure;
+          },
+        }),
+      }),
+    };
+    await expect(
+      getSkillBySlugForPublisher({ db } as never, "demo", personalPublisher, {
+        onHistoryConflict: "omit",
+      }),
+    ).rejects.toBe(failure);
+  });
+
   it("filters legacy owner slug matches without requiring global uniqueness", async () => {
     const result = await getSkillBySlugForPublisher(
       { db: makeDb() } as never,

@@ -40,6 +40,7 @@ function push(
   return {
     skill: entrySkill,
     owner: null,
+    publicOwnerHandle: entrySkill ? ownerUserId : null,
     version: {
       _id: `fixture-${version}` as Id<"skillVersions">,
       _creationTime: creationTime,
@@ -93,6 +94,35 @@ it("only attributes a push to the matching account, without inventing handles", 
     expect(screen.getByText(`v${version} · Publisher unavailable ·`)).toBeTruthy();
   }
   expect(screen.getByText("v5 · @user ·")).toBeTruthy();
+});
+
+it("links to the owning organization without crediting it for the user's push", async () => {
+  const orgSkill = { ...skill, ownerPublisherId: "fixture-org" as Id<"publishers"> };
+  const owner = { _id: ownerUserId, _creationTime: 1, handle: "release-author" };
+  renderRecentPushes([
+    { ...push("2", orgSkill), owner, publicOwnerHandle: "release-org" },
+    { ...push("1", orgSkill), owner, publicOwnerHandle: null },
+  ]);
+
+  expect(await screen.findByText("v2 · @release-author ·")).toBeTruthy();
+  const [link] = screen.getAllByRole("link", { name: /^View public page:/ });
+  expect(link.getAttribute("href")).toBe("/release-org/skills/release-notes-helper");
+  const metadata = screen.getByText("v1 · @release-author ·");
+  const row = metadata.closest<HTMLElement>(".management-item");
+  if (!row) throw new Error("Missing release row");
+  const title = within(row).getByText(orgSkill.displayName);
+  const time = within(metadata).getByText("Jan 1, 1970, 00:00 UTC");
+  expect(time.getAttribute("datetime")).toBe(new Date(1).toISOString());
+
+  const control = 'a, button, [href], [role="link"], [role="button"], [tabindex]';
+  for (const text of [title, metadata, time]) {
+    expect(text.closest(control)).toBeNull();
+    expect(text.querySelector(control)).toBeNull();
+  }
+  const manage = within(row).getByRole("link", { name: /Manage skill:.*v1 push/ });
+  expect(manage.getAttribute("href")).toBe("/management?view=skills&skill=release-notes-helper");
+  expect(Array.from(row.querySelectorAll(control))).toEqual([manage]);
+  expect(within(row).queryByText("View public page")).toBeNull();
 });
 
 it("announces when loading resolves to an empty result in the same status region", () => {
@@ -163,7 +193,11 @@ it("keeps the full release and publisher in wrapping text alongside the push act
   const version = "2.4.0+sha." + "b12a397ec12d1b6e".repeat(4);
   const handle = "worldwidereleaseengineeringmaintainers";
   renderRecentPushes([
-    { ...push(version, skill), owner: { _id: ownerUserId, _creationTime: 1, handle } },
+    {
+      ...push(version, skill),
+      publicOwnerHandle: handle,
+      owner: { _id: ownerUserId, _creationTime: 1, handle },
+    },
   ]);
 
   const metadata = await screen.findByText(`v${version} · @${handle}`, { exact: false });
