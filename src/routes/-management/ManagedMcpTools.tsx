@@ -4,6 +4,7 @@ import { useAction } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import {
   useEffect,
+  useId,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -411,6 +412,7 @@ function ManagedMcpForm({
   const publish = useAction(api.managedMcp.publish);
   const [auth, setAuth] = useState<string>(initial?.connection.auth.kind ?? "oauth");
   const [busy, setBusy] = useState(false);
+  const [hasReplacement, setHasReplacement] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   const initialDraft = useRef("");
   useLayoutEffect(() => {
@@ -426,12 +428,14 @@ function ManagedMcpForm({
     () => ({
       dismissalState() {
         if (busy) return "submitting";
+        // Rejection clears the file input, but not a previously accepted replacement.
+        if (hasReplacement) return "changed";
         return formRef.current && draftSnapshot(formRef.current) !== initialDraft.current
           ? "changed"
           : "unchanged";
       },
     }),
-    [busy],
+    [busy, hasReplacement],
   );
   const [publishError, setPublishError] = useState<{ message: string } | null>(null);
   const [iconPreview, setIconPreview] = useState(initial?.icon.pngBase64 ?? "");
@@ -441,6 +445,12 @@ function ManagedMcpForm({
   const [iconAttribution, setIconAttribution] = useState(initial?.icon.attribution ?? "");
   const [iconSourceUrl, setIconSourceUrl] = useState(initial?.icon.sourceUrl ?? "");
   const [iconLicenseUrl, setIconLicenseUrl] = useState(initial?.icon.licenseUrl ?? "");
+  const parkedOriginal = useRef<
+    (ManagedMcpDefinition["icon"] & Pick<ManagedMcpDefinition, "id" | "version">) | null
+  >(null);
+  const pickerId = useId();
+  const iconErrorId = `${pickerId}-error`;
+  const iconInput = useRef<HTMLInputElement>(null);
   const iconReader = useRef<FileReader | null>(null);
   const publishAlertRef = useRef<HTMLDivElement>(null);
   const publishActionsRef = useRef<HTMLDivElement>(null);
@@ -456,16 +466,47 @@ function ManagedMcpForm({
     : "1.0.0";
 
   function selectIcon(file?: File) {
+    if (file && (file.size > 512 * 1024 || file.type !== "image/png")) {
+      // Reject before replacing the accepted preview or its rights. Only the native picker resets.
+      if (iconInput.current) iconInput.current.value = "";
+      setIconError("Choose a PNG icon no larger than 512KB.");
+      return;
+    }
     iconReader.current?.abort();
+    iconReader.current = null;
     setIconError("");
     setIconReading(false);
+    setHasReplacement(Boolean(file));
     if (!file) {
+      if (!hasReplacement) return;
+      const parked = parkedOriginal.current;
+      const matching =
+        initial &&
+        parked &&
+        parked.id === initial.id &&
+        parked.version === initial.version &&
+        parked.pngBase64 === initial.icon.pngBase64
+          ? parked
+          : initial?.icon;
+      parkedOriginal.current = null;
       setIconPreview(initial?.icon.pngBase64 ?? "");
-      setIconLicense(initial?.icon.license ?? "");
-      setIconAttribution(initial?.icon.attribution ?? "");
-      setIconSourceUrl(initial?.icon.sourceUrl ?? "");
-      setIconLicenseUrl(initial?.icon.licenseUrl ?? "");
+      setIconLicense(matching?.license ?? "");
+      setIconAttribution(matching?.attribution ?? "");
+      setIconSourceUrl(matching?.sourceUrl ?? "");
+      setIconLicenseUrl(matching?.licenseUrl ?? "");
       return;
+    }
+    if (initial && !hasReplacement) {
+      // Preserve the original draft only on departure from the original, never from another replacement.
+      parkedOriginal.current = {
+        id: initial.id,
+        version: initial.version,
+        pngBase64: initial.icon.pngBase64,
+        license: iconLicense,
+        attribution: iconAttribution,
+        sourceUrl: iconSourceUrl,
+        licenseUrl: iconLicenseUrl,
+      };
     }
     setIconPreview("");
     // A replacement asset does not inherit the previous image's license or attribution.
@@ -473,10 +514,6 @@ function ManagedMcpForm({
     setIconAttribution("");
     setIconSourceUrl("");
     setIconLicenseUrl("");
-    if (file.size > 512 * 1024 || file.type !== "image/png") {
-      setIconError("Choose a PNG icon no larger than 512KB.");
-      return;
-    }
     setIconReading(true);
     const reader = new FileReader();
     iconReader.current = reader;
@@ -487,7 +524,7 @@ function ManagedMcpForm({
     });
     reader.addEventListener("error", () => {
       if (iconReader.current !== reader) return;
-      setIconError("Could not read icon.");
+      setIconError((current) => current || "Could not read icon.");
       setIconReading(false);
     });
     reader.readAsDataURL(file);
@@ -654,15 +691,40 @@ function ManagedMcpForm({
           <Textarea id="mcp-setup" name="setup" maxLength={2000} defaultValue={initial?.setup} />
         </div>
         <Field
+          ref={iconInput}
+          id={pickerId}
           label={initial ? "Replace icon (PNG, optional)" : "Icon (PNG)"}
           name="icon"
           type="file"
           accept="image/png"
+          aria-describedby={iconError ? iconErrorId : undefined}
           required={!initial}
           onChange={(event) => selectIcon(event.currentTarget.files?.[0])}
         />
         {iconReading ? <p role="status">Reading icon…</p> : null}
-        {iconError ? <p role="alert">{iconError}</p> : null}
+        {iconError ? (
+          <p id={iconErrorId} role="alert">
+            {iconError}
+          </p>
+        ) : null}
+        {initial && (hasReplacement || iconError) ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="justify-self-start"
+            onClick={() => {
+              const input = iconInput.current;
+              if (!input) return;
+              // The native file selection is also part of the editor's dirty-state snapshot.
+              input.value = "";
+              selectIcon();
+              input.focus();
+            }}
+          >
+            Use original icon
+          </Button>
+        ) : null}
         {iconPreview ? (
           <figure className="m-0 flex items-center gap-3">
             <img
@@ -671,7 +733,11 @@ function ManagedMcpForm({
               height="64"
               className="object-contain"
               alt="Icon for this version"
-              onError={() => setIconError("This image could not be displayed. Choose a valid PNG.")}
+              onError={() =>
+                setIconError(
+                  (current) => current || "This image could not be displayed. Choose a valid PNG.",
+                )
+              }
             />
             <figcaption className="section-subtitle m-0">Icon for this version</figcaption>
           </figure>
@@ -737,12 +803,13 @@ function ManagedMcpForm({
 function Field({
   label,
   name,
+  id = `mcp-${name}`,
   ...props
 }: { label: string; name: string } & React.ComponentProps<typeof Input>) {
   return (
     <div className="grid gap-2">
-      <Label htmlFor={`mcp-${name}`}>{label}</Label>
-      <Input id={`mcp-${name}`} name={name} required {...props} />
+      <Label htmlFor={id}>{label}</Label>
+      <Input id={id} name={name} required {...props} />
     </div>
   );
 }
