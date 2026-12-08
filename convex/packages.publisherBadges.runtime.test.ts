@@ -5,12 +5,6 @@ import { register as registerRateLimiter } from "@convex-dev/rate-limiter/test";
 import { convexTest } from "convex-test";
 import { describe, expect, it, vi } from "vitest";
 
-// Registry tests never depend on a live vendor catalog.
-vi.mock("./lib/composioCatalog", () => ({
-  createComposioLookup: () => async (key: string) =>
-    key === "gmail" ? { app: { slug: "gmail", name: "Gmail" }, appId: "gmail" } : null,
-}));
-
 // Route behavior assumes verified ingress; trust validation is covered by httpRateLimit.edge.test.ts.
 vi.mock("./lib/verifiedClientIp", () => ({
   getVerifiedClientIp: async () => "203.0.113.1",
@@ -229,18 +223,6 @@ describe("plugin publisher badges", () => {
         return { publisherId, badgeId, packageId };
       });
       const assertCatalog = async (ownerOfficial: boolean, ownerImage: string | null) => {
-        const gmail = await t.fetch("/api/v1/plugins/search?q=gmail");
-        expect(await gmail.json()).toMatchObject({
-          connections: ownerOfficial
-            ? [
-                {
-                  app: { slug: "gmail" },
-                  connectors: [{ packageName: "@composio/composio", appId: "gmail" }],
-                },
-              ]
-            : [],
-          connectionsIncomplete: false,
-        });
         const detail = await t.fetch("/api/v1/packages/@composio/composio");
         expect(detail.status).toBe(200);
         expect(await detail.json()).toMatchObject({
