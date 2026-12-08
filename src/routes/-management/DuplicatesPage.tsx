@@ -213,7 +213,7 @@ function DuplicateQueueStatus({
     count === undefined
       ? "Loading duplicate candidates…"
       : count === 0
-        ? "No duplicate candidates."
+        ? "No duplicate candidates to display for this recent skill window."
         : null;
   const announce = initialStatus !== "quiet";
   return (
@@ -263,8 +263,9 @@ export function DuplicatesPage({
         Duplicate candidates
       </h2>
       <p className="section-subtitle m-0 mt-1">
-        Skills with matching code fingerprints. For each candidate, choose which match to treat as
-        the original.
+        Checks up to 20 non-deleted skills from the 100 newest skills for matching code
+        fingerprints. Older candidates may not appear. For each candidate, choose which match to
+        treat as the original.
       </p>
       <div role="status">
         {notices.recent
