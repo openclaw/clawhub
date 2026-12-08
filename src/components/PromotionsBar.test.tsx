@@ -9,9 +9,10 @@ const { fetchMock, publicApiUrlMock } = vi.hoisted(() => ({
   publicApiUrlMock: vi.fn(),
 }));
 
-vi.mock("../lib/publicApiUrl", () => ({
-  publicApiUrl: publicApiUrlMock,
-}));
+vi.mock("../lib/publicApiUrl", async () => {
+  const actual = await vi.importActual<typeof import("../lib/publicApiUrl")>("../lib/publicApiUrl");
+  return { ...actual, publicApiUrl: publicApiUrlMock };
+});
 
 const promotion = {
   slug: "example-models-launch",
