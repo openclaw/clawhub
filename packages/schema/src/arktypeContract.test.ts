@@ -4,7 +4,7 @@
 // entry points, independent of the arktype version underneath. These expectations were
 // recorded against arktype 2.2.10; see specs/arktype-validation-contract.md before
 // changing any of them.
-import { ArkErrors } from "arktype";
+import { ArkErrors, type } from "arktype";
 import { describe, expect, it } from "vitest";
 import { formatArkErrors, parseArk } from "./ark";
 import { FeaturedEditorialSaveSchema } from "./featuredSelections";
@@ -898,6 +898,12 @@ describe("error formatting", () => {
     expect(formatArkErrors(result)).toMatchInlineSnapshot(
       `"expectedRevision: invalid value; +1 more"`,
     );
+  });
+
+  it("keeps a dotted key and the nested path it resembles as separate problems", () => {
+    const result = type({ "a.b": "string", a: { b: "string" } })({ "a.b": 1, a: { b: 1 } });
+    if (!(result instanceof ArkErrors)) throw new Error("expected validation errors");
+    expect(formatArkErrors(result)).toBe("a.b: a string; a.b: a string");
   });
 
   // Accepted difference: arktype 3 words length bounds with their unit ("at most 8 items";

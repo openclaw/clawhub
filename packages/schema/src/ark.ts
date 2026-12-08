@@ -55,7 +55,8 @@ export function arkProblems(errors: ArkErrors): ArkProblem[] {
   const byPath = new Map<string, { path: readonly PropertyKey[]; descriptions: unknown[] }>();
   for (const error of errors) {
     const path: readonly PropertyKey[] = Array.isArray(error.path) ? [...error.path] : [];
-    const key = path.map(String).join(".");
+    // Segment-aware, so a literal "a.b" key never merges with a nested a -> b path.
+    const key = JSON.stringify(path.map(String));
     const existing = byPath.get(key);
     if (existing) existing.descriptions.push(describeError(error));
     else byPath.set(key, { path, descriptions: [describeError(error)] });
