@@ -31,9 +31,15 @@ export function FeaturedEditorial({
   } | null>(null);
   const slotRows = useRef<Array<HTMLFieldSetElement | null>>([]);
   const addChoiceRef = useRef<HTMLButtonElement>(null);
+  const editChoicesRef = useRef<HTMLButtonElement>(null);
+  const returnFocusToEdit = useRef(false);
   const saveErrorRef = useRef<HTMLDivElement>(null);
   const saveControlsRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
+    if (!draft && returnFocusToEdit.current) {
+      returnFocusToEdit.current = false;
+      editChoicesRef.current?.focus();
+    }
     const next = pendingFocus.current;
     if (!next || !draft) return;
     pendingFocus.current = null;
@@ -112,6 +118,7 @@ export function FeaturedEditorial({
         </div>
         {artifactKind === "plugin" && !editing ? (
           <Button
+            ref={editChoicesRef}
             variant="outline"
             onClick={() => {
               setDraft({
@@ -310,6 +317,7 @@ export function FeaturedEditorial({
               variant="outline"
               disabled={saving}
               onClick={() => {
+                returnFocusToEdit.current = true;
                 setDraft(null);
                 setError(null);
               }}
