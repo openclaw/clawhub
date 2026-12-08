@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { getVercelOidcToken, verifyVercelOidcToken, type VercelOidcPayload } from "@vercel/oidc";
+import { getVercelOidcToken } from "@vercel/oidc";
 import { getClawHubRolloutCapabilities } from "clawhub-schema";
 import type { Infer } from "convex/values";
 import { parse, type DefaultTreeAdapterMap } from "parse5";
@@ -14,6 +14,7 @@ import {
   type SkillsShMirrorProofEvidence,
   type SkillsShSourceWindow,
 } from "./skillsShMirrorProof";
+import { verifyVercelOidcToken, type VercelOidcPayload } from "./vercelOidcVerify";
 
 const SKILLS_SH_API_BASE = "https://skills.sh/api/v1";
 const MAX_SOURCE_PAGE_SIZE = 500;

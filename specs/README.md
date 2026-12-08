@@ -21,6 +21,7 @@ into `docs/` and leave only the design record here.
 - `orgs.md`: org, publisher membership, and scoped identity plan.
 - `github-import.md`: GitHub import feature spec.
 - `github-backed-skills.md`: source-backed GitHub skills catalog and install invariants.
+- `skills-sh-vercel-oidc-identity.md`: Vercel OIDC self-identity check before live skills.sh Test discovery.
 - `diffing.md`: skill version diffing UI/API design.
 - `slug-routing.md`: internal web route precedence and plugin alias contract.
 - `og-routes.md`: public OG card metadata fetches and hang timeouts.
