@@ -2704,8 +2704,13 @@ code {
 .marketplace-icon.marketplace-icon-image-backed:hover {
   background: #fff;
   border-color: rgb(0 0 0 / 14%);
-  border-radius: var(--oc-radius-control);
   box-shadow: none;
+}
+
+/* Shape is set for the resting state only. Repeating it under :hover raises its
+   specificity above contextual shape rules, so round avatars turn square on hover. */
+.marketplace-icon.marketplace-icon-image-backed {
+  border-radius: var(--oc-radius-control);
 }
 
 .marketplace-icon-muted,

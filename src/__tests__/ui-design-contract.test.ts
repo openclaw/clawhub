@@ -512,4 +512,16 @@ describe("restored UI design contract", () => {
       ),
     ).toContain("background: transparent");
   });
+
+  it("keeps image-backed icons the same shape on hover", () => {
+    const css = styles();
+
+    // A radius under :hover outranks contextual shape rules and squares round avatars.
+    expect(cssRule(css, ".marketplace-icon.marketplace-icon-image-backed:hover")).not.toContain(
+      "border-radius",
+    );
+    expect(cssRule(css, "\n.marketplace-icon.marketplace-icon-image-backed")).toContain(
+      "border-radius: var(--oc-radius-control)",
+    );
+  });
 });
