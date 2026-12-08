@@ -114,19 +114,18 @@ export function ReportsPage({
                   )}
                 </div>
                 <div className="management-actions">
-                  <Button asChild>
-                    <Link
-                      to="/management"
-                      aria-label={`Manage ${skillTarget}`}
-                      search={{
-                        view: "skills",
-                        skill: skill.slug,
-                        plugin: undefined,
-                      }}
-                    >
-                      Manage
-                    </Link>
-                  </Button>
+                  {!skill.softDeletedAt ? (
+                    <Button asChild>
+                      <Link
+                        to="/management"
+                        aria-label={`Manage ${skillTarget}`}
+                        state={{ reportedSkillId: skill._id }}
+                        search={{ view: "skills", from: "reports" }}
+                      >
+                        Manage
+                      </Link>
+                    </Button>
+                  ) : null}
                   <Button
                     type="button"
                     aria-label={`${visibilityAction} ${skillTarget}`}

@@ -2405,95 +2405,118 @@ export const getBySlugForStaff = query({
     ownerHandle: v.optional(v.string()),
     auditLogLimit: v.optional(v.number()),
   },
-  handler: async (ctx, args) => {
-    const { user } = await requireUser(ctx);
-    assertModerator(user);
-
-    const auditLogLimit = clampStaffAuditLogLimit(args.auditLogLimit);
-
-    const resolved = await resolveSkillBySlugOrAliasForOwner(ctx, args.slug, args.ownerHandle);
-    const skill = resolved.skill;
-    if (!skill) return null;
-
-    const latestVersion = skill.latestVersionId ? await ctx.db.get(skill.latestVersionId) : null;
-    const generatedSkillCard = await getGeneratedSkillCardPublicFile(ctx, latestVersion);
-    const ownerPublisher = await getOwnerPublisher(ctx, {
-      ownerPublisherId: skill.ownerPublisherId,
-      ownerUserId: skill.ownerUserId,
-    });
-    const owner = await toPublicSkillDetailOwner(ctx, ownerPublisher, skill.ownerPublisherId);
-    const badges = await getSkillBadgeMap(ctx, skill._id);
-    const rawAuditLogs = await ctx.db
-      .query("auditLogs")
-      .withIndex("by_target_createdAt", (q) =>
-        q.eq("targetType", "skill").eq("targetId", skill._id),
-      )
-      .order("desc")
-      .take(auditLogLimit);
-
-    const staffUserIds = new Set<Id<"users">>();
-    for (const log of rawAuditLogs) {
-      if (log.actorUserId) staffUserIds.add(log.actorUserId);
-    }
-    const publicUsers = await loadPublicUsersById(ctx, [...staffUserIds]);
-    const auditLogs: StaffSkillAuditLogEntry[] = rawAuditLogs.map((log) => ({
-      ...log,
-      actor: log.actorUserId ? (publicUsers.get(log.actorUserId) ?? null) : null,
-    }));
-
-    const forkOfSkill = skill.forkOf?.skillId ? await ctx.db.get(skill.forkOf.skillId) : null;
-    const forkOfOwner = forkOfSkill
-      ? await getOwnerPublisher(ctx, {
-          ownerPublisherId: forkOfSkill.ownerPublisherId,
-          ownerUserId: forkOfSkill.ownerUserId,
-        })
-      : null;
-
-    const canonicalSkill = skill.canonicalSkillId ? await ctx.db.get(skill.canonicalSkillId) : null;
-    const canonicalOwner = canonicalSkill
-      ? await getOwnerPublisher(ctx, {
-          ownerPublisherId: canonicalSkill.ownerPublisherId,
-          ownerUserId: canonicalSkill.ownerUserId,
-        })
-      : null;
-
-    return {
-      requestedSlug: resolved.requestedSlug,
-      resolvedSlug: resolved.resolvedSlug,
-      skill: { ...skill, badges },
-      latestVersion: latestVersion ? { ...latestVersion, generatedSkillCard } : null,
-      owner,
-      publicationProgress: await readSkillPublicationProgress(ctx, skill),
-      auditLogs,
-      forkOf: forkOfSkill
-        ? {
-            kind: skill.forkOf?.kind ?? "fork",
-            version: skill.forkOf?.version ?? null,
-            skill: {
-              slug: forkOfSkill.slug,
-              displayName: forkOfSkill.displayName,
-            },
-            owner: {
-              handle: forkOfOwner?.handle ?? null,
-              userId: forkOfOwner?.linkedUserId ?? null,
-            },
-          }
-        : null,
-      canonical: canonicalSkill
-        ? {
-            skill: {
-              slug: canonicalSkill.slug,
-              displayName: canonicalSkill.displayName,
-            },
-            owner: {
-              handle: canonicalOwner?.handle ?? null,
-              userId: canonicalOwner?.linkedUserId ?? null,
-            },
-          }
-        : null,
-    };
-  },
+  handler: (ctx, args) => readSkillForStaff(ctx, args),
 });
+
+export const getByIdForStaff = query({
+  args: { skillId: v.string(), auditLogLimit: v.optional(v.number()) },
+  handler: (ctx, args) => readSkillForStaff(ctx, args),
+});
+
+async function resolveStaffSkillById(ctx: QueryCtx, rawId: string) {
+  // Browser history is untrusted. Invalid or expired selectors produce an empty detail.
+  const id = ctx.db.normalizeId("skills", rawId);
+  const skill = id ? await ctx.db.get(id) : null;
+  return {
+    skill: skill?.softDeletedAt ? null : skill,
+    // An ID lookup makes no claim that a manual slug lookup resolves to this skill.
+    requestedSlug: "",
+    resolvedSlug: skill?.slug ?? null,
+  };
+}
+
+async function readSkillForStaff(
+  ctx: QueryCtx,
+  args: ({ skillId: string } | { slug: string; ownerHandle?: string }) & { auditLogLimit?: number },
+) {
+  const { user } = await requireUser(ctx);
+  assertModerator(user);
+
+  const auditLogLimit = clampStaffAuditLogLimit(args.auditLogLimit);
+
+  const resolved =
+    "skillId" in args
+      ? await resolveStaffSkillById(ctx, args.skillId)
+      : await resolveSkillBySlugOrAliasForOwner(ctx, args.slug, args.ownerHandle);
+  const skill = resolved.skill;
+  if (!skill) return null;
+
+  const latestVersion = skill.latestVersionId ? await ctx.db.get(skill.latestVersionId) : null;
+  const generatedSkillCard = await getGeneratedSkillCardPublicFile(ctx, latestVersion);
+  const ownerPublisher = await getOwnerPublisher(ctx, {
+    ownerPublisherId: skill.ownerPublisherId,
+    ownerUserId: skill.ownerUserId,
+  });
+  const owner = await toPublicSkillDetailOwner(ctx, ownerPublisher, skill.ownerPublisherId);
+  const badges = await getSkillBadgeMap(ctx, skill._id);
+  const rawAuditLogs = await ctx.db
+    .query("auditLogs")
+    .withIndex("by_target_createdAt", (q) => q.eq("targetType", "skill").eq("targetId", skill._id))
+    .order("desc")
+    .take(auditLogLimit);
+
+  const staffUserIds = new Set<Id<"users">>();
+  for (const log of rawAuditLogs) {
+    if (log.actorUserId) staffUserIds.add(log.actorUserId);
+  }
+  const publicUsers = await loadPublicUsersById(ctx, [...staffUserIds]);
+  const auditLogs: StaffSkillAuditLogEntry[] = rawAuditLogs.map((log) => ({
+    ...log,
+    actor: log.actorUserId ? (publicUsers.get(log.actorUserId) ?? null) : null,
+  }));
+
+  const forkOfSkill = skill.forkOf?.skillId ? await ctx.db.get(skill.forkOf.skillId) : null;
+  const forkOfOwner = forkOfSkill
+    ? await getOwnerPublisher(ctx, {
+        ownerPublisherId: forkOfSkill.ownerPublisherId,
+        ownerUserId: forkOfSkill.ownerUserId,
+      })
+    : null;
+
+  const canonicalSkill = skill.canonicalSkillId ? await ctx.db.get(skill.canonicalSkillId) : null;
+  const canonicalOwner = canonicalSkill
+    ? await getOwnerPublisher(ctx, {
+        ownerPublisherId: canonicalSkill.ownerPublisherId,
+        ownerUserId: canonicalSkill.ownerUserId,
+      })
+    : null;
+
+  return {
+    requestedSlug: resolved.requestedSlug,
+    resolvedSlug: resolved.resolvedSlug,
+    skill: { ...skill, badges },
+    latestVersion: latestVersion ? { ...latestVersion, generatedSkillCard } : null,
+    owner,
+    publicationProgress: await readSkillPublicationProgress(ctx, skill),
+    auditLogs,
+    forkOf: forkOfSkill
+      ? {
+          kind: skill.forkOf?.kind ?? "fork",
+          version: skill.forkOf?.version ?? null,
+          skill: {
+            slug: forkOfSkill.slug,
+            displayName: forkOfSkill.displayName,
+          },
+          owner: {
+            handle: forkOfOwner?.handle ?? null,
+            userId: forkOfOwner?.linkedUserId ?? null,
+          },
+        }
+      : null,
+    canonical: canonicalSkill
+      ? {
+          skill: {
+            slug: canonicalSkill.slug,
+            displayName: canonicalSkill.displayName,
+          },
+          owner: {
+            handle: canonicalOwner?.handle ?? null,
+            userId: canonicalOwner?.linkedUserId ?? null,
+          },
+        }
+      : null,
+  };
+}
 
 function clampStaffAuditLogLimit(limit?: number) {
   if (!Number.isFinite(limit)) return DEFAULT_STAFF_AUDIT_LOG_LIMIT;
