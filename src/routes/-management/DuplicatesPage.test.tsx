@@ -224,7 +224,7 @@ it("stops offering a retry when another moderator saves the failed target", asyn
 });
 
 it.each([
-  [0, "No duplicate candidates."],
+  [0, "No duplicate candidates to display for this recent skill window."],
   [1, "1 duplicate candidate loaded."],
   [2, "2 duplicate candidates loaded."],
 ] as const)(
@@ -251,7 +251,9 @@ it.each([
 it("leaves a cached empty queue and its subsequent updates silent", async () => {
   const { updateCandidates } = renderQueue([], vi.fn());
   expect(
-    (await screen.findByText("No duplicate candidates.")).closest('[role="status"]'),
+    (
+      await screen.findByText("No duplicate candidates to display for this recent skill window.")
+    ).closest('[role="status"]'),
   ).toBeNull();
   await act(async () => updateCandidates([makeEntry()]));
   expect(screen.getByRole("button", { name: firstActionName })).toBeTruthy();
@@ -278,7 +280,11 @@ it("leaves later queue updates to the existing mutation feedback", async () => {
     updateCandidates([]);
     resolve();
   });
-  expect(screen.getByText("No duplicate candidates.").closest('[role="status"]')).toBeNull();
+  expect(
+    screen
+      .getByText("No duplicate candidates to display for this recent skill window.")
+      .closest('[role="status"]'),
+  ).toBeNull();
   expect(screen.getByText(/^Marked @candidate-owner/).closest('[role="status"]')).not.toBeNull();
 
   await act(async () => updateCandidates([entry]));
