@@ -9,7 +9,7 @@ Run from a ClawHub checkout. Reuse its catalog, CLI and repository workflows;
 do not build another registry or install plugins into a live Gateway. This skill
 grants no repository access, publication, deployment or communication authority.
 
-## 1. Fix the input and write boundary
+## 1. Confirm the requested change, release and write boundary
 
 Use the requested one-off SDK or technology migration; ask for it only when
 absent. Include required contract migrations and explicitly requested optional
@@ -22,6 +22,18 @@ publication. A dry run permits local candidate diffs, never remote branches,
 forks, PRs, issues, comments, reviews, releases or installation. Record an explicit
 publication scope before writing remotely; a request to test this skill is not
 permission to publish its candidate plugin fixes.
+
+Before any plugin work, in every mode, verify that the requested change has
+shipped on the OpenClaw release channel the rollout targets (stable by default).
+Record the published version and link to its release or package. Check the
+required behavior in that artifact or its matching source, accounting for
+backports and reverts.
+
+If you cannot verify the change in a published release, stop before the plugin
+census. Report the version checked and the release you are waiting for. If
+upstream has named a target version, cite it. Otherwise report that the rollout
+is waiting for the first release on that channel containing the upstream change
+and link to that change.
 
 Check: the artifact directory names the change, mode and allowed repositories.
 
