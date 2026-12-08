@@ -9,14 +9,15 @@ prerequisites before candidate work using [local validation](local-validation.md
 
 ## Gate eligibility before selecting entrypoints
 
-1. Write the change's operator scope separately from the SDK contract. Distinguish
-   automatic-deferral repair from explicitly requested always-loaded adoption.
-   Automatic deferral has no inferred five-tool SDK threshold. For the
-   **greater-than-five declared native-tools loading-adoption rollout**, require
-   more than five distinct native names in the inspected manifest's
-   `contracts.tools` before selecting tools. This is that rollout's screening
-   rule, not a universal SDK requirement or a reason to expand other requests.
-   For a different change, derive its own predicate instead.
+1. Write the change's operator scope separately from the SDK contract. For
+   **tool deferral / always-visible native-tool loading adoption across the
+   complete official plugin registry cohort**, this skill's documented rollout
+   uses **more than five distinct declared native names** as its default operator
+   screening rule, even when the request does not repeat a cutoff. Check the
+   inspected manifest's `contracts.tools` before selecting entrypoints. This is
+   not an SDK requirement or a universal predicate for other changes; automatic
+   deferral has no inferred five-tool SDK threshold. Explicit instructions for a
+   different change or rollout own their scope and eligibility predicate.
 2. Record declared native names/count, default active names/count, conditional
    modes and opt-in aliases separately. A manifest with more than five declared
    tools can have five default active tools and still meet this rollout's gate.
