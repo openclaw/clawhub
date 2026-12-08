@@ -2,7 +2,7 @@ import { ApiRoutes } from "clawhub-schema/routes";
 import { ArrowUpRight, Gift, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { analyticsExternalLinkParameters, emitAnalytics } from "../lib/analyticsEvents";
-import { publicApiUrl } from "../lib/publicApiUrl";
+import { publicApiUrl, resolveAbsoluteBaseUrl } from "../lib/publicApiUrl";
 
 type PublicPromotion = {
   slug: string;
@@ -41,7 +41,9 @@ function nextPromotionsRefreshDelay(promotions: PublicPromotion[], now: number) 
 }
 
 function promotionCtaUrl(promotion: PublicPromotion) {
-  return promotion.launchPageUrl ?? promotion.signupUrl ?? promotion.docsUrl ?? null;
+  return resolveAbsoluteBaseUrl(
+    promotion.launchPageUrl ?? promotion.signupUrl ?? promotion.docsUrl,
+  );
 }
 
 function PromotionBarItem({
