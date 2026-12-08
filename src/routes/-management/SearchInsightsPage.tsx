@@ -38,9 +38,11 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
   const [leavePending, setLeavePending] = useState(false);
   const leaveDecision = useRef<((leave: boolean) => void) | null>(null);
   const keepEditingRef = useRef<HTMLButtonElement>(null);
+  const leaveOpener = useRef<HTMLElement | null>(null);
   const finishLeave = useCallback((leave: boolean) => {
     const resolve = leaveDecision.current;
     leaveDecision.current = null;
+    if (leave) leaveOpener.current = null;
     setLeavePending(false);
     resolve?.(leave);
   }, []);
@@ -50,6 +52,8 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
     // A second navigation must not replace the destination awaiting a decision.
     if (leaveDecision.current) return Promise.resolve(false);
     return new Promise<boolean>((resolve) => {
+      leaveOpener.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
       leaveDecision.current = resolve;
       setLeavePending(true);
     });
@@ -337,6 +341,14 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
         }}
       >
         <DialogContent
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            const opener = leaveOpener.current;
+            leaveOpener.current = null;
+            if (opener?.isConnected && !opener.matches(":disabled")) {
+              opener.focus({ preventScroll: true });
+            }
+          }}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             keepEditingRef.current?.focus();

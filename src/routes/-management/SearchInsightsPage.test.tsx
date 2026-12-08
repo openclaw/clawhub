@@ -572,6 +572,7 @@ describe("Featured editorial draft navigation", () => {
     await editDraft();
     expect(navigation.options?.enableBeforeUnload).toBe(true);
     const control = screen.getByRole("combobox", { name: label });
+    control.focus();
     fireEvent.change(control, { target: { value } });
     expect(
       await screen.findByRole("dialog", { name: "Discard unsaved editorial changes?" }),
@@ -579,6 +580,11 @@ describe("Featured editorial draft navigation", () => {
     const keep = screen.getByRole("button", { name: "Keep editing" });
     expect(document.activeElement).toBe(keep);
     fireEvent.click(keep);
+    await waitFor(() => expect(document.activeElement).toBe(control));
+    fireEvent.change(control, { target: { value } });
+    await screen.findByRole("dialog", { name: "Discard unsaved editorial changes?" });
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(control));
     expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Plugin name" }).value).toBe(
       "draft-plugin",
     );
