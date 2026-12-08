@@ -141,7 +141,9 @@ function parseForm(form: PromotionFormState): { input: PromotionInput } | { erro
       return { error: "Model lines may contain at most three fields." };
     }
     const [modelRef = "", alias = "", flag = ""] = fields;
-    if (!modelRef) continue;
+    if (!modelRef) {
+      return { error: "Each non-empty model line must start with a model reference." };
+    }
     if (flag && flag.toLowerCase() !== "default") {
       return { error: 'The third model field must be "default" when provided.' };
     }
