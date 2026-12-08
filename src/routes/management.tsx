@@ -1013,6 +1013,18 @@ function ManagementSidebar({
     <aside className="management-sidebar">
       <nav
         aria-label="Management sections"
+        onBlur={(event) => {
+          // Keep keyboard navigation in the sidebar when its responsive layout hides focus.
+          if (event.relatedTarget || event.target.getClientRects().length) return;
+          if (event.target === pickerRef.current) {
+            const link =
+              event.currentTarget.querySelector<HTMLAnchorElement>('[aria-current="page"]') ??
+              event.currentTarget.querySelector<HTMLAnchorElement>(".management-sidebar-link");
+            link?.focus();
+          } else {
+            pickerRef.current?.focus();
+          }
+        }}
         onKeyDown={(event) => {
           if (event.key !== "Escape" || !open) return;
           event.preventDefault();
