@@ -93,6 +93,7 @@ test("staff reviews Featured slots, pending reservations and the empty catalog w
   await page.getByText("Proposed removals (1)", { exact: true }).click();
   await expect(page.getByText("Local monthly tool 17", { exact: true })).toBeVisible();
   for (const [label, width, height] of [
+    ["narrow-desktop", 320, 844],
     ["mobile", 390, 844],
     ["tablet", 768, 1024],
     ["laptop", 1366, 768],
@@ -103,10 +104,52 @@ test("staff reviews Featured slots, pending reservations and the empty catalog w
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
     ).toBe(true);
+    // innerWidth includes the scrollbar gutter, so also check whether the page can pan.
+    expect(
+      await page.evaluate(() => {
+        window.scrollTo({ left: window.innerWidth, behavior: "instant" });
+        return window.scrollX;
+      }),
+    ).toBe(0);
     await page.screenshot({
       path: testInfo.outputPath(`featured-lineup-${label}.png`),
       fullPage: true,
     });
+  }
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = "200%";
+    window.scrollTo({ left: 0, top: 0, behavior: "instant" });
+  });
+  try {
+    expect(
+      await page.evaluate(() => {
+        const word = document.querySelector(".navbar .brand-name");
+        const search = document.querySelector(".navbar-search-mobile-trigger");
+        if (!word || !search) return false;
+        const range = document.createRange();
+        range.selectNodeContents(word);
+        const a = range.getBoundingClientRect();
+        const b = search.getBoundingClientRect();
+        return a.right <= b.left || a.bottom <= b.top || b.bottom <= a.top;
+      }),
+    ).toBe(true);
+    const picker = page.locator(".management-sidebar-picker");
+    await picker.click();
+    const links = page.locator(".management-sidebar-links a");
+    await links.last().focus();
+    for (let index = 0; index < (await links.count()); index += 1) {
+      const bounds = await page.evaluate(() => {
+        const focused = document.activeElement?.getBoundingClientRect();
+        const header = document.querySelector(".navbar")?.getBoundingClientRect();
+        return { top: focused?.top ?? 0, headerBottom: header?.bottom ?? Infinity };
+      });
+      expect(bounds.top).toBeGreaterThanOrEqual(bounds.headerBottom + 2);
+      await page.keyboard.press("Shift+Tab");
+    }
+    await picker.click();
+  } finally {
+    await page.evaluate(() => document.documentElement.style.removeProperty("font-size"));
   }
   await page.getByRole("combobox", { name: "Catalog" }).selectOption("skill");
   // Refresh the completed empty snapshot after seeding install evidence.

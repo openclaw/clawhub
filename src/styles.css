@@ -10111,6 +10111,33 @@ a.skills-sh-security-audit-row:focus-visible {
   }
 }
 
+.app-shell:has(.management-shell) {
+  /* The desktop scrollbar gutter can leave less room than the 320px page minimum. */
+  min-width: min(100%, var(--page-min));
+}
+
+@media (max-width: 760px) {
+  .app-shell:has(.management-shell) .navbar-calm .navbar-top {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .app-shell:has(.management-shell) .navbar-calm-start {
+    /* Keep the full wordmark clear of the actions when text is enlarged. */
+    flex: 0 0 auto;
+    min-width: max-content;
+  }
+
+  .app-shell:has(.management-shell) .navbar-calm-actions {
+    margin-inline-start: auto;
+  }
+
+  .management-sidebar-link {
+    /* Allow the extra 40px header row, its gap, and the keyboard focus outline. */
+    scroll-margin-top: calc(var(--site-header-height) + 40px + 8px + 4px);
+  }
+}
+
 .management-shell {
   display: grid;
   grid-template-columns: 244px minmax(0, 1fr);
