@@ -2417,7 +2417,8 @@ async function resolveStaffSkillById(ctx: QueryCtx, rawId: string) {
   const skill = id ? await ctx.db.get(id) : null;
   return {
     skill: skill?.softDeletedAt ? null : skill,
-    requestedSlug: skill?.slug ?? "",
+    // An ID lookup makes no claim that a manual slug lookup resolves to this skill.
+    requestedSlug: "",
     resolvedSlug: skill?.slug ?? null,
   };
 }

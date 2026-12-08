@@ -294,7 +294,8 @@ export function SkillsPage({
             const deprecatedBusy = pendingLabel("deprecated");
             // Only the slug used for this lookup is known to resolve to this skill; other aliases
             // and same-name skills across publishers still need the server's identity check.
-            const isSelfTarget = canonicalSlug.toLowerCase() === selectedSkill.requestedSlug;
+            const isSelfTarget =
+              canonicalSlug !== "" && canonicalSlug.toLowerCase() === selectedSkill.requestedSlug;
             const canSetDuplicate =
               !isSelfTarget &&
               canonicalSlug !== "" &&
