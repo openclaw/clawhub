@@ -198,14 +198,18 @@ export function DownloadsPage() {
       >
         <Card>
           <h2 className="text-sm text-muted-foreground">Past 24 hours</h2>
-          <p className="text-4xl font-semibold tabular-nums">{count(summary?.downloadsLast24h)}</p>
+          <p className="text-4xl font-semibold tabular-nums [overflow-wrap:anywhere]">
+            {count(summary?.downloadsLast24h)}
+          </p>
           <p className="text-sm text-muted-foreground">
             A rolling 24-hour window ending when the report began, not yesterday’s UTC total.
           </p>
         </Card>
         <Card>
           <h2 className="text-sm text-muted-foreground">Lifetime</h2>
-          <p className="text-4xl font-semibold tabular-nums">{count(summary?.downloadsAllTime)}</p>
+          <p className="text-4xl font-semibold tabular-nums [overflow-wrap:anywhere]">
+            {count(summary?.downloadsAllTime)}
+          </p>
           <p className="text-sm text-muted-foreground">
             Durable recorded totals, including events no longer retained.
           </p>
