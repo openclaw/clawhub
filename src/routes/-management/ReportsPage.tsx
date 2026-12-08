@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useId } from "react";
+import { useId, useLayoutEffect, useRef } from "react";
 import type { Doc } from "../../../convex/_generated/dataModel";
 import { Button } from "../../components/ui/button";
 import { resolveOwnerParam, type ReportedSkillEntry } from "./managementShared";
@@ -36,6 +36,21 @@ export function ReportsPage({
   onToggleSkillHidden: (skill: Doc<"skills">, opener: HTMLButtonElement) => void;
 }) {
   const searchId = useId();
+  const filterRef = useRef<HTMLInputElement>(null);
+  const removedFocusRef = useRef<Element | null>(null);
+
+  useLayoutEffect(() => {
+    const removed = removedFocusRef.current;
+    removedFocusRef.current = null;
+    if (
+      items?.length === 0 &&
+      removed &&
+      !removed.isConnected &&
+      removed.ownerDocument.activeElement === removed.ownerDocument.body
+    ) {
+      filterRef.current?.focus({ preventScroll: true });
+    }
+  }, [items]);
 
   return (
     <div className="management-view">
@@ -49,6 +64,7 @@ export function ReportsPage({
             Filter
           </label>
           <input
+            ref={filterRef}
             id={searchId}
             type="search"
             placeholder="Search reported skills"
@@ -76,7 +92,18 @@ export function ReportsPage({
             const visibilityAction = skill.softDeletedAt ? "Restore" : "Hide";
             const reportEntries = reports ?? [];
             return (
-              <div key={skill._id} className="management-item">
+              <div
+                key={skill._id}
+                className="management-item"
+                ref={(row) => {
+                  if (!row) return undefined;
+                  // Capture focus before React removes the row, not after it falls to body.
+                  return () => {
+                    const active = row.ownerDocument.activeElement;
+                    if (active && row.contains(active)) removedFocusRef.current = active;
+                  };
+                }}
+              >
                 <div className="management-item-main">
                   <Link to="/$owner/skills/$slug" params={{ owner: ownerParam, slug: skill.slug }}>
                     {skill.displayName}
