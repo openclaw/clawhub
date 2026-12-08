@@ -10391,6 +10391,12 @@ a.skills-sh-security-audit-row:focus-visible {
   white-space: nowrap;
 }
 
+@media (max-width: 720px) {
+  .pa-autoban-status {
+    white-space: normal;
+  }
+}
+
 .pa-autoban-status.is-on {
   color: var(--status-success-fg);
 }
@@ -10535,9 +10541,31 @@ a.skills-sh-security-audit-row:focus-visible {
   color: var(--ink);
 }
 
+/* Native focus scrolling reveals the button, but not an outline outside it. */
+.pa-tab:focus-visible {
+  outline-offset: -2px;
+}
+
 .pa-tab.is-active {
   color: var(--ink);
   border-bottom-color: var(--accent);
+}
+
+@media (forced-colors: active) {
+  .pa-tab:focus-visible {
+    outline: 2px dashed Highlight;
+    outline-offset: -5px;
+  }
+
+  .pa-tab[aria-selected="true"] {
+    border-bottom-color: ButtonText;
+  }
+
+  /* Forced colors can paint transparent borders. Keep an underline only on the selection. */
+  .pa-tab[aria-selected="false"] {
+    border-bottom-width: 0;
+    padding-bottom: 10px;
+  }
 }
 
 .pa-tab-count {
@@ -11219,13 +11247,38 @@ a.skills-sh-security-audit-row:focus-visible {
 }
 
 @media (max-width: 720px) {
+  /* A reserved scrollbar gutter can leave less than the shell's 320px minimum. */
+  .app-shell:has(.pa) {
+    min-width: 0;
+  }
+
+  /* Keep the usual 10px side insets unless the wordmark and controls need that space. */
+  .app-shell:has(.pa) .navbar-top {
+    width: fit-content;
+    min-width: calc(100% - 20px);
+    margin-inline: auto;
+    padding-inline: 0;
+  }
+
   .management-main {
     padding: 10px;
   }
 
+  .management-main:has(> .pa) > .management-breadcrumb {
+    flex-wrap: wrap;
+  }
+
   .pa-run {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     width: 100%;
+  }
+
+  .pa-run-meta {
+    flex-wrap: wrap;
+  }
+
+  .pa-run [data-slot="button"] {
+    white-space: normal;
   }
 
   .pa-run-meta,
@@ -11242,6 +11295,10 @@ a.skills-sh-security-audit-row:focus-visible {
 
   .pa-run-signals .pa-rescan {
     grid-column: auto;
+  }
+
+  .pa-rescan--signal-running {
+    padding-inline: min(var(--space-4), 3vw);
   }
 
   .pa-score,
