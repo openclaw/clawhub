@@ -93,6 +93,7 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
   const [now, setNow] = useState(Date.now);
   const windowEnd = endDay ?? new Date(now).setUTCHours(0, 0, 0, 0);
   const lastRequest = useRef<{ requestKey: string; reportId: string } | null>(null);
+  const scopeSelectRef = useRef<HTMLSelectElement>(null);
   const input = useMemo<SearchReportRequest>(
     () => ({
       view: view === "featured" ? "recommendations" : "demand",
@@ -212,6 +213,7 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
           : "Analyzing search demand…"
         : "Waiting to generate the report…";
   const rows = report?.rows;
+  const hasDemandFilters = scope !== undefined || source !== undefined || view !== "all";
   return (
     <div className="search-insights">
       <header className="search-insights-header">
@@ -261,6 +263,7 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
         <label>
           Search scope
           <select
+            ref={scopeSelectRef}
             aria-label="Search scope"
             value={scope ?? "all"}
             onChange={(event) =>
@@ -531,10 +534,27 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
                 </table>
               </section>
               {!rows?.length ? (
-                <p role="status">
-                  No matching search demand yet. Collection starts with manually entered searches;
-                  there is no historical log backfill.
-                </p>
+                <div className="flex flex-col items-start gap-3">
+                  <p role="status">
+                    {hasDemandFilters
+                      ? "No search demand matches these filters. Clear demand filters to check this catalog and period."
+                      : "No search demand recorded for this catalog and period. Collection starts with manually entered searches; there is no historical log backfill."}
+                  </p>
+                  {hasDemandFilters ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        setScope(undefined);
+                        setSource(undefined);
+                        setView("all");
+                        scopeSelectRef.current?.focus();
+                      }}
+                    >
+                      Clear demand filters
+                    </Button>
+                  ) : null}
+                </div>
               ) : null}
               {report.truncated ? (
                 <p>
