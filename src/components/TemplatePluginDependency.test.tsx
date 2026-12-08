@@ -4,6 +4,8 @@ import { getFunctionName } from "convex/server";
 import { expect, it, vi } from "vitest";
 import { TemplateReleaseInventory } from "./TemplateReleaseInventory";
 
+vi.mock("../convex/client", () => ({ convexHttp: { query: async () => null } }));
+
 const { query } = vi.hoisted(() => ({ query: vi.fn() }));
 vi.mock("convex/react", () => ({ useQuery: query }));
 
