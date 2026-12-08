@@ -90,7 +90,7 @@
     "prepublishOnly": "npm run build"
   },
   "dependencies": {
-    "arktype": "2.2.10",
+    "arktype": "3.0.4",
     "croner": "11.0.1",
     "json5": "2.2.3",
     "unicode-case-folding": "2.1.0",
