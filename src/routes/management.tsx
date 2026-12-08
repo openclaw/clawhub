@@ -52,7 +52,6 @@ import {
   type PublisherAbuseSignalEntry,
   type PublisherAbuseReviewItem,
   type PublisherAbuseTab,
-  type PromotionEntry,
   type PromotionInput,
   type PromotionStatus,
   type RecentVersionEntry,
@@ -61,7 +60,7 @@ import {
   USER_BAN_REASON_MAX_LENGTH,
 } from "./-management/managementShared";
 import { PluginsPage } from "./-management/PluginsPage";
-import { PromotionsPage } from "./-management/PromotionsPage";
+import { PromotionsPanel } from "./-management/PromotionsPanel";
 import { RecentPushesPage } from "./-management/RecentPushesPage";
 import { ReportsPage } from "./-management/ReportsPage";
 import { SearchInsightsPage } from "./-management/SearchInsightsPage";
@@ -171,17 +170,6 @@ export function Management() {
     staff && abuseViewActive ? {} : "skip",
   );
 
-  const {
-    results: promotionResults,
-    status: promotionPageStatus,
-    loadMore: loadMorePromotions,
-  } = usePaginatedQuery(
-    api.promotions.listForStaff,
-    admin && activeView === "promotions" ? {} : "skip",
-    { initialNumItems: 25 },
-  );
-  const promotions =
-    promotionPageStatus === "LoadingFirstPage" ? undefined : (promotionResults as PromotionEntry[]);
   const createPromotion = useMutation(api.promotions.create);
   const updatePromotion = useMutation(api.promotions.update);
   const setPromotionStatus = useMutation(api.promotions.setStatus);
@@ -892,11 +880,9 @@ export function Management() {
           />
         ) : null}
         {admin && activeView === "promotions" ? (
-          <PromotionsPage
-            promotions={promotions}
-            pageStatus={promotionPageStatus}
+          <PromotionsPanel
+            key={me?._id}
             onCreate={handleCreatePromotion}
-            onLoadMore={() => loadMorePromotions(25)}
             onUpdate={handleUpdatePromotion}
             onSetStatus={handleSetPromotionStatus}
           />

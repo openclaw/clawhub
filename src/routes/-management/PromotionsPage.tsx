@@ -220,6 +220,8 @@ function usePromotionWindowClock(promotions: PromotionEntry[] | undefined) {
 export function PromotionsPage({
   promotions,
   pageStatus = promotions === undefined ? "LoadingFirstPage" : "Exhausted",
+  loadError = false,
+  onRetry,
   onCreate,
   onLoadMore,
   onUpdate,
@@ -227,6 +229,8 @@ export function PromotionsPage({
 }: {
   promotions: PromotionEntry[] | undefined;
   pageStatus?: PromotionPageStatus;
+  loadError?: boolean;
+  onRetry?: () => void;
   onCreate: (input: PromotionInput) => Promise<void>;
   onLoadMore?: () => void;
   onUpdate: (targetSlug: string, input: PromotionInput) => Promise<void>;
@@ -409,7 +413,18 @@ export function PromotionsPage({
       </p>
 
       <div ref={listRef} className="management-list">
-        {displayedPromotions === undefined ? (
+        {loadError ? (
+          <Alert variant="destructive">
+            <AlertDescription>
+              Could not load promotions. Your draft is still here.
+            </AlertDescription>
+            {onRetry ? (
+              <Button type="button" variant="outline" className="mt-3" onClick={onRetry}>
+                Try again
+              </Button>
+            ) : null}
+          </Alert>
+        ) : displayedPromotions === undefined ? (
           <div className="management-empty">Loading promotions…</div>
         ) : displayedPromotions.length === 0 ? (
           <div className="management-empty">No promotions yet. Create the first one below.</div>
@@ -480,7 +495,7 @@ export function PromotionsPage({
           ))
         )}
       </div>
-      {onLoadMore ? (
+      {onLoadMore && !loadError ? (
         <div
           className={
             paginationStatus ? "mt-3 flex flex-wrap items-center justify-between gap-2" : undefined
