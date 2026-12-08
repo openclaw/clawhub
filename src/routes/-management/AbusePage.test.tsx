@@ -57,6 +57,101 @@ const emptyDashboard = {
   signalCountHasMore: false,
 } satisfies NonNullable<ComponentProps<typeof AbusePage>["dashboard"]>;
 
+it("keeps tab scroll clearance local and follows the sticky header height", () => {
+  let notifyResize: (() => void) | undefined;
+  const disconnect = vi.fn();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        notifyResize = callback;
+      }
+      observe = vi.fn();
+      disconnect = disconnect;
+    },
+  );
+  const shell = document.createElement("div");
+  shell.className = "app-shell";
+  const header = document.createElement("header");
+  header.className = "navbar";
+  let height = 57;
+  vi.spyOn(header, "getBoundingClientRect").mockImplementation(() => ({ height }) as DOMRect);
+  const root = document.createElement("div");
+  shell.append(header, root);
+  document.body.append(shell);
+  const scrollPadding = document.documentElement.style.scrollPaddingTop;
+  const onChangeTab = vi.fn();
+  const view = render(
+    <AbusePage {...props} tab="potential_ban_candidate" onChangeTab={onChangeTab} />,
+    { container: root },
+  );
+  try {
+    const tabs = within(root).getAllByRole("tab");
+    for (const tab of tabs) expect(tab.style.scrollMarginTop).toBe("61px");
+    act(() => {
+      height = 67;
+      notifyResize?.();
+    });
+    for (const tab of tabs) expect(tab.style.scrollMarginTop).toBe("71px");
+    expect(document.documentElement.style.scrollPaddingTop).toBe(scrollPadding);
+    expect(onChangeTab).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+    expect(disconnect).toHaveBeenCalledOnce();
+    shell.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+describe("displayed signal scan actions", () => {
+  it.each([
+    ["signals", "running", true, 0, true],
+    ["signals", "running", true, 2, true],
+    ["signals", "running", false, 0, false],
+    ["signals", "completed", true, 0, false],
+    ["review", "running", true, 0, false],
+  ] as const)(
+    "marks %s / %s (current: %s, retries: %i) as running: %s",
+    (tab, status, current, retries, marked) => {
+      const run = {
+        _id: "publisherAbuseScoreRuns:fixture" as Id<"publisherAbuseScoreRuns">,
+        _creationTime: 1,
+        modelVersion: "fixture",
+        trigger: "cron" as const,
+        phase: status === "running" ? ("collecting" as const) : ("completed" as const),
+        status,
+        startedAt: 1,
+        updatedAt: 1,
+        scannedPublishers: 0,
+        scoredPublishers: 0,
+        finalizedScores: 0,
+        nominatedPublishers: 0,
+        passCount: 0,
+        reviewCount: 0,
+        potentialBanCandidateCount: 0,
+        transientErrorCount: retries,
+      };
+      const { container } = render(
+        <AbusePage
+          {...props}
+          tab={tab}
+          onChangeTab={vi.fn()}
+          dashboard={{
+            ...emptyDashboard,
+            latestRun: run,
+            latestSignalRun: run,
+            latestSignalRunIsCurrentModel: current,
+          }}
+        />,
+      );
+      expect(
+        container.querySelector(".pa-rescan")?.classList.contains("pa-rescan--signal-running"),
+      ).toBe(marked);
+      expect(screen.queryByRole("button", { name: "Cancel scan" }) !== null).toBe(marked);
+    },
+  );
+});
+
 describe("publisher abuse nomination empty states", () => {
   it.each(["CanLoadMore", "LoadingMore", "Exhausted"] as const)(
     "distinguishes a nomination search miss from a clear queue (%s)",
@@ -253,6 +348,8 @@ describe("publisher abuse queue tabs", () => {
     const allFlagged = queueTabs().getByRole("tab", { name: /^All flagged/ });
     const signals = queueTabs().getByRole("tab", { name: /^Signals/ });
 
+    const reveal = vi.fn();
+    for (const tab of queueTabs().getAllByRole("tab")) tab.scrollIntoView = reveal;
     expectTabStop(review);
     act(() => review.focus());
     fireEvent.keyDown(review, { key: "ArrowRight" });
@@ -269,6 +366,8 @@ describe("publisher abuse queue tabs", () => {
     expectTabStop(signals);
     expect(review.getAttribute("aria-selected")).toBe("true");
     expect(onChangeTab).not.toHaveBeenCalled();
+    expect(reveal.mock.contexts).toEqual([allFlagged, potential, signals, potential, signals]);
+    expect(reveal).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
 
     act(() => screen.getByRole("searchbox").focus());
     expectTabStop(review);
