@@ -1222,6 +1222,9 @@ See also: [acceptable-usage.md](./acceptable-usage.md) for the marketplace polic
     a later matching unban can restore them
   - revokes API tokens
   - sets `deletedAt` on the user
+- Management Users labels a removal timestamp without a ban reason or explicit
+  deactivation as "Removed": it may be a reasonless ban or a legacy deletion.
+  An absent optional reason alone must not imply that the account was deleted.
 - Admins can manually unban (`deletedAt` + `banReason` cleared); revoked API tokens
   stay revoked and should be recreated by the user.
 - The external appeals site may query ban context and accept account-ban appeals
