@@ -123,7 +123,7 @@
     "@shikijs/rehype": "4.6.0",
     "@tanstack/react-router": "1.170.46",
     "@tanstack/react-start": "1.170.0",
-    "@vercel/oidc": "4.0.8",
+    "@vercel/oidc": "5.0.1",
     "arktype": "2.2.10",
     "class-variance-authority": "0.7.1",
     "clawhub-schema": "workspace:0.0.2",
