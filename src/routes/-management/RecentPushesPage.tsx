@@ -78,7 +78,7 @@ export function RecentPushesPage({
                 <Button asChild>
                   <Link
                     to="/$owner/skills/$slug"
-                    aria-label={`View public page: ${entry.skill.displayName} (${entry.skill.slug}), v${entry.version.version} push`}
+                    aria-label={`View public page: ${entry.skill.displayName} (${entry.publicOwnerHandle}/${entry.skill.slug}), v${entry.version.version} push`}
                     params={{
                       owner: entry.publicOwnerHandle,
                       slug: entry.skill.slug,

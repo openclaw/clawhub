@@ -181,7 +181,9 @@ it("announces loaded results without including the individual push links in the 
   for (const version of ["2.0.0", "1.0.0"]) {
     const context = `Release Notes Helper (release-notes-helper), v${version} push`;
     const manage = screen.getByRole("link", { name: `Manage skill: ${context}` });
-    const view = screen.getByRole("link", { name: `View public page: ${context}` });
+    const view = screen.getByRole("link", {
+      name: `View public page: Release Notes Helper (fixture-owner/release-notes-helper), v${version} push`,
+    });
     expect(manage.getAttribute("href")).toBe("/management?view=skills&skill=release-notes-helper");
     expect(view.getAttribute("href")).toBe("/fixture-owner/skills/release-notes-helper");
   }
@@ -205,6 +207,49 @@ it("keeps the full release and publisher in wrapping text alongside the push act
   const context = `Release Notes Helper (release-notes-helper), v${version} push`;
   expect(screen.getByRole("link", { name: `Manage skill: ${context}` })).toBeTruthy();
   expect(
-    screen.getByRole("link", { name: `View public page: ${context}` }).getAttribute("href"),
+    screen
+      .getByRole("link", {
+        name: `View public page: Release Notes Helper (${handle}/release-notes-helper), v${version} push`,
+      })
+      .getAttribute("href"),
   ).toBe(`/${handle}/skills/release-notes-helper`);
+});
+
+it("keeps same-slug public names tied to destination through live ownership updates", async () => {
+  const owner = { _id: ownerUserId, _creationTime: 1, handle: "release-editor" };
+  const rows: RecentVersionEntry[] = ["acme-tools", "orbit-labs", null].map((handle, index) => ({
+    ...push("1.2.3", { ...skill, _id: `fixture-skill-${index}` as Id<"skills"> }),
+    owner,
+    publicOwnerHandle: handle,
+    version: {
+      ...push("1.2.3", skill).version,
+      _id: `fixture-release-${index}` as Id<"skillVersions">,
+      skillId: `fixture-skill-${index}` as Id<"skills">,
+    },
+  }));
+  const update = renderRecentPushes(rows);
+  const name = (handle: string) =>
+    `View public page: Release Notes Helper (${handle}/release-notes-helper), v1.2.3 push`;
+  const first = await screen.findByRole("link", { name: name("acme-tools") });
+  expect(first.getAttribute("href")).toBe("/acme-tools/skills/release-notes-helper");
+  expect(screen.getByRole("link", { name: name("orbit-labs") }).getAttribute("href")).toBe(
+    "/orbit-labs/skills/release-notes-helper",
+  );
+  expect(screen.getAllByText("v1.2.3 · @release-editor ·")).toHaveLength(3);
+  expect(screen.getAllByRole("link", { name: /^Manage skill:/ })).toHaveLength(3);
+  expect(screen.getAllByRole("link", { name: /^View public page:/ })).toHaveLength(2);
+
+  await act(async () => {
+    update(
+      rows.map((row, index) => ({ ...row, publicOwnerHandle: index === 0 ? "new-owner" : null })),
+    );
+  });
+  const current = screen.getByRole("link", { name: name("new-owner") });
+  expect(current).toBe(first);
+  expect(current.getAttribute("href")).toBe("/new-owner/skills/release-notes-helper");
+  expect(screen.queryByRole("link", { name: name("acme-tools") })).toBeNull();
+  expect(screen.queryByRole("link", { name: name("orbit-labs") })).toBeNull();
+  expect(screen.getAllByRole("link", { name: /^View public page:/ })).toEqual([current]);
+  expect(screen.getAllByRole("link", { name: /^Manage skill:/ })).toHaveLength(3);
+  expect(screen.getAllByText("v1.2.3 · @release-editor ·")).toHaveLength(3);
 });
