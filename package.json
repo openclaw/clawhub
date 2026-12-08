@@ -95,7 +95,7 @@
   },
   "dependencies": {
     "@auth/core": "0.41.3",
-    "@convex-dev/auth": "0.0.99",
+    "@convex-dev/auth": "2.1.0",
     "@convex-dev/migrations": "0.3.9",
     "@convex-dev/rate-limiter": "0.4.3",
     "@convex-dev/workpool": "0.4.15",
