@@ -565,8 +565,8 @@ function ManagedMcpForm({
             readOnly={Boolean(initial)}
             placeholder="linear"
           />
-          <Field label="Version" name="version" defaultValue={nextVersion} />
-          <Field label="Display name" name="name" defaultValue={initial?.name} />
+          <DefinitionTextField label="Version" name="version" defaultValue={nextVersion} />
+          <DefinitionTextField label="Display name" name="name" defaultValue={initial?.name} />
           <Field label="Service company" name="company" defaultValue={initial?.company} />
         </div>
         <Field
@@ -743,6 +743,65 @@ function Field({
     <div className="grid gap-2">
       <Label htmlFor={`mcp-${name}`}>{label}</Label>
       <Input id={`mcp-${name}`} name={name} required {...props} />
+    </div>
+  );
+}
+
+// Keep these field predicates aligned with parseManagedMcpDefinition.
+function DefinitionTextField({
+  name,
+  label,
+  defaultValue,
+}: {
+  name: "version" | "name";
+  label: string;
+  defaultValue?: string;
+}) {
+  const [error, setError] = useState("");
+  const touched = useRef(false);
+  const errorId = "mcp-" + name + "-error";
+  function validate(input: HTMLInputElement, disclose: boolean) {
+    if (disclose) touched.current = true;
+    const text = input.value;
+    let validationMessage = "";
+    if (text && name === "version" && !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(text)) {
+      validationMessage = "Enter a stable version such as 1.2.3, with no suffix or leading zeros.";
+    } else if (text && name === "name") {
+      if (!text.trim()) validationMessage = "Enter a display name that is not just spaces.";
+      else if (text.length > 120)
+        validationMessage = "Use no more than 120 characters for the display name.";
+      else if (Array.from(text).some((c) => c.charCodeAt(0) < 32 && !"\t\n\r".includes(c)))
+        validationMessage = "Remove control characters from the display name.";
+    }
+    // An empty value belongs to the existing native required constraint.
+    input.setCustomValidity(validationMessage);
+    setError(
+      touched.current
+        ? validationMessage ||
+            (input.validity.valueMissing ? "Enter a " + label.toLowerCase() + "." : "")
+        : "",
+    );
+  }
+  return (
+    <div className="grid gap-1">
+      <Field
+        name={name}
+        label={label}
+        defaultValue={defaultValue}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? errorId : undefined}
+        onChange={(event) => validate(event.currentTarget, false)}
+        onBlur={(event) => validate(event.currentTarget, true)}
+        onInvalid={(event) => validate(event.currentTarget, true)}
+      />
+      <span
+        id={errorId}
+        aria-live="polite"
+        aria-atomic="true"
+        className={error ? "text-sm" : "sr-only"}
+      >
+        {error}
+      </span>
     </div>
   );
 }
