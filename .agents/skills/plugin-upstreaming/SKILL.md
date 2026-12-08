@@ -31,10 +31,15 @@ Start with [OpenClaw's docs index](https://docs.openclaw.ai/llms.txt), then read
 relevant current docs, SDK/types, implementation and tests. Inspect the source
 change's commits, PR discussion and subsequent corrections, not just its title.
 Record URLs, observation dates, source SHAs, chronology, compatibility floor,
-intent and a concrete applicability predicate. Keep PR/issue references in run
-artifacts and PR bodies, not in repository source, tests or skill documentation.
+intent and a concrete change-specific eligibility predicate. Separate operator
+rollout scope (including any declared-tool screening threshold) from SDK/runtime
+requirements. Establish eligibility before choosing tools or preparing a patch.
+Keep PR/issue references in run artifacts and PR bodies, not in repository source,
+tests or skill documentation.
 
-For tool loading, use [the loading checklist](references/tool-loading.md).
+For tool loading, use [the loading checklist](references/tool-loading.md) and
+check [local-only validation prerequisites](references/local-validation.md) before
+candidate work; a dry run must not require publishing a candidate PR.
 For other changes, derive the equivalent contract instead of reusing that example's
 predicate. Do not undo an intentional budget, timeout or rollout decision.
 
@@ -86,10 +91,15 @@ decisions and monorepo paths. Group compatible edits into one candidate per
 repository; do not make duplicate PRs for packages sharing the same source.
 
 Classify every entry: applicable, already compliant, not applicable, or blocked/
-unknown. Inspect registration factories and helpers as well as manifests. Apply
+unknown. Record the eligibility decision separately from any entrypoint-selection
+decision. Inspect registration factories and helpers as well as manifests. Apply
 the smallest source change only where the predicate holds; never manufacture a
 diff to make the dry run look productive. Preserve versions and unrelated behavior
-unless the requested change actually requires them.
+unless the requested change actually requires them. For manifest loading edits,
+use the [surgical manifest helper](scripts/manifest_loading.py) from the loading
+checklist: retain all unrelated bytes,
+including duplicate-key evidence, and review the whole unified diff. Never
+round-trip a manifest through a generic JSON serializer.
 
 Check: each selected or skipped plugin has a reason, source/base SHA, subpath,
 and a real diff or explicit no-op/unknown outcome.
@@ -99,8 +109,10 @@ and a real diff or explicit no-op/unknown outcome.
 Run each target repository's relevant checks under its existing execution policy.
 Keep credential-free/read-only checking separate from publication credentials.
 For third-party code, use an approved disposable test environment without host
-secrets; otherwise retain a concrete blocked check. Validate outcome, policy
-boundaries and failure behavior, not exact wording or arbitrary implementation
+secrets; otherwise retain a concrete blocked check. Use the local-only validation
+procedure for loading changes. Record data-based placement and full factory
+execution separately; neither JSON presence nor eligibility-only tests prove
+runtime placement. Validate outcome, policy boundaries and failure behavior, not exact wording or arbitrary implementation
 details. Compare against current upstream and inspect the whole final diff.
 
 Save actual unified patches (`git diff --binary` from a task-owned worktree,

@@ -15,10 +15,17 @@ Include:
   observed counts; OpenClaw inspection first. Do not include off-list packages.
 - One row per selected/skipped/blocked plugin: classification evidence, family,
   release, repository, subpath, base SHA, source/provenance confidence,
-  applicability decision and reason. Preserve unknowns, not just counts.
+  eligibility predicate/result and separate entrypoint-selection evidence.
+  Record declared/default/conditional tool counts separately for loading changes.
+  Preserve unknowns, not just counts.
 - Every real unified candidate diff, including added/deleted files; explicit
   no-op reasons where no patch exists. Group by repository without losing
   package/subpath attribution.
+- Surgical-edit/unrelated-byte checks, duplicate-key preservation and actual
+  diff line counts; do not call a reserialized manifest minimal.
+- Validation preflight, selected executable/version/class/minima, measured
+  resources and isolation/source admission. Separate data-based production
+  placement from real factory construction, live execution and provider proof.
 - Checks actually run and their outcomes, exact candidate bytes/ref, skipped
   checks, unrelated failures and limitations. State whether a core requirement
   is incomplete rather than calling partial discovery ready.

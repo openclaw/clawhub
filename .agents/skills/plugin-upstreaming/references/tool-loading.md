@@ -1,52 +1,86 @@
-# Tool loading applicability checklist
+# Tool loading eligibility, selection and patching
 
 Re-read the current [Tool Search docs](https://docs.openclaw.ai/tools/tool-search),
 [manifest capabilities](https://docs.openclaw.ai/plugins/manifest/capabilities)
 and [SDK tools](https://docs.openclaw.ai/plugins/sdk-overview/tools-and-commands).
-Pin the corresponding OpenClaw source SHA and inspect registration types,
-manifest validation, catalog construction and loading selection tests. The
-contract can evolve; do not replace source inspection with this checklist.
+Pin the OpenClaw source SHA and inspect registration types, manifest validation,
+catalog construction and loading selection tests. Check local-only validation
+prerequisites before candidate work using [local validation](local-validation.md).
 
-1. Identify whether the request covers automatic deferral, always-loaded feature
-   adoption, or both; assess each independently. Inspect actual registration
-   factories, manifest contracts and configuration-dependent branches. Count the
-   real native tools, separating default tools, opt-in aliases, MCP tools and
-   mutually exclusive modes. Do not infer a required migration from a tool-count
-   heuristic unless the current contract actually defines that threshold.
-2. Separate **deferral eligibility** from **always-loaded preference**. Verify
-   how a registered plugin tool enters the searchable catalog, including
-   `catalogMode`, wrappers/factories and any host-owned eligibility rules.
-   Do not add a fabricated `defer` or `alwaysVisible` registration option.
-3. The manifest's `toolMetadata.<name>.loading: "always"` requests direct schema
-   loading; unmarked tools remain deferred/searchable when eligible. Verify the
-   current shared byte budget, per-plugin fairness, unused-share redistribution
-   and `contracts.tools` order. Record the current number, source and checked
-   date in run evidence, not as a timeless budget copied into each plugin.
-4. Check explicit Tool Search include/exclude selectors, Code Mode, direct-only
-   exceptions and Codex/Claude native deferral separately. A loading preference
-   is neither permission nor a promise to fit the shared budget in every run.
-5. Read the original change and later fixes to distinguish required repair from
-   requested feature adoption. Optional loading metadata can be applicable even
-   when automatic deferral already works. Derive an everyday entrypoint set from
-   plugin-owned capability declarations, prompt builders, tool-selection guidance
-   or measured usage, and record the selection rule and evidence. Preserve the
-   existing contract order unless that evidence also specifies priority. Do not
-   guess hot tools, mark every tool by default, promote MCP bundles to native
-   tools, force `direct-only`, reorder registrations or enlarge the host budget.
-   If a choice lacks evidence, name that missing choice instead of dismissing all
-   optional adoption or manufacturing a diff.
-6. For an applicable migration or adoption, pass the actual before/after manifests
-   and constructed tool factories through the owning metadata and surface-planning
-   path. Verify declared names, direct versus deferred placement, shared-budget
-   fairness and searchable overflow. Preserve admission flags, registration order,
-   conditional tools and explicit selector/native-harness overrides. Eligibility
-   alone does not prove always-loaded adoption. State when only schema placement,
-   not execute callbacks or live providers, was exercised.
+## Gate eligibility before selecting entrypoints
 
-Automatic deferral may already be implemented by the host for unmarked native
-tools. Prove that from the current registration, eligibility and planning owners;
-that result neither proves nor rejects a requested always-loaded adoption.
-Never change `optional` admission flags to simulate schema deferral. A no-op
-decision requires inspected evidence for that candidate; an inaccessible source
-stays unknown. Keep such skips distinct from skill implementation readiness and
-disclose untested non-empty-patch or publication branches.
+1. Write the change's operator scope separately from the SDK contract. Distinguish
+   automatic-deferral repair from explicitly requested always-loaded adoption.
+   Automatic deferral has no inferred five-tool SDK threshold. For the
+   **greater-than-five declared native-tools loading-adoption rollout**, require
+   more than five distinct native names in the inspected manifest's
+   `contracts.tools` before selecting tools. This is that rollout's screening
+   rule, not a universal SDK requirement or a reason to expand other requests.
+   For a different change, derive its own predicate instead.
+2. Record declared native names/count, default active names/count, conditional
+   modes and opt-in aliases separately. A manifest with more than five declared
+   tools can have five default active tools and still meet this rollout's gate.
+   Conversely, useful everyday tools do not make a smaller declared set eligible.
+   MCP-only bundles are not native registrations. Missing, duplicate, malformed
+   or unverified declarations are unknown, not zero or compliant.
+3. Check current source and host ownership before deciding applicability. Skip
+   an already-adopted entry when the requested entrypoints already carry the
+   metadata; do not manufacture another diff. Check host-owned placement,
+   direct-only exceptions, aliases and configuration-dependent registration.
+   An automatic-deferral no-op does not rule out separately requested adoption.
+   Preserve deliberate compatibility floors; unsupported host APIs, inaccessible
+   source or unresolved provenance block a patch rather than justify guessing.
+4. Only after this gate passes, choose a minimal everyday entrypoint set from
+   plugin-owned prompt builders, capability declarations, selection guidance or
+   measured usage. Record the evidence and selection rule. If evidence cannot
+   distinguish everyday tools from administration or escalation, leave the
+   selection unknown. Never choose by vendor identity or tool-name similarity,
+   mark all tools by default, or use a known answer as evidence.
+
+Check: every census row has a gate disposition and reason; eligible rows have a
+separate supported selection or a named missing choice. The official-only census
+remains the entire cohort, including unknowns; do not replace blocked entries.
+
+## Preserve the owning contract
+
+The supported preference is `toolMetadata.<name>.loading: "always"`. Verify it
+against the pinned SDK. Unmarked eligible tools remain deferred/searchable.
+Inspect the current shared byte budget, per-plugin fairness, unused-share
+redistribution and `contracts.tools` order; retain the number, source and checked
+date in run evidence rather than copying a timeless budget into plugins.
+
+Check explicit Tool Search include/exclude selectors, Code Mode, direct-only
+exceptions and native-harness deferral separately. Loading is neither admission
+nor a guarantee that a schema fits the shared budget. Do not change `optional`,
+invent `defer`/`alwaysVisible`, reorder registrations/contracts or enlarge the
+host budget to force the desired outcome.
+
+## Patch only selected loading fields
+
+Keep the original manifest bytes and write a new output file:
+
+```sh
+python3 .agents/skills/plugin-upstreaming/scripts/manifest_loading.py \
+  <before.json> <after.json> <selected-name> <selected-name>
+diff -u --label a/openclaw.plugin.json --label b/openclaw.plugin.json \
+  <before.json> <after.json>
+```
+
+The helper validates declared names, edits source spans, and compares the
+duplicate-preserving parsed result with only the intended metadata changes.
+With absent metadata and an indented `contracts` property, two compact entries
+insert exactly four lines, removing none; no existing trailing-comma line changes.
+Existing metadata retains unrelated fields and property order. Original
+whitespace, line endings, duplicate keys outside edited paths, versions,
+contracts and admission flags remain byte-for-byte untouched.
+
+Reject ambiguous edited keys, malformed JSON, unsupported layouts or mixed line
+endings instead of falling back to whole-document serialization. Inspect any
+pre-existing duplicate-key diagnostic separately; this change must not erase its
+evidence. Verify the unified diff contains only selected loading edits, and
+compare the helper output hash with the final candidate file before testing.
+
+Check: actual before/after manifests and real tool definitions pass the owning
+metadata/loading/surface path in local validation, including nonselected and
+conditional tools, shared-budget fairness and discoverable overflow. Retain
+placement, factory-execution and live-provider limits as separate claims.

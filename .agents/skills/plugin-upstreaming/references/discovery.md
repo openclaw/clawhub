@@ -53,7 +53,10 @@ TypeScript registration entry exists. A package's README link is a lead, not a
 verified source mapping. Missing provenance requires corroboration from the
 published artifact/package metadata and repository; unresolved mappings stay
 blocked. Do not drop them, substitute a similarly named repo, or execute the
-package to discover its source.
+package to discover its source. Inspect HTTP status and response shape before
+iterating history/release arrays: a 403, rate-limit response or error object is
+an unknown evidence gap, not an empty history. Use another authorized anonymous
+source when available; never escalate credentials to hide a denied read.
 
 Reuse the authorized project checkout/worktree when available. Otherwise retrieve
 public source via an anonymous read-only route into task-owned ignored storage;
