@@ -148,6 +148,73 @@ describe("SearchInsightsPage", () => {
     expect(within(region).getByRole("table")).toBeTruthy();
   });
 
+  it.each([
+    { side: "left", linkLeft: -14, expectedScroll: 12 },
+    { side: "right", linkLeft: 288, expectedScroll: 56 },
+  ])(
+    "reveals a focus-visible link at the $side edge and preserves subsequent manual scrolling",
+    async ({ linkLeft, expectedScroll }) => {
+      getReport.mockResolvedValue({
+        ...report,
+        rows: [
+          {
+            query: "calendar",
+            scope: "catalog",
+            artifactKind: "plugin",
+            searchUrl: "/plugins?q=calendar",
+            searches7d: 1,
+            searchesPrevious7d: 1,
+            searches30d: 2,
+            officialGaps7d: 0,
+            officialGaps30d: 0,
+            zeroResults7d: 0,
+            change7d: 0,
+            changePercent: 0,
+            sources7d: { "clawhub-web": 1, "openclaw-control-ui": 0 },
+            classification: null,
+            companyOpportunity: false,
+            currentResults: [],
+            featuredCandidate: null,
+          },
+        ],
+      } satisfies SearchInsightReport);
+      const page = render(<SearchInsightsPage />);
+      const region = await screen.findByRole("region", { name: "Search demand results" });
+      const link = within(region).getByRole("link", { name: "calendar" });
+      const viewport = vi
+        .spyOn(document.documentElement, "clientWidth", "get")
+        .mockReturnValue(300);
+      try {
+        // jsdom has no layout or input modality. The table viewport extends 10px past the page.
+        Object.defineProperty(region, "clientWidth", { value: 300 });
+        vi.spyOn(region, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 0, 300, 100));
+        vi.spyOn(link, "getBoundingClientRect").mockReturnValue(new DOMRect(linkLeft, 0, 24, 20));
+        link.style.outlineWidth = "2px";
+        link.style.outlineOffset = "2px";
+        const matches = vi.spyOn(link, "matches").mockReturnValue(false);
+        region.scrollLeft = 40;
+        page.container.scrollLeft = 7;
+        page.container.scrollTop = 31;
+
+        link.focus();
+        expect(region.scrollLeft).toBe(40);
+        region.focus();
+        matches.mockImplementation((selector) => selector === ":focus-visible");
+        link.focus();
+        expect(region.scrollLeft).toBe(expectedScroll);
+
+        region.scrollLeft = 150;
+        fireEvent.scroll(region);
+        page.rerender(<SearchInsightsPage />);
+        expect(region.scrollLeft).toBe(150);
+        expect(document.activeElement).toBe(link);
+        expect([page.container.scrollLeft, page.container.scrollTop]).toEqual([7, 31]);
+      } finally {
+        viewport.mockRestore();
+      }
+    },
+  );
+
   it("shows adoption candidates with no search demand and clears them when a catalog load fails", async () => {
     getReport.mockResolvedValue({ ...report, totalSearches7d: 0 });
     getRecommendations
