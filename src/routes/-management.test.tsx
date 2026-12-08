@@ -2543,14 +2543,13 @@ describe("Management", () => {
       });
       render(<Management />);
       expect(screen.getByText(organization ? /@lantern-team ·/ : /@member-alex ·/)).toBeTruthy();
-      fireEvent.click(screen.getByRole("button", { name: "Ban user", exact: true }));
+      fireEvent.click(screen.getByRole("button", { name: "Ban user" }));
       const dialog = screen.getByRole("dialog", {
         name: userAvailable || !organization ? "Ban @member-alex?" : "Ban users:member?",
-        exact: true,
       });
       expect(screen.queryByRole("dialog", { name: "Ban @lantern-team?" })).toBeNull();
       expect(banUser).not.toHaveBeenCalled();
-      fireEvent.click(within(dialog).getByRole("button", { name: "Ban user", exact: true }));
+      fireEvent.click(within(dialog).getByRole("button", { name: "Ban user" }));
       await waitFor(() =>
         expect(banUser).toHaveBeenCalledWith({ userId: "users:member", reason: undefined }),
       );
