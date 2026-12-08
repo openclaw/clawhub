@@ -21,6 +21,7 @@ import type { TemplateDisplayInventory } from "../lib/templateDisplayInventory";
 import { CatalogPreviewContent } from "./CatalogPreviewContent";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { stripFrontmatter } from "./skillDetailUtils";
+import { TemplateDependencyIdentity } from "./TemplateDependencyIdentity";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "./ui/dialog";
 
 export function TemplatePersonality({ markdown }: { markdown: string }) {
@@ -88,6 +89,7 @@ type Row = {
   key: string;
   name: string;
   description?: string;
+  catalogKind?: "skill" | "plugin";
   details: ReactNode;
   preview?: PreviewSource;
 };
@@ -224,13 +226,19 @@ function CapabilitySection({
         {rows.map((row) => {
           const rowContent = (
             <>
-              <span className="template-catalog-row-icon">
-                <Icon aria-hidden="true" />
-              </span>
-              <span className="template-catalog-row-text">
-                <strong>{row.name}</strong>
-                {row.description && <span>{row.description}</span>}
-              </span>
+              {row.catalogKind ? (
+                <TemplateDependencyIdentity kind={row.catalogKind} packageRef={row.name} />
+              ) : (
+                <>
+                  <span className="template-catalog-row-icon">
+                    <Icon aria-hidden="true" />
+                  </span>
+                  <span className="template-catalog-row-text">
+                    <strong>{row.name}</strong>
+                    {row.description && <span>{row.description}</span>}
+                  </span>
+                </>
+              )}
               <ChevronRight className="template-catalog-chevron" aria-hidden="true" />
             </>
           );
@@ -317,6 +325,7 @@ export function TemplateReleaseInventory({
       .map((entry) => ({
         key: entry.source === "bundled" ? entry.path : entry.ref,
         name: entry.source === "bundled" ? entry.name || entry.path : entry.ref,
+        catalogKind: entry.source === "clawhub" ? kind : undefined,
         preview:
           kind !== "skill"
             ? undefined
