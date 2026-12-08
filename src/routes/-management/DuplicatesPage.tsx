@@ -313,6 +313,10 @@ export function DuplicatesPage({
         />
         {duplicateCandidates
           ? duplicateCandidates.map((entry) => {
+              const matches = entry.matches.filter(
+                (match, index, all) =>
+                  all.findIndex(({ skill }) => skill._id === match.skill._id) === index,
+              );
               const candidate = getSkillReference(entry);
               // Publishing an ordinary fork also sets canonicalSkillId; it is not a duplicate decision.
               const { canonicalSkillId, forkOf } = entry.skill;
@@ -345,9 +349,9 @@ export function DuplicatesPage({
                   </div>
                   <div className="management-dupe-matches">
                     <div className="management-dupe-label">
-                      {entry.matches.length === 1 ? "Possible original" : "Possible originals"}
+                      {matches.length === 1 ? "Possible original" : "Possible originals"}
                     </div>
-                    {entry.matches.map((match) => {
+                    {matches.map((match) => {
                       const original = getSkillReference(match);
                       const isCurrentOriginal = match.skill._id === savedOriginalId;
                       const selected = result?.originalId === match.skill._id;

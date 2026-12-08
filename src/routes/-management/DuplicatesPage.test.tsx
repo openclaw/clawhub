@@ -106,6 +106,33 @@ function renderQueue(
   };
 }
 
+it("renders each directed pair once while preserving both candidate directions", async () => {
+  const entry = makeEntry();
+  const original = entry.matches[0];
+  entry.fingerprint = "shared-fingerprint";
+  entry.matches = [original, original];
+  const reverse = {
+    ...entry,
+    skill: original.skill,
+    owner: original.owner,
+    matches: [
+      { skill: entry.skill, owner: entry.owner },
+      { skill: entry.skill, owner: entry.owner },
+    ],
+  };
+  const onSetDuplicate = vi.fn().mockResolvedValue(undefined);
+  renderQueue([entry, reverse], onSetDuplicate);
+  const actions = await screen.findAllByRole("button", { name: /^Mark duplicate:/ });
+  expect(actions).toHaveLength(2);
+  expect(screen.getAllByText("Possible original", { exact: true })).toHaveLength(2);
+  expect(screen.queryByText("Possible originals", { exact: true })).toBeNull();
+  for (const action of actions) await act(async () => fireEvent.click(action));
+  expect(onSetDuplicate.mock.calls).toEqual([
+    [entry.skill._id, original.skill._id],
+    [original.skill._id, entry.skill._id],
+  ]);
+});
+
 const firstActionName =
   "Mark duplicate: Calendar Digest (@candidate-owner/calendar-digest) as a duplicate of Calendar Digest (@original-owner/calendar-digest-original)";
 const alternateActionName =
