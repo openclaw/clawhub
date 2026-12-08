@@ -93,7 +93,7 @@
     "arktype": "2.2.10",
     "croner": "11.0.1",
     "json5": "2.2.3",
-    "unicode-case-folding": "1.1.2",
+    "unicode-case-folding": "2.1.0",
     "yaml": "2.9.1"
   },
   "devDependencies": {
