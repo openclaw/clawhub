@@ -7,6 +7,8 @@ import { TemplateDetailPage } from "../../../components/TemplateDetailPage";
 import type { PackageDetailResponse } from "../../../lib/packageApi";
 import { getTemplateManifestPath, parseTemplateDocument } from "../../../lib/templateDetail";
 
+vi.mock("../../../convex/client", () => ({ convexHttp: { query: async () => null } }));
+
 const mocks = vi.hoisted(() => ({
   fetchPackageDetail: vi.fn(),
   fetchPackageFile: vi.fn(),

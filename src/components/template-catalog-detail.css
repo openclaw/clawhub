@@ -209,6 +209,33 @@
   font-size: 13.5px;
   line-height: 1.5;
 }
+.template-catalog-dependency {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.template-catalog-dependency .marketplace-icon {
+  width: 36px;
+  height: 36px;
+}
+.template-catalog-dependency .marketplace-icon-glyph {
+  width: 16px;
+  height: 16px;
+}
+.template-catalog-creator {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin-inline-start: -8px;
+  color: var(--detail-muted);
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+.template-catalog-creator svg {
+  flex: none;
+}
 .template-catalog-chevron {
   flex: none;
   width: 15px;
