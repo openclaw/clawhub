@@ -29,6 +29,11 @@ function outcome(run: () => unknown): Outcome {
   }
 }
 
+function withSortedIssues<T extends { ok: boolean; issues?: { path: string }[] }>(result: T): T {
+  if (!result.issues) return result;
+  return { ...result, issues: [...result.issues].sort((a, b) => a.path.localeCompare(b.path)) };
+}
+
 function templateFromClawMarkdown(frontmatter: string) {
   const parsed = parseTemplateMarkdownDocument(
     `---\n${frontmatter}\n---\nInstructions.\n`,
@@ -357,8 +362,13 @@ describe("Template manifests (CLAW.md frontmatter)", () => {
         ],
       },
     };
+    // Several issues come in arktype's traversal order, which changed in arktype 3
+    // (declaration order); the set of issues is the contract, so compare it sorted.
     const results = Object.fromEntries(
-      Object.entries(cases).map(([name, value]) => [name, validateTemplateManifest(value)]),
+      Object.entries(cases).map(([name, value]) => [
+        name,
+        withSortedIssues(validateTemplateManifest(value)),
+      ]),
     );
     expect(results).toMatchInlineSnapshot(`
       {
@@ -771,13 +781,6 @@ describe("package publish payloads", () => {
 describe("other API request bodies", () => {
   it("keeps the error text for install telemetry and appeals", () => {
     const results = {
-      telemetryUnknownEvent: outcome(() =>
-        parseArk(
-          CliTelemetryInstallRequestSchema,
-          { event: "uninstall", slug: "x" },
-          "Install telemetry payload",
-        ),
-      ),
       telemetryMissingSlug: outcome(() =>
         parseArk(
           CliTelemetryInstallRequestSchema,
@@ -788,20 +791,9 @@ describe("other API request bodies", () => {
       skillAppealMissingMessage: outcome(() =>
         parseArk(SkillAppealRequestSchema, { version: "1.0.0" }, "Skill appeal payload"),
       ),
-      packageAppealWrongTypes: outcome(() =>
-        parseArk(
-          PackageAppealRequestSchema,
-          { version: 1, message: null },
-          "Package appeal payload",
-        ),
-      ),
     };
     expect(results).toMatchInlineSnapshot(`
       {
-        "packageAppealWrongTypes": {
-          "message": "Package appeal payload: message: a string; version: a string",
-          "ok": false,
-        },
         "skillAppealMissingMessage": {
           "message": "Skill appeal payload: message: invalid value",
           "ok": false,
@@ -810,12 +802,33 @@ describe("other API request bodies", () => {
           "message": "Install telemetry payload: invalid value",
           "ok": false,
         },
-        "telemetryUnknownEvent": {
-          "message": "Install telemetry payload: roots: invalid value",
-          "ok": false,
-        },
       }
     `);
+  });
+
+  it("names every problem when several fail, in traversal order", () => {
+    const result = outcome(() =>
+      parseArk(PackageAppealRequestSchema, { version: 1, message: null }, "Package appeal payload"),
+    );
+    // arktype 2 named these in key order (message, version); arktype 3 names them in
+    // declaration order (version, message). Accepted: see the spec.
+    expect(
+      result.ok ? [] : result.message.slice("Package appeal payload: ".length).split("; ").sort(),
+    ).toEqual(["message: a string", "version: a string"]);
+  });
+
+  it("reports an install telemetry event that matches no shape at the payload root", () => {
+    const result = outcome(() =>
+      parseArk(
+        CliTelemetryInstallRequestSchema,
+        { event: "uninstall", slug: "x" },
+        "Install telemetry payload",
+      ),
+    );
+    // Accepted difference: arktype 2 reported this union miss at `roots` ("roots: invalid
+    // value"), arktype 3 at the payload itself. Rejected either way; the CLI ignores
+    // telemetry failures, so no publisher sees this text.
+    expect(result).toEqual({ ok: false, message: "Install telemetry payload: invalid value" });
   });
 });
 
@@ -887,6 +900,8 @@ describe("error formatting", () => {
     );
   });
 
+  // Accepted difference: arktype 3 words length bounds with their unit ("at most 8 items";
+  // arktype 2: "at most length 8"). Only admin and scanner payloads have length bounds.
   it("keeps the admin-visible bound messages", () => {
     const parse = (body: unknown) =>
       outcome(() => parseArk(FeaturedEditorialSaveSchema, body, "Featured editorial"));
@@ -913,7 +928,7 @@ describe("error formatting", () => {
           "ok": false,
         },
         "tooManyItems": {
-          "message": "Featured editorial: items: at most length 8",
+          "message": "Featured editorial: items: at most 8 items",
           "ok": false,
         },
         "undeclaredKey": {

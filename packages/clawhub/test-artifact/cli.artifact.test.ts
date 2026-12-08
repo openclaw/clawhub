@@ -316,6 +316,7 @@ describe("built CLI artifact", () => {
 
     const modules = [
       "ark",
+      "arkConfig",
       "openclawContract",
       "packageShared",
       "packageUploadLimits",

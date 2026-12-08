@@ -30,6 +30,7 @@ into `docs/` and leave only the design record here.
 - `ci.md`: PR check and production deploy audit-tag policy.
 - `rate-limiting.md`: HTTP quota buckets, batching, switches, and truthful rate-limit headers.
 - `http-error-semantics.md`: publish-path 4xx/503 mapping for transient Convex failures and the CLI retry contract.
+- `arktype-validation-contract.md`: what arktype-backed validation promises publishers, the global arktype config, and the arktype 3 upgrade record.
 - `manual-testing.md`: maintainer CLI smoke checklist.
 - `dev-worktrees.md`: disposable Worktrunk/Codex worktree lifecycle contract.
 - `dev-seeding.md`: local development fixture seeding ownership rules.

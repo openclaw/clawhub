@@ -1,3 +1,4 @@
+import "./arkConfig.js";
 import { type inferred, type } from "arktype";
 import {
   ApiV1SkillBulkRescanStatusResponseSchema,

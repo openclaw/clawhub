@@ -12,6 +12,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./arkConfig": {
+      "types": "./dist/arkConfig.d.ts",
+      "default": "./dist/arkConfig.js"
+    },
     "./licenseConstants": {
       "types": "./dist/licenseConstants.d.ts",
       "default": "./dist/licenseConstants.js"

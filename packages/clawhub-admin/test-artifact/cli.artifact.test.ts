@@ -59,6 +59,7 @@ describe("packed admin CLI", () => {
       "clawhub/src/schema/index",
       ...[
         "ark",
+        "arkConfig",
         "openclawContract",
         "packageShared",
         "packageUploadLimits",
