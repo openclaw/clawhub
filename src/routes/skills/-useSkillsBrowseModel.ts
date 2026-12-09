@@ -484,7 +484,6 @@ export function useSkillsBrowseModel({
               return {
                 ...prev,
                 q: trimmed ? next : undefined,
-                ...(enteringSearch ? { category: undefined, topic: undefined } : null),
                 ...(enteringSearch && parseSort(prev.sort) === "recommended"
                   ? { sort: undefined, dir: undefined }
                   : null),
