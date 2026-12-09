@@ -358,7 +358,7 @@ export function Settings() {
   );
 
   useEffect(() => {
-    if (requestedOwnerHandle) setSelectedOrgHandle(requestedOwnerHandle);
+    if (requestedOwnerHandle) setSelectedOrgHandle((current) => current || requestedOwnerHandle);
   }, [requestedOwnerHandle]);
 
   useEffect(() => {
