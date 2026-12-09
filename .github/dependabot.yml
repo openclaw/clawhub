@@ -18,6 +18,13 @@ updates:
       - dependency-name: "undici"
         update-types:
           - "version-update:semver-major"
+      # @convex-dev/auth v2 is a rewrite, not an upgrade: it would sign every
+      # user out and orphan existing accounts (see specs/auth-identity.md).
+      # Keep v1 minor/patch releases flowing. Remove this rule only once a
+      # reviewed, staged v2 migration plan exists.
+      - dependency-name: "@convex-dev/auth"
+        update-types:
+          - "version-update:semver-major"
     groups:
       plugin-inspector:
         patterns:
