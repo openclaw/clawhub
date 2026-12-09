@@ -240,6 +240,7 @@ export function Settings() {
   const [sourceToDelete, setSourceToDelete] = useState<GitHubSkillSource | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleteOrgDialogOpen, setDeleteOrgDialogOpen] = useState(false);
+  const [isDeletingOrg, setIsDeletingOrg] = useState(false);
   const [createOrgDialogOpen, setCreateOrgDialogOpen] = useState(false);
   const [revokeTokenId, setRevokeTokenId] = useState<Id<"apiTokens"> | null>(null);
   const [isRevokingToken, setIsRevokingToken] = useState(false);
@@ -360,6 +361,11 @@ export function Settings() {
   useEffect(() => {
     if (requestedOwnerHandle) setSelectedOrgHandle((current) => current || requestedOwnerHandle);
   }, [requestedOwnerHandle]);
+
+  useEffect(() => {
+    // A membership update must not retarget an open deletion confirmation.
+    setDeleteOrgDialogOpen(false);
+  }, [selectedOrg?.publisher._id]);
 
   useEffect(() => {
     if (requestedRepo) setGithubRepo(requestedRepo);
@@ -587,13 +593,20 @@ export function Settings() {
   }
 
   async function onDeleteOrg() {
-    if (!selectedOrg) return;
+    if (!selectedOrg || isDeletingOrg) return;
     const deletingHandle = selectedOrg.publisher.handle;
-    await deleteOrg({ publisherId: selectedOrg.publisher._id });
-    setDeleteOrgDialogOpen(false);
-    const nextOrg = orgs.find((entry) => entry.publisher.handle !== deletingHandle);
-    setSelectedOrgHandle(nextOrg?.publisher.handle ?? "");
-    toast.success(`Deleted @${deletingHandle}`);
+    setIsDeletingOrg(true);
+    try {
+      await deleteOrg({ publisherId: selectedOrg.publisher._id });
+      setDeleteOrgDialogOpen(false);
+      const nextOrg = orgs.find((entry) => entry.publisher.handle !== deletingHandle);
+      setSelectedOrgHandle(nextOrg?.publisher.handle ?? "");
+      toast.success(`Deleted @${deletingHandle}`);
+    } catch (error) {
+      toast.error(getUserFacingConvexError(error, "Organization could not be deleted. Try again."));
+    } finally {
+      setIsDeletingOrg(false);
+    }
   }
 
   async function onCreateInvite() {
@@ -1507,7 +1520,9 @@ export function Settings() {
                               </div>
                               <Dialog
                                 open={deleteOrgDialogOpen}
-                                onOpenChange={setDeleteOrgDialogOpen}
+                                onOpenChange={(open) => {
+                                  if (!isDeletingOrg) setDeleteOrgDialogOpen(open);
+                                }}
                               >
                                 <DialogTrigger asChild>
                                   <Button variant="destructive" type="button" className="sm:w-auto">
@@ -1515,7 +1530,7 @@ export function Settings() {
                                     Delete organization
                                   </Button>
                                 </DialogTrigger>
-                                <DialogContent>
+                                <DialogContent showCloseButton={!isDeletingOrg}>
                                   <DialogHeader>
                                     <DialogTitle>Delete organization</DialogTitle>
                                     <DialogDescription>
@@ -1530,16 +1545,20 @@ export function Settings() {
                                   <DialogFooter>
                                     <Button
                                       variant="ghost"
+                                      disabled={isDeletingOrg}
                                       onClick={() => setDeleteOrgDialogOpen(false)}
                                     >
                                       Cancel
                                     </Button>
                                     <Button
                                       variant="destructive"
-                                      disabled={deletionInventory === undefined}
+                                      disabled={deletionInventory === undefined || isDeletingOrg}
+                                      loading={isDeletingOrg}
                                       onClick={() => void onDeleteOrg()}
                                     >
-                                      Permanently delete organization
+                                      {isDeletingOrg
+                                        ? "Deleting..."
+                                        : "Permanently delete organization"}
                                     </Button>
                                   </DialogFooter>
                                 </DialogContent>
