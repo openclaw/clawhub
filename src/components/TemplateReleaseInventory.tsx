@@ -63,6 +63,9 @@ export function TemplatePersonality({ markdown }: { markdown: string }) {
           className="template-catalog-well-body"
           data-expanded={expanded}
           data-overflowing={overflowing}
+          onFocusCapture={() => {
+            if (overflowing) setExpanded(true);
+          }}
         >
           <MarkdownPreview className="template-catalog-document">{markdown}</MarkdownPreview>
         </div>
