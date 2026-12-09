@@ -997,7 +997,7 @@ Plugin-only search across code-plugin and bundle-plugin packages.
 
 Query params:
 
-- `q` (optional): query string. Omitting it returns empty `results` and `connections`.
+- `q` (required): query string
 - `limit` (optional): integer (1-100)
 - `isOfficial` (optional): `true` or `false`
 - `category` (optional): plugin category filter. Use the 22 active values from
@@ -1010,14 +1010,7 @@ Notes:
   accepted.
 - Category filtering is a real API filter backed by plugin category digest
   rows, not a search-query rewrite.
-- `results` contains matching plugins in relevance order and does not paginate.
-- `connections` is separate from plugin results and their filters. An exact app name or
-  reviewed alias (for example, `gmail` or `gcal`), ignoring request words like `install`
-  and `plugin`, can return one app (`slug`, `name`, optional HTTPS `iconUrl`) and its
-  official `connectors` (`id`, `name`, `packageName`, vendor-specific `appId`).
-  An official plugin match does not hide the app connection.
-- `connectionsIncomplete: true` means a catalog or connector package lookup failed or
-  timed out; an empty `connections` array is then **not** evidence of no connection.
+- Results are returned in relevance order and do not currently paginate.
 - Browser UI sort controls for plugin search reorder the loaded relevance results,
   matching the current `/skills` browse behavior.
 
