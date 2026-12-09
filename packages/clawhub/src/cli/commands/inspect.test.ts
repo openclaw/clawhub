@@ -751,7 +751,7 @@ describe("cmdVerifySkill", () => {
       schema: "clawhub.skill.verify.v1",
       ok: false,
       decision: "fail",
-      reasons: ["card.missing", "security.status_not_clean"],
+      reasons: ["security.status_not_clean"],
       slug: "demo",
       displayName: "Demo",
       pageUrl: "https://clawhub.ai/acme/skills/demo",
@@ -774,6 +774,43 @@ describe("cmdVerifySkill", () => {
 
     expect(JSON.parse(String(mockLog.mock.calls[0]?.[0]))).toEqual(payload);
     expect(process.exitCode).toBe(1);
+  });
+
+  it("exits zero for a clean release that has no Skill Card", async () => {
+    const payload = {
+      schema: "clawhub.skill.verify.v1",
+      ok: true,
+      decision: "pass",
+      reasons: [],
+      slug: "demo",
+      displayName: "Demo",
+      pageUrl: "https://clawhub.ai/acme/skills/demo",
+      publisherHandle: "acme",
+      publisherDisplayName: "Acme",
+      publisherProfileUrl: "https://clawhub.ai/acme",
+      version: "1.2.3",
+      resolvedFrom: "version",
+      tag: null,
+      createdAt: 12,
+      card: {
+        available: false,
+        path: "skill-card.md",
+        url: "https://clawhub.ai/api/v1/skills/demo/card?ownerHandle=acme&version=1.2.3",
+        sha256: null,
+        size: null,
+        contentType: null,
+      },
+      artifact: { sourceFingerprint: "source-fingerprint", bundleFingerprints: [], files: [] },
+      provenance: { source: "unavailable" },
+      security: { status: "clean", passed: true },
+      signature: { status: "unsigned" },
+    };
+    httpMocks.apiRequest.mockResolvedValueOnce(payload);
+
+    await cmdVerifySkill(makeGlobalOpts(), "@acme/demo", { version: "1.2.3" });
+
+    expect(JSON.parse(String(mockLog.mock.calls[0]?.[0]))).toEqual(payload);
+    expect(process.exitCode).toBeUndefined();
   });
 
   it("prints the generated skill card when --card is set", async () => {

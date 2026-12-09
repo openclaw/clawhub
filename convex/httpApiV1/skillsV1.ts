@@ -860,24 +860,6 @@ function buildCardUrl(
   return cardUrl.toString();
 }
 
-function buildVerifyReasons(args: {
-  cardAvailable: boolean;
-  isMalwareBlocked: boolean;
-  securityPassed: boolean;
-  securityStatus: NormalizedSecurityStatus;
-}) {
-  const reasons: string[] = [];
-  if (!args.cardAvailable && !args.isMalwareBlocked) reasons.push("card.missing");
-  reasons.push(
-    ...buildSecurityVerdictReasons({
-      isMalwareBlocked: args.isMalwareBlocked,
-      securityPassed: args.securityPassed,
-      securityStatus: args.securityStatus,
-    }),
-  );
-  return [...new Set(reasons)];
-}
-
 function buildSecurityVerdictReasons(args: {
   isMalwareBlocked: boolean;
   securityPassed: boolean;
@@ -2400,8 +2382,10 @@ export async function skillsGetRouterV1Handler(ctx: ActionCtx, request: Request)
       ? null
       : await selectGeneratedSkillCardFile(version.files, bundleFingerprints);
     const security = buildVerifySecurity(version);
-    const reasons = buildVerifyReasons({
-      cardAvailable: Boolean(generatedCardFile),
+    // Skill Card availability is reported in `card` but never decides verification:
+    // automatic card generation is retired, so requiring one could never be
+    // satisfied for new releases (#5124).
+    const reasons = buildSecurityVerdictReasons({
       isMalwareBlocked,
       securityPassed: security.passed,
       securityStatus: security.status,
