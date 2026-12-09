@@ -317,7 +317,9 @@ function PublisherProfileMemberMenuRow({
     <DropdownMenuItem asChild>
       <Link
         to="/user/$handle"
-        params={{ handle: entry.user.handle ?? publisherHandle }}
+        params={{
+          handle: entry.user.personalPublisherHandle ?? entry.user.handle ?? publisherHandle,
+        }}
         className="publisher-profile-member-menu-row"
       >
         <MarketplaceIcon kind="user" label={name} imageUrl={entry.user.image} size="xs" />
