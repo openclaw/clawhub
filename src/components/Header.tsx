@@ -509,6 +509,11 @@ export default function Header() {
       setMobileSearchOpen(false);
       return;
     }
+    // Leave composition keys to the IME, but prevent Enter from submitting the form.
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
+      if (event.key === "Enter") event.preventDefault();
+      return;
+    }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Enter") {
       return;
     }
