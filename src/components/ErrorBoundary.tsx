@@ -7,6 +7,7 @@ import { Button } from "./ui/button";
 interface ErrorBoundaryProps {
   children: ReactNode;
   fallback?: ReactNode;
+  onRetry?: () => Promise<void>;
   /** When this value changes the boundary resets, clearing any caught error. */
   resetKey?: string;
 }
@@ -51,7 +52,10 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       return (
         <ErrorFallback
           error={this.state.error}
-          onRetry={() => this.setState({ hasError: false, error: null })}
+          onRetry={async () => {
+            await this.props.onRetry?.();
+            this.setState({ hasError: false, error: null });
+          }}
         />
       );
     }

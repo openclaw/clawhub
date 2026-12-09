@@ -3,8 +3,8 @@ import {
   HeadContent,
   redirect,
   Scripts,
-  useLocation,
   useRouter,
+  useRouterState,
 } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { Toaster } from "sonner";
@@ -227,8 +227,15 @@ function RootDocument({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Resets the error boundary whenever the route pathname changes. */
+/** Wait for the new route to commit so a reset cannot recatch the old route's error. */
 function RouteErrorBoundary({ children }: { children: React.ReactNode }) {
-  const location = useLocation();
-  return <ErrorBoundary resetKey={location.pathname}>{children}</ErrorBoundary>;
+  const pathname = useRouterState({
+    select: (state) => state.resolvedLocation?.pathname ?? state.location.pathname,
+  });
+  const router = useRouter();
+  return (
+    <ErrorBoundary resetKey={pathname} onRetry={() => router.invalidate()}>
+      {children}
+    </ErrorBoundary>
+  );
 }
