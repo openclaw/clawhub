@@ -54,6 +54,21 @@ function copyOgAssetsPlugin(): Plugin {
 
 const config = defineConfig({
   define: analyticsReleaseDefine,
+  environments: {
+    client: {
+      build: {
+        rolldownOptions: {
+          output: {
+            // Deployment metadata hashes this specific browser module. Keep its chunk
+            // name stable rather than relying on the bundler's automatic chunk names.
+            codeSplitting: {
+              groups: [{ name: "runtimeEnv", test: /\/src\/lib\/runtimeEnv\.ts$/ }],
+            },
+          },
+        },
+      },
+    },
+  },
   resolve: {
     dedupe: ["convex", "@convex-dev/auth", "react", "react-dom"],
     alias: {
