@@ -17,7 +17,7 @@
         "@monaco-editor/react": "4.7.0",
         "@openclaw/carapace": "git+https://github.com/openclaw/carapace.git#v0.6.1",
         "@openclaw/krillswitch-react": "0.0.2",
-        "@openclaw/plugin-inspector": "0.4.6",
+        "@openclaw/plugin-inspector": "0.5.0",
         "@radix-ui/react-avatar": "1.3.2",
         "@radix-ui/react-dialog": "1.3.2",
         "@radix-ui/react-dropdown-menu": "2.2.2",
@@ -120,7 +120,7 @@
       },
       "dependencies": {
         "@clack/prompts": "1.9.0",
-        "@openclaw/plugin-inspector": "0.4.6",
+        "@openclaw/plugin-inspector": "0.5.0",
         "arktype": "3.0.4",
         "commander": "15.1.0",
         "croner": "11.0.1",
@@ -456,7 +456,7 @@
 
     "@openclaw/krillswitch-react": ["@openclaw/krillswitch-react@0.0.2", "", { "dependencies": { "@openclaw/krillswitch-core": "0.0.2" }, "peerDependencies": { "react": "^18.0.0 || ^19.0.0" } }, "sha512-Tb7LgnZ6uXDAxzv/EKs3uli/6bRTmvj/gUjZzBIwcaNVSmt8/UHS8kt1VpkOW8q5ZeGrZ53NMn4krTmCZfmi1w=="],
 
-    "@openclaw/plugin-inspector": ["@openclaw/plugin-inspector@0.4.6", "", { "dependencies": { "acorn": "^8.19.0", "eslint-scope": "^9.1.2", "semver": "^7.8.5", "tar": "^7.5.22", "typescript": "^6.0.3" }, "bin": { "plugin-inspector": "src/cli.js" } }, "sha512-MYCKcH7+yRydxcZj9nNnb61V/TMmktql9NEz9B9Oh+5LPNnfPJNj2dA3QsHSYJE8C2FZLhs94CjD34JDjOeEew=="],
+    "@openclaw/plugin-inspector": ["@openclaw/plugin-inspector@0.5.0", "", { "dependencies": { "acorn": "^8.19.0", "eslint-scope": "^9.1.2", "semver": "^7.8.6", "tar": "^8.1.2", "typescript": "^6.0.3" }, "bin": { "plugin-inspector": "src/cli.js" } }, "sha512-IGg4kaR1qQnVSbLd1C2phVtOLpLXorcemhTHuPbQdpgRu1WLU4C5syYFlsbbSL70dCzD65UxYlPjsix7Mxugag=="],
 
     "@oslojs/asn1": ["@oslojs/asn1@1.0.0", "", { "dependencies": { "@oslojs/binary": "1.0.0" } }, "sha512-zw/wn0sj0j0QKbIXfIlnEcTviaCzYOY3V5rAyjR6YtOByFtJiT574+8p9Wlach0lZH9fddD4yb9laEAIl4vXQA=="],
 
@@ -2085,6 +2085,8 @@
     "@jridgewell/gen-mapping/@jridgewell/sourcemap-codec": ["@jridgewell/sourcemap-codec@1.5.5", "", {}, "sha512-cYQ9310grqxueWbl+WuIUIaiUaDcj7WOq5fVhEljNVgRfOUhY9fy2zTvfoqWsnebh8Sl70VScFbICvJnLKB0Og=="],
 
     "@jridgewell/trace-mapping/@jridgewell/sourcemap-codec": ["@jridgewell/sourcemap-codec@1.5.5", "", {}, "sha512-cYQ9310grqxueWbl+WuIUIaiUaDcj7WOq5fVhEljNVgRfOUhY9fy2zTvfoqWsnebh8Sl70VScFbICvJnLKB0Og=="],
+
+    "@openclaw/plugin-inspector/tar": ["tar@8.1.5", "", {}, "sha512-59kJNNa8gqGzB/R+qFijxZx6HY0ItDoEutkEG9BY00b4vbJ9F3QdP4jLg9LkP6sG0fPSBL9wVSCrEhFRHEbjaA=="],
 
     "@react-email/components/@react-email/render": ["@react-email/render@2.0.6", "", { "dependencies": { "html-to-text": "^9.0.5", "prettier": "^3.5.3" }, "peerDependencies": { "react": "^18.0 || ^19.0 || ^19.0.0-rc", "react-dom": "^18.0 || ^19.0 || ^19.0.0-rc" } }, "sha512-xOzaYkH3jLZKqN5MqrTXYnmqBYUnZSVbkxdb5PGGmDcK6sKDVMliaDiSwfXajRC9JtSHTcGc2tmGLHWuCgVpog=="],
 
