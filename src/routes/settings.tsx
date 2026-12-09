@@ -1,5 +1,5 @@
 import { useAuthActions } from "@convex-dev/auth/react";
-import { Link, createFileRoute, useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, createFileRoute, useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
 import { useAction, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import {
@@ -308,6 +308,11 @@ export function Settings() {
       linkedGitHubHandleNeedsRefresh ||
       selectedOrgImageFile !== null
     : false;
+  const orgDraftBlocker = useBlocker({
+    shouldBlockFn: ({ next }) => hasOrgProfileChanges && next.pathname !== "/settings",
+    enableBeforeUnload: hasOrgProfileChanges,
+    withResolver: true,
+  });
   const hasProfileChanges = me
     ? displayName !== (me.displayName ?? "") || bio !== (me.bio ?? "")
     : false;
@@ -810,6 +815,34 @@ export function Settings() {
 
   return (
     <main className="border-b border-[color:var(--line)] bg-[color:var(--bg)]">
+      <Dialog
+        open={orgDraftBlocker.status === "blocked"}
+        onOpenChange={(open) => {
+          if (!open) orgDraftBlocker.reset?.();
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Discard unsaved organization changes?</DialogTitle>
+            <DialogDescription>
+              Leaving settings will discard your changes to @{selectedOrg?.publisher.handle}. Your
+              saved organization profile will not change.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => orgDraftBlocker.reset?.()}>
+              Keep editing
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={isUploadingOrgImage}
+              onClick={() => orgDraftBlocker.proceed?.()}
+            >
+              Discard changes
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <div
         className="mx-auto flex w-full flex-col gap-6 px-4 py-8 sm:px-6 sm:py-10 lg:px-6"
         style={
