@@ -1,5 +1,7 @@
 import type { PluginManifestSummary } from "clawhub-schema";
 import { Fragment, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { defaultUrlTransform } from "react-markdown";
+import { resolvePackageReadmeHref } from "../lib/skillReadmeLinks";
 import { CatalogPreviewContent } from "./CatalogPreviewContent";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { PluginSkillPreview } from "./PluginSkillPreview";
@@ -257,7 +259,17 @@ function McpRow({ server }: { server: McpServer }) {
   );
 }
 
-function ReadmeWell({ readme, assetBaseUrl }: { readme: string; assetBaseUrl?: string }) {
+function ReadmeWell({
+  readme,
+  assetBaseUrl,
+  packageName,
+  version,
+}: {
+  readme: string;
+  assetBaseUrl?: string;
+  packageName: string;
+  version: string | null;
+}) {
   const id = useId();
   const body = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -290,7 +302,15 @@ function ReadmeWell({ readme, assetBaseUrl }: { readme: string; assetBaseUrl?: s
       <div className="catalog-readme-well" data-clamped={!expanded && overflows}>
         <div className="catalog-readme-body" id={id} ref={body} data-analytics-public-detail="">
           <article>
-            <MarkdownPreview className="catalog-markdown" assetBaseUrl={assetBaseUrl}>
+            <MarkdownPreview
+              className="catalog-markdown"
+              assetBaseUrl={assetBaseUrl}
+              urlTransform={(url, key) =>
+                key === "href" && version
+                  ? resolvePackageReadmeHref(url, packageName, version)
+                  : defaultUrlTransform(url)
+              }
+            >
               {readme}
             </MarkdownPreview>
           </article>
@@ -374,6 +394,8 @@ export function PluginCatalogOverview({
         <ReadmeWell
           key={JSON.stringify([packageName, version])}
           readme={readme}
+          packageName={packageName}
+          version={version}
           assetBaseUrl={readmeAssetBaseUrl}
         />
       ) : null}
