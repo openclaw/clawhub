@@ -765,6 +765,7 @@ export function Settings() {
             <Field label="Handle" htmlFor={`settings-org-handle${idSuffix}`}>
               <Input
                 id={`settings-org-handle${idSuffix}`}
+                disabled={isCreatingOrg}
                 value={orgHandle}
                 onChange={(event) => {
                   setOrgHandle(event.target.value);
@@ -776,6 +777,7 @@ export function Settings() {
             <Field label="Display name" htmlFor={`settings-org-display-name${idSuffix}`}>
               <Input
                 id={`settings-org-display-name${idSuffix}`}
+                disabled={isCreatingOrg}
                 value={orgDisplayName}
                 onChange={(event) => {
                   setOrgDisplayName(event.target.value);
