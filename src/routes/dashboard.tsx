@@ -269,32 +269,12 @@ export function Dashboard() {
               }
             >
               {catalogItems.length > 0 ? (
-                <>
-                  <DashboardCatalogView
-                    items={catalogItems}
-                    view={view}
-                    ownerHandle={ownerHandle}
-                    canManage={canManage}
-                  />
-                  {showLoadMore ? (
-                    <div className="dashboard-footer-row">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => loadMore(50)}
-                      >
-                        Load more
-                      </Button>
-                    </div>
-                  ) : null}
-                  {skillsStatus === "LoadingMore" ? (
-                    <div className="dashboard-footer-row flex items-center justify-center gap-2 text-sm text-muted-foreground">
-                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                      <span>Loading more…</span>
-                    </div>
-                  ) : null}
-                </>
+                <DashboardCatalogView
+                  items={catalogItems}
+                  view={view}
+                  ownerHandle={ownerHandle}
+                  canManage={canManage}
+                />
               ) : (
                 <CatalogEmpty
                   hasQuery={hasQuery}
@@ -304,6 +284,19 @@ export function Dashboard() {
                   attentionCount={attentionItems.length}
                 />
               )}
+              {showLoadMore ? (
+                <div className="dashboard-footer-row">
+                  <Button type="button" variant="outline" size="sm" onClick={() => loadMore(50)}>
+                    Load more
+                  </Button>
+                </div>
+              ) : null}
+              {skillsStatus === "LoadingMore" ? (
+                <div className="dashboard-footer-row flex items-center justify-center gap-2 text-sm text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  <span>Loading more…</span>
+                </div>
+              ) : null}
             </DashboardInventorySection>
 
             {showDownloadInsights && downloadMetrics ? (
