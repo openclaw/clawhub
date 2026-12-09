@@ -988,6 +988,7 @@ code {
 
 .mobile-nav-sheet {
   width: min(86vw, 320px);
+  overflow-y: auto;
 }
 
 .mobile-nav-section {
