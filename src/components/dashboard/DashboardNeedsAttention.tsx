@@ -20,6 +20,7 @@ const ATTENTION_STRIP_LIMIT = 5;
 
 type DashboardNeedsAttentionProps = {
   items: DashboardAttentionItem[];
+  ownerHandle?: string;
 };
 
 type DashboardAttentionGroup = {
@@ -70,7 +71,7 @@ function pluginValidateCommand(openClawVersion?: string) {
     : PLUGIN_VALIDATE_CLI;
 }
 
-export function DashboardNeedsAttention({ items }: DashboardNeedsAttentionProps) {
+export function DashboardNeedsAttention({ items, ownerHandle }: DashboardNeedsAttentionProps) {
   const [selectedGroup, setSelectedGroup] = useState<DashboardAttentionGroup | null>(null);
   const reviewScrollRef = useRef<HTMLDivElement>(null);
   const [reviewScrollEdges, setReviewScrollEdges] = useState({ top: false, bottom: false });
@@ -134,7 +135,7 @@ export function DashboardNeedsAttention({ items }: DashboardNeedsAttentionProps)
           {groups.length > ATTENTION_STRIP_LIMIT ? (
             <Link
               to="/dashboard"
-              search={{ kind: "attention" }}
+              search={{ ownerHandle, kind: "attention" }}
               className="dashboard-attention-view-all"
             >
               View all ({groups.length})
