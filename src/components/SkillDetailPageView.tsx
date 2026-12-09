@@ -129,6 +129,7 @@ export type SkillDetailPageViewProps = {
   isAuthenticated: boolean;
   isStaff: boolean;
   isStarred: boolean | undefined;
+  isStarPending?: boolean;
   onToggleStar: () => void;
   onOpenReport: () => void;
   onRequireSignIn: () => void;
@@ -185,6 +186,7 @@ export function SkillDetailPageView({
   isAuthenticated,
   isStaff,
   isStarred,
+  isStarPending = false,
   onToggleStar,
   onOpenReport,
   onRequireSignIn,
@@ -292,6 +294,8 @@ export function SkillDetailPageView({
         type="button"
         className="skill-sidebar-action-link skill-sidebar-star-action"
         onClick={isAuthenticated ? onToggleStar : onRequireSignIn}
+        disabled={isStarPending}
+        aria-busy={isStarPending}
         aria-pressed={Boolean(isAuthenticated && isStarred)}
         aria-label={isStarred ? "Unbookmark skill" : "Bookmark skill"}
       >
@@ -300,7 +304,7 @@ export function SkillDetailPageView({
           aria-hidden="true"
           fill={isAuthenticated && isStarred ? "currentColor" : "none"}
         />
-        {isAuthenticated && isStarred ? "Unbookmark" : "Bookmark"}
+        {isStarPending ? "Updating…" : isAuthenticated && isStarred ? "Unbookmark" : "Bookmark"}
         <span className="skill-action-count">{formatCompactStat(skill.stats.stars)}</span>
       </button>
     </SignedInActionTooltip>
