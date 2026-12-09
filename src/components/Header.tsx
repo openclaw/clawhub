@@ -381,7 +381,13 @@ export default function Header() {
       }
 
       event.preventDefault();
-      navSearchInputRef.current?.focus();
+      // Use the rendered control so the shortcut follows the responsive layout.
+      if (mobileSearchTriggerRef.current?.getClientRects().length) {
+        setMobileSearchOpen(true);
+        mobileSearchInputRef.current?.focus();
+      } else {
+        navSearchInputRef.current?.focus();
+      }
       setTypeaheadOpen(true);
     };
 
