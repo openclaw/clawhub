@@ -40,6 +40,8 @@ When a publisher has at least one plugin, Plugins is the first tab and opens by 
 
 The website shows the Templates tab only when the profile response carries `templates`. A website build that is newer than the deployed backend therefore keeps the previous two tabs and never sends the `template` kind to a backend that would reject it.
 
+Topic filters apply to loaded profile rows, not a complete catalog. Keep Load more available while the paginated query has more rows, including with a topic selected. Changing sort restarts pagination and resets the topic to All so a topic absent from the new first page cannot leave the catalog blank. Full display manifests remain separate from paginated lists.
+
 ## Membership-only UI reads
 
 The dashboard, Add page, skill publishing, skill detail, skill security audit, and publisher profile request `publishers.listMine` with `includePublishedItems: false`. They need publisher identity, membership roles, and counters, not the published inventory. Their existing authentication guards and owner-selection rules stay unchanged.

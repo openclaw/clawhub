@@ -991,21 +991,19 @@ describe("publisher profile helpers", () => {
     expect(groups.map((group) => group.title)).toEqual(["Prompt", "Uncategorized"]);
   });
 
-  it("hides catalog load more when a topic group is selected or the manifest is active", () => {
+  it("keeps catalog load more available unless the manifest is active", () => {
     expect(
       shouldShowPublisherCatalogLoadMore({
         activeStatus: "CanLoadMore",
         catalogSearch: "",
-        selectedCatalogGroup: "current-weather",
         activePublishedDisplay: null,
       }),
-    ).toBe(false);
+    ).toBe(true);
 
     expect(
       shouldShowPublisherCatalogLoadMore({
         activeStatus: "CanLoadMore",
         catalogSearch: "",
-        selectedCatalogGroup: "all",
         activePublishedDisplay: {
           mode: "grouped",
           sourceRepos: [],
@@ -1018,18 +1016,16 @@ describe("publisher profile helpers", () => {
       shouldShowPublisherCatalogLoadMore({
         activeStatus: "CanLoadMore",
         catalogSearch: "weather",
-        selectedCatalogGroup: "all",
         activePublishedDisplay: null,
       }),
     ).toBe(true);
 
     expect(
       shouldShowPublisherCatalogLoadMore({
-        activeStatus: "CanLoadMore",
+        activeStatus: "Exhausted",
         catalogSearch: "",
-        selectedCatalogGroup: "all",
         activePublishedDisplay: null,
       }),
-    ).toBe(true);
+    ).toBe(false);
   });
 });
