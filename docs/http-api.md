@@ -635,7 +635,8 @@ Query params:
 Notes:
 
 - `ownerHandle` is normalized by trimming whitespace, removing leading `@` characters, and lowercasing.
-- `ok` is `true` only when the selected version has a generated Skill Card, is not malware-blocked by moderation, and ClawScan verification is clean.
+- `ok` is `true` when the selected version is not malware-blocked by moderation and ClawScan verification is clean.
+- A missing Skill Card does not affect `ok`, `decision`, or `reasons`. Automatic card generation is retired, so most releases have no card. `card.available` still reports whether a generated card matching this release exists, and `card.url` serves it when it does. Servers before this change reported `card.missing` as a failing reason; clients can ignore that reason.
 - Skill identity, publisher identity, and selected version metadata are top-level envelope fields (`slug`, `displayName`, `publisherHandle`, `version`, `resolvedFrom`, `tag`, `createdAt`) so shell automation can read them without unpacking nested wrappers.
 - `security` is the top-level ClawScan/security verdict. Automation should key off `ok`, `decision`, `reasons`, and `security.status`.
 - `security.scannerReports.aig` contains the complete upstream A.I.G SARIF JSON, and `security.scannerReports.skillspector` contains the complete upstream SkillSpector JSON, including completeness, limitations, findings, and scanner-specific metadata. These reports are supporting evidence; they do not override the ClawScan verdict or verification exit codes.

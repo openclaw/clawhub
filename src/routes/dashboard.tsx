@@ -72,7 +72,6 @@ export function Dashboard() {
     api.publishers.listMine,
     me ? { includePublishedItems: false } : "skip",
   ) as DashboardPublisherEntry[] | undefined;
-  const [selectedPublisherId, setSelectedPublisherId] = useState<string>("");
   const [loadTimedOut, setLoadTimedOut] = useState(false);
 
   const patchSearch = (patch: Partial<DashboardSearchState>) => {
@@ -87,11 +86,15 @@ export function Dashboard() {
     publishers?.find((entry) => entry.publisher?.kind === "user") ??
     publishers?.find((entry) => entry.publisher) ??
     null;
-  const selectedPublisherFromState = selectedPublisherId
-    ? (publishers?.find((entry) => entry.publisher?._id === selectedPublisherId) ?? null)
+  const selectedPublisherFromState = search.ownerHandle
+    ? (publishers?.find((entry) => entry.publisher?.handle === search.ownerHandle) ?? null)
     : null;
   const selectedPublisher = selectedPublisherFromState ?? defaultPublisher ?? null;
   const activePublisherId = selectedPublisher?.publisher?._id ?? "";
+  const selectPublisher = (publisherId: string) => {
+    const publisher = publishers?.find((entry) => entry.publisher?._id === publisherId)?.publisher;
+    if (publisher) patchSearch({ ownerHandle: publisher.handle });
+  };
   const canManage = selectedPublisher?.role !== "publisher";
 
   const skillsQueryArgs =
@@ -208,7 +211,7 @@ export function Dashboard() {
         <DashboardPublisherSelect
           publishers={resolvedPublishers}
           value={activePublisherId}
-          onValueChange={setSelectedPublisherId}
+          onValueChange={selectPublisher}
         />
       </div>
     ) : null;
@@ -235,7 +238,7 @@ export function Dashboard() {
         <DashboardHeader
           publishers={resolvedPublishers}
           activePublisherId={activePublisherId}
-          onPublisherChange={setSelectedPublisherId}
+          onPublisherChange={selectPublisher}
           ownerHandle={ownerHandle}
         />
 
@@ -243,7 +246,9 @@ export function Dashboard() {
           <div className="dashboard-workspace-main">
             <DashboardImportBanner ownerHandle={ownerHandle} />
 
-            {showAttentionStrip ? <DashboardNeedsAttention items={attentionItems} /> : null}
+            {showAttentionStrip ? (
+              <DashboardNeedsAttention items={attentionItems} ownerHandle={ownerHandle} />
+            ) : null}
 
             <DashboardInventorySection
               count={catalogItems.length}
@@ -378,7 +383,7 @@ function CatalogEmpty({
         </p>
         {attentionCount === 0 ? (
           <Button asChild size="sm" className="mt-4" variant="outline">
-            <Link to="/dashboard" search={dashboardSearchParams({ kind: "all" })}>
+            <Link to="/dashboard" search={dashboardSearchParams({ ownerHandle, kind: "all" })}>
               View all items
             </Link>
           </Button>

@@ -7535,7 +7535,159 @@ describe("httpApiV1 handlers", () => {
     expect(json.security.scannerReports).toEqual(scannerReports);
   });
 
-  it("does not let publisher-supplied skill-card.md satisfy verification", async () => {
+  it("passes verification for a clean version without a Skill Card", async () => {
+    // Automatic Skill Card generation is retired, so a missing card must not fail
+    // verification on its own (#5124). The envelope still reports card availability.
+    const internalVersion = {
+      _id: "skillVersions:1",
+      skillId: "skills:1",
+      version: "1.0.0",
+      createdAt: 1,
+      changelog: "c",
+      fingerprint: "source-fingerprint",
+      files: [{ path: "SKILL.md", size: 5, storageId: "storage:1", sha256: "source-sha" }],
+      parsed: {},
+      staticScan: {
+        status: "clean",
+        reasonCodes: [],
+        findings: [],
+        summary: "Static scan clean.",
+        checkedAt: 2,
+      },
+      llmAnalysis: {
+        status: "clean",
+        verdict: "clean",
+        summary: "ClawScan clean.",
+        checkedAt: 3,
+      },
+      softDeletedAt: undefined,
+    };
+    const selectedSkill = makeSkillArtifactFixture();
+    const runQuery = vi.fn(async (_query: unknown, args: Record<string, unknown>) => {
+      if (getFunctionName(_query as never) === "skills:getPublicVersionSelectionInternal") {
+        return { status: "available", skill: selectedSkill, version: internalVersion };
+      }
+      if ("slug" in args) {
+        return {
+          skill: selectedSkill,
+          latestVersion: { _id: "skillVersions:1", version: "1.0.0" },
+          owner: { _id: "users:1", handle: "acme", displayName: "Acme" },
+        };
+      }
+      if ("skillVersionId" in args) {
+        return [{ fingerprint: "source-fingerprint", kind: "source", createdAt: 4 }];
+      }
+      return null;
+    });
+
+    const response = await __handlers.skillsGetRouterV1Handler(
+      makeCtx({ runQuery, storage: { get: vi.fn() } }),
+      new Request("https://example.com/api/v1/skills/demo/verify?ownerHandle=acme&version=1.0.0"),
+    );
+
+    expect(response.status).toBe(200);
+    const json = await response.json();
+    expect(json).toMatchObject({
+      schema: "clawhub.skill.verify.v1",
+      ok: true,
+      decision: "pass",
+      reasons: [],
+      version: "1.0.0",
+      resolvedFrom: "version",
+      card: {
+        available: false,
+        path: "skill-card.md",
+        url: "https://example.com/api/v1/skills/demo/card?ownerHandle=acme&version=1.0.0",
+        sha256: null,
+        size: null,
+        contentType: null,
+      },
+      artifact: {
+        sourceFingerprint: "source-fingerprint",
+        bundleFingerprints: [],
+        files: [{ path: "SKILL.md", sha256: "source-sha", size: 5 }],
+      },
+      security: { status: "clean", passed: true },
+    });
+  });
+
+  it.each([
+    {
+      name: "malware-blocked",
+      llmAnalysis: { status: "clean", verdict: "clean", summary: "ClawScan clean." },
+      isMalwareBlocked: true,
+      reasons: ["moderation.malware_blocked"],
+    },
+    {
+      name: "suspicious",
+      llmAnalysis: { status: "completed", verdict: "suspicious", summary: "Review." },
+      isMalwareBlocked: false,
+      reasons: ["security.status_not_clean"],
+    },
+    {
+      name: "pending",
+      llmAnalysis: undefined,
+      isMalwareBlocked: false,
+      reasons: ["security.status_not_clean", "security.pending"],
+    },
+    {
+      name: "errored",
+      llmAnalysis: { status: "error", verdict: undefined, summary: "Scan failed." },
+      isMalwareBlocked: false,
+      reasons: ["security.status_not_clean", "security.error"],
+    },
+  ])(
+    "still fails a $name version without a Skill Card for security reasons only",
+    async ({ llmAnalysis, isMalwareBlocked, reasons }) => {
+      const internalVersion = {
+        _id: "skillVersions:1",
+        skillId: "skills:1",
+        version: "1.0.0",
+        createdAt: 1,
+        changelog: "c",
+        fingerprint: "source-fingerprint",
+        files: [{ path: "SKILL.md", size: 5, storageId: "storage:1", sha256: "source-sha" }],
+        parsed: {},
+        llmAnalysis: llmAnalysis ? { ...llmAnalysis, checkedAt: 3 } : undefined,
+        softDeletedAt: undefined,
+      };
+      const selectedSkill = isMalwareBlocked
+        ? {
+            ...makeSkillArtifactFixture(),
+            moderationVerdict: "malicious",
+            moderationFlags: ["blocked.malware"],
+          }
+        : makeSkillArtifactFixture();
+      const runQuery = vi.fn(async (_query: unknown, args: Record<string, unknown>) => {
+        if (getFunctionName(_query as never) === "skills:getPublicVersionSelectionInternal") {
+          return { status: "available", skill: selectedSkill, version: internalVersion };
+        }
+        if ("slug" in args) {
+          return {
+            skill: selectedSkill,
+            latestVersion: { _id: "skillVersions:1", version: "1.0.0" },
+            owner: null,
+          };
+        }
+        if ("skillVersionId" in args) return [];
+        return null;
+      });
+
+      const response = await __handlers.skillsGetRouterV1Handler(
+        makeCtx({ runQuery, storage: { get: vi.fn() } }),
+        new Request("https://example.com/api/v1/skills/demo/verify"),
+      );
+
+      expect(response.status).toBe(200);
+      const json = await response.json();
+      expect(json.ok).toBe(false);
+      expect(json.decision).toBe("fail");
+      expect(json.reasons).toEqual(reasons);
+      expect(json.card.available).toBe(false);
+    },
+  );
+
+  it("does not present publisher-supplied skill-card.md as the generated card", async () => {
     const internalVersion = {
       _id: "skillVersions:1",
       skillId: "skills:1",
@@ -7591,9 +7743,11 @@ describe("httpApiV1 handlers", () => {
 
     expect(response.status).toBe(200);
     const json = await response.json();
-    expect(json.ok).toBe(false);
-    expect(json.decision).toBe("fail");
-    expect(json.reasons).toEqual(["card.missing"]);
+    // The decision rests on ClawScan, not the card; the untrusted file is still
+    // never reported as an available generated card.
+    expect(json.ok).toBe(true);
+    expect(json.decision).toBe("pass");
+    expect(json.reasons).toEqual([]);
     expect(json.card).toMatchObject({
       available: false,
       path: "skill-card.md",
@@ -7752,7 +7906,7 @@ describe("httpApiV1 handlers", () => {
     });
   });
 
-  it("returns ok false when verification has no card or clean scan result", async () => {
+  it("returns ok false when verification has no card and no clean scan result", async () => {
     const internalVersion = {
       _id: "skillVersions:1",
       skillId: "skills:1",
@@ -7806,7 +7960,7 @@ describe("httpApiV1 handlers", () => {
     const json = await response.json();
     expect(json.ok).toBe(false);
     expect(json.decision).toBe("fail");
-    expect(json.reasons).toEqual(["card.missing", "security.status_not_clean"]);
+    expect(json.reasons).toEqual(["security.status_not_clean"]);
     expect(json.card.available).toBe(false);
     expect(json.security).toMatchObject({ status: "suspicious", passed: false });
   });

@@ -4,6 +4,8 @@
 
 - Skill lookup: an unscoped slug with more than 25 stored rows stays ambiguous instead of resolving to the only skill in the oldest page. An owner-qualified lookup, including admin cleanup of a banned legacy owner, still returns that owner's row.
 
+- Skill verification: stop failing clean releases that have no Skill Card. `clawhub skill verify` and `/api/v1/skills/{slug}/verify` now decide on moderation and ClawScan only, and still report whether a card is available (#5124).
+
 - Package publishing: reject a GitHub source whose owner or repository name decodes into a different repository path. A normal `owner/repo` URL still downloads that repository.
 
 - Profile photos: keep member, profile, and publisher images the same shape when hovered instead of squaring their corners.

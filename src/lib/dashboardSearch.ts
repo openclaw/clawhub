@@ -5,6 +5,7 @@ import type {
 } from "../components/dashboard/types";
 
 export type DashboardSearchState = {
+  ownerHandle?: string;
   kind?: DashboardKindFilter;
   q?: string;
   sort?: DashboardSortKey;
@@ -51,11 +52,15 @@ export function parseDashboardSearch(search: Record<string, unknown>): Dashboard
       : undefined;
   const insight = parseInsightParam(search.insight);
 
-  return { kind, q, sort, view, insight };
+  const ownerHandle =
+    typeof search.ownerHandle === "string" ? search.ownerHandle.trim() || undefined : undefined;
+
+  return { ownerHandle, kind, q, sort, view, insight };
 }
 
 export function dashboardSearchParams(state: DashboardSearchState) {
   return {
+    ownerHandle: state.ownerHandle,
     kind: state.kind && state.kind !== "all" ? state.kind : undefined,
     q: state.q,
     sort: state.sort,
