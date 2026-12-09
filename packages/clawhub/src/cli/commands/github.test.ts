@@ -163,6 +163,44 @@ describe("github publish source helpers", () => {
     }
   });
 
+  it.each([
+    "https://github.com/owner/x%2F..%2F..%2Fother%2Fsecret",
+    "https://github.com/..%2Fvictim/repo",
+    "https://github.com/owner/%2e%2e%2Fvictim",
+  ])("rejects %s instead of selecting another repository", async (input) => {
+    const workdir = await makeTmpDir();
+    const fetchMock = vi.fn<typeof fetch>();
+    const originalFetch = globalThis.fetch;
+    setGlobalFetch(fetchMock);
+    try {
+      await expect(resolveSourceInput(input, { workdir })).rejects.toThrow(/Invalid GitHub/);
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      setGlobalFetch(originalFetch);
+      await rm(workdir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not download a hand-built repository path that leaves the named owner", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    const originalFetch = globalThis.fetch;
+    setGlobalFetch(fetchMock);
+    try {
+      await expect(
+        fetchGitHubSource({
+          kind: "github",
+          owner: "owner",
+          repo: "x/../../other/secret",
+          path: ".",
+          url: "https://github.com/owner/x",
+        }),
+      ).rejects.toThrow("Invalid GitHub repository");
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      setGlobalFetch(originalFetch);
+    }
+  });
+
   it("parses tree URLs whose refs contain slashes", async () => {
     const workdir = await makeTmpDir();
     const restoreFetch = mockGitHubCommitLookup(["feature/new-ui"]);
@@ -192,6 +230,7 @@ describe("github publish source helpers", () => {
     ".",
     "@scope/package",
     "owner/repo/extra",
+    "owner/..",
   ])("treats %s as a local path", async (input) => {
     const workdir = await makeTmpDir();
     try {

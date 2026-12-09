@@ -7,6 +7,7 @@ import { unzipSync } from "fflate";
 import { decodeGitHubPathSegments, isGitHubHost, normalizeGitHubRepo } from "../githubSource.js";
 
 const GITHUB_API = resolveGitHubApi();
+const GITHUB_REPO_NAME = /^[A-Za-z0-9_.-]+$/;
 const ZIP_USER_AGENT = "clawhub/package-publish";
 const GITHUB_RETRY_DELAYS_MS = [250, 500];
 const GITHUB_MAX_RATE_LIMIT_DELAY_MS = 5_000;
@@ -19,6 +20,17 @@ function resolveGitHubApi() {
     throw new Error("CLAWHUB_TEST_GITHUB_API_URL must use loopback HTTP");
   }
   return url.toString().replace(/\/$/, "");
+}
+
+function githubRepoName(value: string, label: "owner" | "repository") {
+  if (!GITHUB_REPO_NAME.test(value) || value === "." || value === "..") {
+    throw new Error(`Invalid GitHub ${label}`);
+  }
+  return value;
+}
+
+function githubRepoApi(owner: string, repo: string) {
+  return `${GITHUB_API}/repos/${encodeURIComponent(githubRepoName(owner, "owner"))}/${encodeURIComponent(githubRepoName(repo, "repository"))}`;
 }
 
 type ResolvedPublishSource =
@@ -178,7 +190,9 @@ function parseGitHubShorthand(
     return null;
   }
   const match = rawRepo.match(/^([a-z0-9_.-]+)\/([a-z0-9_.-]+)$/i);
-  if (!match) return null;
+  if (!match || match[1] === "." || match[1] === ".." || match[2] === "." || match[2] === "..") {
+    return null;
+  }
 
   return {
     kind: "github",
@@ -207,6 +221,8 @@ async function parseGitHubUrl(
   const owner = segments[0] ?? "";
   const repo = (segments[1] ?? "").replace(/\.git$/i, "");
   if (!owner || !repo) throw new Error("GitHub URL must be /<owner>/<repo>");
+  githubRepoName(owner, "owner");
+  githubRepoName(repo, "repository");
 
   const kind = segments[2] ?? "";
   if (!kind || (kind !== "tree" && kind !== "blob")) {
@@ -273,7 +289,7 @@ async function resolveDefaultBranch(
   retryBudget: GitHubRetryBudget,
 ) {
   const { response, body: parsed } = await fetchGitHub(
-    `${GITHUB_API}/repos/${owner}/${repo}`,
+    githubRepoApi(owner, repo),
     { headers: buildGitHubHeaders(token) },
     async (githubResponse) => (await githubResponse.json()) as { default_branch?: unknown },
     retryBudget,
@@ -296,7 +312,7 @@ async function resolveCommitSha(
   retryBudget: GitHubRetryBudget,
 ) {
   const { response, body: parsed } = await fetchGitHub(
-    `${GITHUB_API}/repos/${owner}/${repo}/commits/${encodeURIComponent(ref)}`,
+    `${githubRepoApi(owner, repo)}/commits/${encodeURIComponent(ref)}`,
     { headers: buildGitHubHeaders(token) },
     async (githubResponse) => (await githubResponse.json()) as { sha?: unknown },
     retryBudget,
@@ -315,7 +331,7 @@ async function tryResolveCommitSha(
   retryBudget: GitHubRetryBudget,
 ) {
   const { response, body: parsed } = await fetchGitHub(
-    `${GITHUB_API}/repos/${owner}/${repo}/commits/${encodeURIComponent(ref)}`,
+    `${githubRepoApi(owner, repo)}/commits/${encodeURIComponent(ref)}`,
     { headers: buildGitHubHeaders(token) },
     async (githubResponse) => (await githubResponse.json()) as { sha?: unknown },
     retryBudget,
@@ -333,7 +349,7 @@ async function downloadGitHubZip(
   retryBudget: GitHubRetryBudget,
 ) {
   const { response, body } = await fetchGitHub(
-    `${GITHUB_API}/repos/${owner}/${repo}/zipball/${encodeURIComponent(ref)}`,
+    `${githubRepoApi(owner, repo)}/zipball/${encodeURIComponent(ref)}`,
     { headers: buildGitHubHeaders(token) },
     async (githubResponse) => new Uint8Array(await githubResponse.arrayBuffer()),
     retryBudget,
