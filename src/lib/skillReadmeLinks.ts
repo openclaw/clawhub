@@ -63,7 +63,7 @@ export function resolveSkillReadmeHref(
     : "";
   const versionQuery = version?.trim() ? `&version=${encodeURIComponent(version.trim())}` : "";
   return `/api/v1/skills/${encodeURIComponent(skillSlug)}/file?path=${encodeURIComponent(
-    normalizedPath,
+    decodeURIComponent(normalizedPath),
   )}${ownerQuery}${versionQuery}${fragment}`;
 }
 
