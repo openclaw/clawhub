@@ -2438,6 +2438,13 @@ code {
   max-width: 100%;
 }
 
+.stars-list-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+
 .stars-card-shell {
   position: relative;
   min-width: 0;
