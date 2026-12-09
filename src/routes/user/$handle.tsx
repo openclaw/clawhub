@@ -665,7 +665,7 @@ export function PublisherProfilePage({
 
   useEffect(() => {
     setSelectedCatalogGroup("all");
-  }, [catalogTab, catalogSearch]);
+  }, [catalogTab, catalogSearch, catalogSort]);
 
   const closeReportDialog = () => {
     setIsReportDialogOpen(false);
@@ -765,7 +765,6 @@ export function PublisherProfilePage({
   const showCatalogLoadMore = shouldShowPublisherCatalogLoadMore({
     activeStatus,
     catalogSearch,
-    selectedCatalogGroup,
     activePublishedDisplay,
   });
 
@@ -1085,17 +1084,13 @@ export function buildPublisherGroupTabOptions(
 export function shouldShowPublisherCatalogLoadMore({
   activeStatus,
   catalogSearch: _catalogSearch,
-  selectedCatalogGroup,
   activePublishedDisplay,
 }: {
   activeStatus: string;
   catalogSearch: string;
-  selectedCatalogGroup: string;
   activePublishedDisplay: PublicPublisherCatalogDisplay | null | undefined;
 }) {
-  return (
-    activeStatus === "CanLoadMore" && selectedCatalogGroup === "all" && !activePublishedDisplay
-  );
+  return activeStatus === "CanLoadMore" && !activePublishedDisplay;
 }
 
 function PublisherCatalogItems({
