@@ -91,6 +91,21 @@ returning tab and a fresh tab must resolve the same user and the requested
 publisher from that user's current memberships. Refresh does not itself link
 an organization; the user selects a verified membership and saves it.
 
+The guard lives in `patches/@convex-dev%2Fauth@<version>.patch` and is proved by
+`src/components/AppProviders.session.test.tsx`. Every `@convex-dev/auth` bump
+must carry the patch forward and keep that test passing. As of 2.1.0, the v2
+client (`browser/sessionManager.ts`) still writes a refresh result without
+checking that the presented refresh token is still the stored one, so moving to
+v2 needs an equivalent guard rather than dropping the patch.
+
+ClawHub deliberately stays on the v1 (`0.0.x`) line. v2 is a rewrite on Convex
+components that keeps sessions and GitHub account links in new tables, so
+adopting it would sign every user out and detach returning users from their
+existing accounts, and its GitHub sign-in cannot request `read:org` or expose
+the access token this verification needs. `.github/dependabot.yml` therefore
+ignores semver-major `@convex-dev/auth` updates; any v2 move needs a reviewed,
+staged migration plan first.
+
 Changing an organization publisher's GitHub link requires both ClawHub
 owner/admin access and a fresh server-side GitHub membership snapshot for the
 selected immutable organization id. The stored login may determine the public

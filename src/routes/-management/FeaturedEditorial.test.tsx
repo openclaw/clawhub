@@ -50,6 +50,21 @@ it.each([2, FEATURED_EDITORIAL_SLOTS])(
     expect(save).not.toHaveBeenCalled();
   },
 );
+it("returns focus to Edit after cancelling and discards only the unsaved draft", () => {
+  render(<FeaturedEditorial artifactKind="plugin" />);
+  fireEvent.click(screen.getByRole("button", { name: "Edit editorial choices" }));
+  fireEvent.change(screen.getByLabelText("Plugin name"), { target: { value: "unsaved" } });
+  const cancel = screen.getByRole("button", { name: "Cancel" });
+  cancel.focus();
+  fireEvent.click(cancel);
+
+  const edit = screen.getByRole("button", { name: "Edit editorial choices" });
+  expect(document.activeElement).toBe(edit);
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(edit);
+  expect(screen.getByLabelText<HTMLInputElement>("Plugin name").value).toBe("pending");
+});
+
 it("shows pending reservations without links and saves editorial data without publishing", async () => {
   save.mockResolvedValue({ revision: 4 });
   render(<FeaturedEditorial artifactKind="plugin" reportRevision={3} />);

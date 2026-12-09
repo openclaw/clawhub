@@ -60,7 +60,7 @@ it("recognizes only the fixed original038 Ubuntu22 route and refuses absent encr
   });
   await expect(
     main(["--fixture", "original-038-encrypted", "--source", "reviewed"]),
-  ).rejects.toThrow("Fixed original diagnostic requires an age X25519 recipient");
+  ).rejects.toThrow("Fixed original diagnostic requires a native age X25519 or hybrid recipient");
 });
 
 it("binds every original file and all 77/26 installed packages instead of accepting similar inputs", () => {
@@ -95,7 +95,9 @@ it("permits one native age recipient and rejects private identities, SSH keys, l
     `${publicTestRecipient},${publicTestRecipient}`,
     "$(touch /tmp/no)",
   ])
-    expect(() => requireDiagnosticRecipient(value)).toThrow("age X25519 recipient");
+    expect(() => requireDiagnosticRecipient(value)).toThrow(
+      "native age X25519 or hybrid recipient",
+    );
 });
 
 it("rejects missing and changed originals before materializing any input", async () => {

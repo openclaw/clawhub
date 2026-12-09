@@ -90,8 +90,15 @@ test("known public skill detail links to owner profile", async ({ page, request 
   await waitForHydration(page);
   await ownerLink.click();
   await expect(page).toHaveURL(new RegExp(`${escapeRegExp(ownerHref)}$`));
-  await expect(page.getByRole("region", { name: "Publisher catalog" })).toBeVisible();
-  await expect(page.locator("a.skill-list-item").first()).toBeVisible();
+  const catalog = page.getByRole("region", { name: "Publisher catalog" });
+  await expect(catalog).toBeVisible();
+  const skills = page
+    .getByRole("group", { name: "Catalog", exact: true })
+    .getByRole("button", { name: /^Skills / });
+  await waitForHydration(page);
+  await skills.click();
+  await expect(skills).toHaveAttribute("aria-pressed", "true");
+  await expect(catalog.locator("a.skill-list-item").first()).toBeVisible();
   await expectHealthyPage(page, errors);
 });
 

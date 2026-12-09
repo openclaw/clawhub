@@ -1,5 +1,7 @@
+import "./arkConfig.js";
 import { ArkErrors, type BaseType, type inferred, type } from "arktype";
 import { Cron } from "croner";
+import { arkProblems } from "./ark.js";
 import { nativeAgentSettingsFields, validateNativeAgentSettings } from "./templateAgent.js";
 import {
   createTemplateManifestSummarySchema,
@@ -436,11 +438,11 @@ function validationIssue(
 }
 
 function arkIssues(errors: ArkErrors): TemplateManifestValidationIssue[] {
-  return Array.from(errors, (error) =>
+  return arkProblems(errors).map((problem) =>
     validationIssue(
       TEMPLATE_MANIFEST_VALIDATION_CODES.invalidManifestShape,
-      error.path.length > 0 ? `$.${error.path.join(".")}` : "$",
-      error.description ?? "Manifest must match the strict Template v1 shape.",
+      problem.path.length > 0 ? `$.${problem.path.map(String).join(".")}` : "$",
+      problem.description ?? "Manifest must match the strict Template v1 shape.",
     ),
   );
 }

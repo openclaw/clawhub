@@ -210,7 +210,7 @@ export function Stars() {
       ) : (
         <div className="results-list">
           {skills.map((skill) => (
-            <div key={skill._id} className="relative">
+            <div key={skill._id} className="stars-list-row">
               <SkillListItem skill={skill} />
               <Button
                 variant="ghost"
@@ -221,7 +221,7 @@ export function Stars() {
                   handleUnstar(skill);
                 }}
                 aria-label={`Unbookmark ${skill.displayName}`}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[color:var(--gold)] hover:text-status-error-fg"
+                className="text-[color:var(--gold)] hover:text-status-error-fg"
               >
                 <Bookmark className="h-4 w-4 fill-current" />
               </Button>

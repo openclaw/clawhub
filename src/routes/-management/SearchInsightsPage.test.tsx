@@ -3,6 +3,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SearchInsightReport } from "../../../convex/lib/searchInsights";
 import { SearchInsightsPage } from "./SearchInsightsPage";
 
+const navigation = vi.hoisted(() => ({
+  options: null as null | {
+    shouldBlockFn: (args: {
+      next: { pathname: string; search: Record<string, unknown> };
+    }) => Promise<boolean>;
+    enableBeforeUnload: boolean;
+  },
+}));
+vi.mock("@tanstack/react-router", () => ({
+  useBlocker: (options: NonNullable<typeof navigation.options>) => {
+    navigation.options = options;
+  },
+}));
+
 const { getReport, getRecommendations, startReport, getResult, requests, statuses } = vi.hoisted(
   () => ({
     getReport: vi.fn(),
@@ -133,6 +147,73 @@ describe("SearchInsightsPage", () => {
     expect(region.tabIndex).toBe(0);
     expect(within(region).getByRole("table")).toBeTruthy();
   });
+
+  it.each([
+    { side: "left", linkLeft: -14, expectedScroll: 12 },
+    { side: "right", linkLeft: 288, expectedScroll: 56 },
+  ])(
+    "reveals a focus-visible link at the $side edge and preserves subsequent manual scrolling",
+    async ({ linkLeft, expectedScroll }) => {
+      getReport.mockResolvedValue({
+        ...report,
+        rows: [
+          {
+            query: "calendar",
+            scope: "catalog",
+            artifactKind: "plugin",
+            searchUrl: "/plugins?q=calendar",
+            searches7d: 1,
+            searchesPrevious7d: 1,
+            searches30d: 2,
+            officialGaps7d: 0,
+            officialGaps30d: 0,
+            zeroResults7d: 0,
+            change7d: 0,
+            changePercent: 0,
+            sources7d: { "clawhub-web": 1, "openclaw-control-ui": 0 },
+            classification: null,
+            companyOpportunity: false,
+            currentResults: [],
+            featuredCandidate: null,
+          },
+        ],
+      } satisfies SearchInsightReport);
+      const page = render(<SearchInsightsPage />);
+      const region = await screen.findByRole("region", { name: "Search demand results" });
+      const link = within(region).getByRole("link", { name: "calendar" });
+      const viewport = vi
+        .spyOn(document.documentElement, "clientWidth", "get")
+        .mockReturnValue(300);
+      try {
+        // jsdom has no layout or input modality. The table viewport extends 10px past the page.
+        Object.defineProperty(region, "clientWidth", { value: 300 });
+        vi.spyOn(region, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 0, 300, 100));
+        vi.spyOn(link, "getBoundingClientRect").mockReturnValue(new DOMRect(linkLeft, 0, 24, 20));
+        link.style.outlineWidth = "2px";
+        link.style.outlineOffset = "2px";
+        const matches = vi.spyOn(link, "matches").mockReturnValue(false);
+        region.scrollLeft = 40;
+        page.container.scrollLeft = 7;
+        page.container.scrollTop = 31;
+
+        link.focus();
+        expect(region.scrollLeft).toBe(40);
+        region.focus();
+        matches.mockImplementation((selector) => selector === ":focus-visible");
+        link.focus();
+        expect(region.scrollLeft).toBe(expectedScroll);
+
+        region.scrollLeft = 150;
+        fireEvent.scroll(region);
+        page.rerender(<SearchInsightsPage />);
+        expect(region.scrollLeft).toBe(150);
+        expect(document.activeElement).toBe(link);
+        expect([page.container.scrollLeft, page.container.scrollTop]).toEqual([7, 31]);
+      } finally {
+        viewport.mockRestore();
+      }
+    },
+  );
 
   it("shows adoption candidates with no search demand and clears them when a catalog load fails", async () => {
     getReport.mockResolvedValue({ ...report, totalSearches7d: 0 });
@@ -535,4 +616,177 @@ describe("SearchInsightsPage", () => {
       expect(screen.queryByRole("alert")).toBeNull();
     },
   );
+});
+
+describe("Featured editorial draft navigation", () => {
+  async function editDraft() {
+    getReport.mockResolvedValue(report);
+    render(<SearchInsightsPage />);
+    fireEvent.change(screen.getByRole("combobox", { name: "View" }), {
+      target: { value: "featured" },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Edit editorial choices" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add editorial choice" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Plugin name" }), {
+      target: { value: "draft-plugin" },
+    });
+  }
+
+  it.each([
+    ["View", "all"],
+    ["Catalog", "skill"],
+  ])("asks before %s discards a changed draft", async (label, value) => {
+    await editDraft();
+    expect(navigation.options?.enableBeforeUnload).toBe(true);
+    const control = screen.getByRole("combobox", { name: label });
+    control.focus();
+    fireEvent.change(control, { target: { value } });
+    expect(
+      await screen.findByRole("dialog", { name: "Discard unsaved editorial changes?" }),
+    ).toBeTruthy();
+    const keep = screen.getByRole("button", { name: "Keep editing" });
+    expect(document.activeElement).toBe(keep);
+    fireEvent.click(keep);
+    await waitFor(() => expect(document.activeElement).toBe(control));
+    fireEvent.change(control, { target: { value } });
+    await screen.findByRole("dialog", { name: "Discard unsaved editorial changes?" });
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(control));
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Plugin name" }).value).toBe(
+      "draft-plugin",
+    );
+    fireEvent.change(control, { target: { value } });
+    const discard = await screen.findByRole("button", { name: "Discard changes" });
+    // Discard resolves navigation asynchronously; include its unmount cleanup in act.
+    await act(async () => {
+      fireEvent.click(discard);
+    });
+    await waitFor(() => expect((control as HTMLSelectElement).value).toBe(value));
+    expect(screen.queryByRole("textbox", { name: "Plugin name" })).toBeNull();
+    expect(navigation.options?.enableBeforeUnload).toBe(false);
+  });
+
+  it("protects route exits but not report URL changes that keep the editor mounted", async () => {
+    await editDraft();
+    await act(async () => {
+      await expect(
+        navigation.options!.shouldBlockFn({
+          next: {
+            pathname: "/management",
+            search: { view: "search-insights", endDay: 123, skill: " ", plugin: "" },
+          },
+        }),
+      ).resolves.toBe(false);
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    let decision!: Promise<boolean>;
+    act(() => {
+      decision = navigation.options!.shouldBlockFn({
+        next: { pathname: "/management", search: { view: "reports" } },
+      });
+    });
+    const keep = await screen.findByRole("button", { name: "Keep editing" });
+    await act(async () => {
+      fireEvent.click(keep);
+      await expect(decision).resolves.toBe(true);
+    });
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Plugin name" }).value).toBe(
+      "draft-plugin",
+    );
+    act(() => {
+      decision = navigation.options!.shouldBlockFn({ next: { pathname: "/", search: {} } });
+    });
+    const discard = await screen.findByRole("button", { name: "Discard changes" });
+    await act(async () => {
+      fireEvent.click(discard);
+      await expect(decision).resolves.toBe(false);
+    });
+  });
+
+  it.each(["skill", "plugin"])(
+    "protects exits where %s overrides the intelligence view",
+    async (parameter) => {
+      await editDraft();
+      let decision!: Promise<boolean>;
+      act(() => {
+        decision = navigation.options!.shouldBlockFn({
+          next: {
+            pathname: "/management",
+            search: { view: "search-insights", [parameter]: "local-artifact" },
+          },
+        });
+      });
+      const keep = await screen.findByRole("button", { name: "Keep editing" });
+      await act(async () => {
+        fireEvent.click(keep);
+        await expect(decision).resolves.toBe(true);
+      });
+      expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Plugin name" }).value).toBe(
+        "draft-plugin",
+      );
+    },
+  );
+
+  it("cancels an older exit when a newer navigation preserves the draft", async () => {
+    await editDraft();
+    let olderExit!: Promise<boolean>;
+    act(() => {
+      olderExit = navigation.options!.shouldBlockFn({
+        next: { pathname: "/management", search: { view: "reports" } },
+      });
+    });
+    await screen.findByRole("dialog", { name: "Discard unsaved editorial changes?" });
+    await act(async () => {
+      await expect(
+        navigation.options!.shouldBlockFn({
+          next: { pathname: "/management", search: { view: "search-insights", endDay: 123 } },
+        }),
+      ).resolves.toBe(false);
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await expect(olderExit).resolves.toBe(true);
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Plugin name" }).value).toBe(
+      "draft-plugin",
+    );
+  });
+
+  it.each(["revert", "cancel"])("does not warn after deliberate %s", async (action) => {
+    await editDraft();
+    fireEvent.click(
+      screen.getByRole("button", { name: action === "revert" ? "Clear slot 1" : "Cancel" }),
+    );
+    expect(navigation.options?.enableBeforeUnload).toBe(false);
+    fireEvent.change(screen.getByRole("combobox", { name: "View" }), { target: { value: "all" } });
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "View" }).value).toBe("all"),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("does not offer to discard a pending save and continues the requested exit after success", async () => {
+    await editDraft();
+    fireEvent.change(screen.getByRole("textbox", { name: "Display name" }), {
+      target: { value: "Draft plugin" },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "Editorial reason" }), {
+      target: { value: "Keep this reason" },
+    });
+    let resolve!: (value: { revision: number }) => void;
+    startReport.mockReturnValueOnce(
+      new Promise((done) => {
+        resolve = done;
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save editorial choices" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "View" }), { target: { value: "all" } });
+    expect(await screen.findByRole("dialog", { name: "Saving editorial choices…" })).toBeTruthy();
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Discard changes" }).disabled,
+    ).toBe(true);
+    await act(async () => resolve({ revision: 1 }));
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "View" }).value).toBe("all"),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
 });

@@ -4,9 +4,15 @@ import { join } from "node:path";
 import { runWorkerCommand } from "../lib/runWorkerCommand";
 
 export function requireDiagnosticRecipient(value: string | undefined) {
-  // Native X25519 recipients only; age validates the checksum before encryption.
-  if (!value || !/^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$/.test(value))
-    throw new Error("Fixed original diagnostic requires an age X25519 recipient");
+  // Pinned age v1.3.2 accepts native X25519 and ML-KEM-768 + X25519 keys.
+  // Keep the exact Bech32 shapes here; age validates checksums and keys before encryption.
+  if (
+    !value ||
+    !/^(?:age1[023456789acdefghjklmnpqrstuvwxyz]{58}|age1pq1[023456789acdefghjklmnpqrstuvwxyz]{1952})$/.test(
+      value,
+    )
+  )
+    throw new Error("Fixed original diagnostic requires a native age X25519 or hybrid recipient");
   return value;
 }
 

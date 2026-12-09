@@ -77,7 +77,7 @@ function HomeAppsCompactSkill({ app }: { app: HomeSkillApp }) {
 function HomeAppsCompactPlugin({ plugin: shortcut }: { plugin: HomePluginShortcut }) {
   return (
     <Link
-      to={buildPluginDetailHref(shortcut.packageName)}
+      to={buildPluginDetailHref(shortcut.packageName, { ownerHandle: shortcut.ownerHandle })}
       className="home-v2-apps-tile"
       title={shortcut.description}
     >

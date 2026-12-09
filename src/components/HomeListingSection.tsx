@@ -233,6 +233,7 @@ export function HomeListingSection({
   onViewChange,
 }: HomeListingSectionProps = {}) {
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const searchRequestRef = useRef(0);
   const manualSearchRef = useRef<ManualCatalogSearch | null>(null);
   const listingCacheRef = useRef<Map<string, HomeListingCacheEntry> | null>(null);
@@ -616,14 +617,30 @@ export function HomeListingSection({
 
             <div className="home-v2-listing-sort">
               <div className="home-v2-listing-sort-tabs" role="tablist" aria-label="Catalog view">
-                {visibleTabs.map((item) => (
+                {visibleTabs.map((item, index) => (
                   <button
                     key={item.value}
                     type="button"
                     role="tab"
                     aria-selected={tab === item.value}
+                    tabIndex={tab === item.value ? 0 : -1}
+                    ref={(node) => {
+                      tabRefs.current[index] = node;
+                    }}
                     className={`home-v2-listing-tab${tab === item.value ? " is-active" : ""}`}
                     onClick={() => handleTabChange(item.value)}
+                    onKeyDown={(event) => {
+                      let next = index;
+                      if (event.key === "ArrowRight") next = (index + 1) % visibleTabs.length;
+                      else if (event.key === "ArrowLeft") {
+                        next = (index + visibleTabs.length - 1) % visibleTabs.length;
+                      } else if (event.key === "Home") next = 0;
+                      else if (event.key === "End") next = visibleTabs.length - 1;
+                      else return;
+                      event.preventDefault();
+                      handleTabChange(visibleTabs[next].value);
+                      tabRefs.current[next]?.focus();
+                    }}
                   >
                     {item.label}
                   </button>

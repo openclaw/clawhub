@@ -922,6 +922,9 @@ function buildArtifactFileUrl(entity: EntityRef, path: string) {
       : `/api/v1/packages/${encodeURIComponent(entity.name)}/file`;
   const params = new URLSearchParams({ path, preview: "1" });
   if (entity.version) params.set("version", entity.version);
+  if (entity.kind === "skill" && entity.owner?.handle) {
+    params.set("ownerHandle", entity.owner.handle);
+  }
   const relativePath = `${base}?${params.toString()}`;
   const convexClientBaseUrl = resolveAbsoluteBaseUrl(
     getRuntimeEnv("VITE_CONVEX_SITE_URL"),
@@ -1006,7 +1009,7 @@ function useSkillSpectorContentSnippets(entity: EntityRef, issues: SkillSpectorI
 
     void loadSnippets();
     return () => controller.abort();
-  }, [entity.kind, entity.name, entity.version, issues]);
+  }, [entity.kind, entity.name, entity.owner?.handle, entity.version, issues]);
 
   return snippets;
 }

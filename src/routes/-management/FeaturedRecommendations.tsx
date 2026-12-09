@@ -58,8 +58,8 @@ function CandidateCard({ candidate }: { candidate: Candidate }) {
             {count30d?.toLocaleString()} <span>{metricLabel} / 30 days</span>
           </strong>
           <p>
-            {count7d?.toLocaleString()} in the final 7 days · {downloads ? "download" : "install"}{" "}
-            rank #{candidate.adoption.rank}
+            {count7d?.toLocaleString()} in the final 7 days ·{" "}
+            {downloads ? "package-wide download" : "install"} rank #{candidate.adoption.rank}
           </p>
           <details>
             <summary id={evidenceId} aria-labelledby={`${evidenceId} ${headingId} ${slotId}`}>
@@ -78,6 +78,12 @@ function CandidateCard({ candidate }: { candidate: Candidate }) {
               {candidate.adoption.rankingVersion}
             </small>
             <small>Snapshot {candidate.adoption.snapshotId}</small>
+            {downloads ? (
+              <p>
+                Download rank includes Templates and other packages before eligibility checks.
+                Search source and scope filters do not affect these counts or ranks.
+              </p>
+            ) : null}
             {candidate.adoption.importedRows > 0 ? (
               <p>
                 {candidate.adoption.importedRows} imported aggregate rows ·{" "}
@@ -133,7 +139,7 @@ export function FeaturedRecommendations({ report }: { report: Report }) {
         {date(adoption.periodEnd)} exclusive. Read {date(adoption.generatedAt)}. Inspected{" "}
         {adoption.inspectedItems} of {adoption.totalItems} identities across {adoption.scannedRows}{" "}
         daily rows
-        {adoption.truncated ? "; additional candidates remain outside the inspected metadata" : ""}.
+        {adoption.truncated ? "; some identities are omitted from the adoption evidence" : ""}.
         Current eligibility checked {date(report.metadataCheckedAt)}.
       </p>
       <p className="text-muted-foreground">

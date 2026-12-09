@@ -43,7 +43,6 @@ import {
   formatMutationError,
   formatWholeNumber,
   MANAGEMENT_VIEW_LABELS,
-  SKILL_AUDIT_LOG_LIMIT,
   type DuplicateCandidateEntry,
   type ManagementOwnerOption,
   type ManagementUserListResult,
@@ -52,17 +51,16 @@ import {
   type PublisherAbuseSignalEntry,
   type PublisherAbuseReviewItem,
   type PublisherAbuseTab,
-  type PromotionEntry,
   type PromotionInput,
   type PromotionStatus,
   type RecentVersionEntry,
   type ReportedSkillEntry,
-  type SkillBySlugResult,
   USER_BAN_REASON_MAX_LENGTH,
 } from "./-management/managementShared";
 import { PluginsPage } from "./-management/PluginsPage";
-import { PromotionsPage } from "./-management/PromotionsPage";
+import { PromotionsPanel } from "./-management/PromotionsPanel";
 import { RecentPushesPage } from "./-management/RecentPushesPage";
+import { useManagementSkillSelection } from "./-management/reportSkillSelection";
 import { ReportsPage } from "./-management/ReportsPage";
 import { SearchInsightsPage } from "./-management/SearchInsightsPage";
 import { SkillsPage, useSkillActionDrafts } from "./-management/SkillsPage";
@@ -99,11 +97,21 @@ export const Route = createFileRoute("/management")({
   validateSearch: (search) => {
     const validated: {
       skill?: string;
+      from?: "reports" | "invalid";
       plugin?: string;
       view?: ManagementView;
       endDay?: number;
       tab?: PublisherAbuseTab;
     } = {};
+    if (search.from !== undefined) {
+      validated.from =
+        search.from === "reports" &&
+        search.view === "skills" &&
+        search.skill === undefined &&
+        search.plugin === undefined
+          ? "reports"
+          : "invalid";
+    }
     if (typeof search.skill === "string" && search.skill.trim()) {
       validated.skill = search.skill;
     }
@@ -139,14 +147,17 @@ export function Management() {
   const staff = isModerator(me);
   const admin = isAdmin(me);
 
-  const selectedSlug = search.skill?.trim();
+  const reportedSkillId = useLocation({ select: ({ state }) => state.reportedSkillId });
+  const { selectedSkill, selectedSlug, handoff } = useManagementSkillSelection(
+    staff && !isAuthLoading,
+    search,
+    reportedSkillId,
+  );
   const selectedPluginName = search.plugin?.trim();
-  const activeView = resolveManagementView(search.view, selectedSlug, selectedPluginName);
+  const activeView = handoff
+    ? "skills"
+    : resolveManagementView(search.view, selectedSlug, selectedPluginName);
   const abuseViewActive = activeView === "abuse";
-  const selectedSkill = useQuery(
-    api.skills.getBySlugForStaff,
-    staff && selectedSlug ? { slug: selectedSlug, auditLogLimit: SKILL_AUDIT_LOG_LIMIT } : "skip",
-  ) as SkillBySlugResult | undefined;
   const selectedPlugin = useQuery(
     api.packages.getByNameForStaff,
     staff && selectedPluginName ? { name: selectedPluginName } : "skip",
@@ -171,17 +182,6 @@ export function Management() {
     staff && abuseViewActive ? {} : "skip",
   );
 
-  const {
-    results: promotionResults,
-    status: promotionPageStatus,
-    loadMore: loadMorePromotions,
-  } = usePaginatedQuery(
-    api.promotions.listForStaff,
-    admin && activeView === "promotions" ? {} : "skip",
-    { initialNumItems: 25 },
-  );
-  const promotions =
-    promotionPageStatus === "LoadingFirstPage" ? undefined : (promotionResults as PromotionEntry[]);
   const createPromotion = useMutation(api.promotions.create);
   const updatePromotion = useMutation(api.promotions.update);
   const setPromotionStatus = useMutation(api.promotions.setStatus);
@@ -219,9 +219,26 @@ export function Management() {
   const [ownerSearchDebounced, setOwnerSearchDebounced] = useState("");
   const [pluginSearch, setPluginSearch] = useState(selectedPluginName ?? "");
   const [skillSearch, setSkillSearch] = useState(selectedSlug ?? "");
+  const selectedOwnerUserId = selectedSkill?.skill?.ownerUserId ?? null;
+  // Skill tools can target the owner as well as the skill. Invalidate the open
+  // confirmation on transfer even if the selected skill and history entry stay put.
+  const skillDialogScope =
+    activeView === "skills"
+      ? JSON.stringify([
+          lookupHistoryEntry,
+          me?._id,
+          me?.role,
+          selectedSkillId,
+          selectedOwnerUserId,
+        ])
+      : null;
   const [confirmRequest, setConfirmRequest] = useState<
-    (ManagementConfirmRequest & { opener: HTMLButtonElement }) | null
+    | (ManagementConfirmRequest & { opener: HTMLButtonElement; skillDialogScope: string | null })
+    | null
   >(null);
+  useEffect(() => {
+    setConfirmRequest(null);
+  }, [skillDialogScope]);
   const [publisherAbuseTab, setPublisherAbuseTab] = useState<PublisherAbuseTab>(
     abuseViewActive ? (search.tab ?? "potential_ban_candidate") : "potential_ban_candidate",
   );
@@ -271,7 +288,6 @@ export function Management() {
       : "skip",
   );
 
-  const selectedOwnerUserId = selectedSkill?.skill?.ownerUserId ?? null;
   const selectedCanonicalSlug = selectedSkill?.canonical?.skill?.slug ?? "";
   const { selectedDuplicate, setSelectedDuplicate, selectedOwner, setSelectedOwner } =
     useSkillActionDrafts(selectedSkillId, selectedCanonicalSlug, selectedOwnerUserId);
@@ -466,7 +482,7 @@ export function Management() {
   };
   const openConfirm = (opener: HTMLButtonElement, request: ManagementConfirmRequest) => {
     // Button activation does not always focus the button; keep the actual launcher.
-    setConfirmRequest({ ...request, opener });
+    setConfirmRequest({ ...request, opener, skillDialogScope });
   };
 
   const requestBanUser = (userId: Id<"users">, label: string, opener: HTMLButtonElement) => {
@@ -810,7 +826,19 @@ export function Management() {
           />
         ) : null}
 
-        {activeView === "skills" ? (
+        {activeView === "skills" && handoff && !selectedSkill ? (
+          <div className="management-view">
+            <h2 className="section-title text-[1.2rem] m-0">Skill tools</h2>
+            <p role="status">
+              {selectedSkill === undefined
+                ? "Opening reported skill…"
+                : "This reported skill could not be opened. No skill is selected."}
+            </p>
+            <Link to="/management" search={{ view: "reports" }}>
+              Back to Reports
+            </Link>
+          </div>
+        ) : activeView === "skills" ? (
           <SkillsPage
             admin={admin}
             currentUserId={me?._id ?? null}
@@ -892,11 +920,9 @@ export function Management() {
           />
         ) : null}
         {admin && activeView === "promotions" ? (
-          <PromotionsPage
-            promotions={promotions}
-            pageStatus={promotionPageStatus}
+          <PromotionsPanel
+            key={me?._id}
             onCreate={handleCreatePromotion}
-            onLoadMore={() => loadMorePromotions(25)}
             onUpdate={handleUpdatePromotion}
             onSetStatus={handleSetPromotionStatus}
           />
@@ -938,7 +964,10 @@ export function Management() {
           />
         ) : null}
       </section>
-      <ManagementConfirmDialog request={confirmRequest} onClose={() => setConfirmRequest(null)} />
+      <ManagementConfirmDialog
+        request={confirmRequest?.skillDialogScope === skillDialogScope ? confirmRequest : null}
+        onClose={() => setConfirmRequest(null)}
+      />
     </main>
   );
 }
@@ -1013,6 +1042,18 @@ function ManagementSidebar({
     <aside className="management-sidebar">
       <nav
         aria-label="Management sections"
+        onBlur={(event) => {
+          // Keep keyboard navigation in the sidebar when its responsive layout hides focus.
+          if (event.relatedTarget || event.target.getClientRects().length) return;
+          if (event.target === pickerRef.current) {
+            const link =
+              event.currentTarget.querySelector<HTMLAnchorElement>('[aria-current="page"]') ??
+              event.currentTarget.querySelector<HTMLAnchorElement>(".management-sidebar-link");
+            link?.focus();
+          } else {
+            pickerRef.current?.focus();
+          }
+        }}
         onKeyDown={(event) => {
           if (event.key !== "Escape" || !open) return;
           event.preventDefault();

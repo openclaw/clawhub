@@ -94,6 +94,11 @@
 
 ## Browse
 
+- Returning to a recent Skills browse history entry restores its completed pages and cursor
+  before router scroll restoration. Snapshots are browser-memory-only, keyed by history entry
+  and browse filters, limited to ten entries, and expire after five minutes. New catalog visits
+  and reloads fetch fresh data; search results and incomplete requests are not retained.
+
 - Skill and plugin browse paths remain separate. The public skill taxonomy uses the same display
   order, labels, and icons as the Skills directory. Category listing and search use the existing
   public skill discovery queries, not a keyword match or a client-side filter over one page.

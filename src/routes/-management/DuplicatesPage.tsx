@@ -213,7 +213,7 @@ function DuplicateQueueStatus({
     count === undefined
       ? "Loading duplicate candidates…"
       : count === 0
-        ? "No duplicate candidates."
+        ? "No duplicate candidates to display for this recent skill window."
         : null;
   const announce = initialStatus !== "quiet";
   return (
@@ -263,8 +263,9 @@ export function DuplicatesPage({
         Duplicate candidates
       </h2>
       <p className="section-subtitle m-0 mt-1">
-        Skills with matching code fingerprints. For each candidate, choose which match to treat as
-        the original.
+        Checks up to 20 non-deleted skills from the 100 newest skills for matching code
+        fingerprints. Older candidates may not appear. For each candidate, choose which match to
+        treat as the original.
       </p>
       <div role="status">
         {notices.recent
@@ -313,6 +314,10 @@ export function DuplicatesPage({
         />
         {duplicateCandidates
           ? duplicateCandidates.map((entry) => {
+              const matches = entry.matches.filter(
+                (match, index, all) =>
+                  all.findIndex(({ skill }) => skill._id === match.skill._id) === index,
+              );
               const candidate = getSkillReference(entry);
               // Publishing an ordinary fork also sets canonicalSkillId; it is not a duplicate decision.
               const { canonicalSkillId, forkOf } = entry.skill;
@@ -345,9 +350,9 @@ export function DuplicatesPage({
                   </div>
                   <div className="management-dupe-matches">
                     <div className="management-dupe-label">
-                      {entry.matches.length === 1 ? "Possible original" : "Possible originals"}
+                      {matches.length === 1 ? "Possible original" : "Possible originals"}
                     </div>
-                    {entry.matches.map((match) => {
+                    {matches.map((match) => {
                       const original = getSkillReference(match);
                       const isCurrentOriginal = match.skill._id === savedOriginalId;
                       const selected = result?.originalId === match.skill._id;
