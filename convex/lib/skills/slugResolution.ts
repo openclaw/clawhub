@@ -99,6 +99,7 @@ export async function getSkillBySlugForPublisher(
   ctx: DbCtx,
   slug: string,
   publisher: Doc<"publishers">,
+  options?: { onHistoryConflict: "omit" },
 ) {
   const scopedCandidates = await takeQueryResults<Doc<"skills">>(
     ctx.db
@@ -109,6 +110,7 @@ export async function getSkillBySlugForPublisher(
     MAX_PUBLISHER_SLUG_MATCHES + 1,
   );
   if (scopedCandidates.length > MAX_PUBLISHER_SLUG_MATCHES) {
+    if (options?.onHistoryConflict === "omit") return null;
     throw new Error(
       `Publisher slug history exceeds the safe lookup bound for @${publisher.handle}/${slug}`,
     );
@@ -117,6 +119,7 @@ export async function getSkillBySlugForPublisher(
     (candidate) => candidate.softDeletedAt === undefined,
   );
   if (activeScopedSkills.length > 1) {
+    if (options?.onHistoryConflict === "omit") return null;
     throw new Error(`Active publisher slug invariant violated for @${publisher.handle}/${slug}`);
   }
   if (activeScopedSkills[0]) return activeScopedSkills[0];
@@ -126,6 +129,7 @@ export async function getSkillBySlugForPublisher(
   // multiple deleted lineages when no active canonical row exists.
   const scopedHistory = scopedCandidates;
   if (scopedHistory.length > 1) {
+    if (options?.onHistoryConflict === "omit") return null;
     throw new Error(
       `Soft-deleted publisher slug history is ambiguous for @${publisher.handle}/${slug}`,
     );

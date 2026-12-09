@@ -455,7 +455,8 @@ describe("plugins route", () => {
     const loaderDeps = route.__config.loaderDeps as NonNullable<
       (typeof route.__config)["loaderDeps"]
     >;
-    const loader = route.__config.loader as (args: {
+    const loader = (route.__config.loader as { handler: unknown }).handler as (args: {
+      location: { state: Record<string, unknown> };
       deps: Record<string, unknown>;
       abortController: AbortController;
     }) => Promise<unknown>;
@@ -472,7 +473,7 @@ describe("plugins route", () => {
       },
     });
 
-    await loader({ deps, abortController: controller });
+    await loader({ deps, abortController: controller, location: { state: {} } });
 
     expect(deps).not.toHaveProperty("view");
     expect(fetchPluginCatalogMock).toHaveBeenCalledTimes(1);
@@ -579,13 +580,18 @@ describe("plugins route", () => {
         }),
     );
     const route = await loadRoute();
-    const loader = route.__config.loader as (args: {
+    const loader = (route.__config.loader as { handler: unknown }).handler as (args: {
+      location: { state: Record<string, unknown> };
       deps: Record<string, unknown>;
       abortController: AbortController;
     }) => Promise<unknown>;
     const controller = new AbortController();
 
-    const pendingLoader = loader({ deps: {}, abortController: controller });
+    const pendingLoader = loader({
+      deps: {},
+      abortController: controller,
+      location: { state: {} },
+    });
     controller.abort();
 
     await expect(pendingLoader).rejects.toMatchObject({ name: "AbortError" });

@@ -78,6 +78,20 @@ export type InitialSkillsListData = {
   nextCursor: string | null;
 };
 
+// Browser-only snapshots let the router restore scroll after the full list is rendered.
+const browseHistory = new Map<string, { data: InitialSkillsListData; savedAt: number }>();
+
+export function restoreSkillsBrowse(historyKey: string | undefined, search: SkillsSearchState) {
+  if (typeof window === "undefined" || !historyKey || search.q?.trim()) return undefined;
+  const saved = browseHistory.get(historyKey);
+  if (!saved) return undefined;
+  if (Date.now() - saved.savedAt > 5 * 60_000) {
+    browseHistory.delete(historyKey);
+    return undefined;
+  }
+  return saved.data.key === buildSkillsBrowseKey(search) ? saved.data : undefined;
+}
+
 type SkillsNavigate = (options: {
   search: (prev: SkillsSearchState) => SkillsSearchState;
   replace?: boolean;
@@ -105,12 +119,14 @@ export function buildSkillsSearchKey({
 export function useSkillsBrowseModel({
   initialList,
   initialSearch,
+  historyKey,
   search,
   navigate,
   searchInputRef,
 }: {
   initialList?: InitialSkillsListData;
   initialSearch?: InitialSkillsSearchData;
+  historyKey?: string;
   search: SkillsSearchState;
   navigate: SkillsNavigate;
   searchInputRef: RefObject<HTMLInputElement | null>;
@@ -172,6 +188,8 @@ export function useSkillsBrowseModel({
   const [listStatus, setListStatus] = useState<ListStatus>(() =>
     matchedInitialList?.nextCursor ? "idle" : matchedInitialList ? "done" : "loading",
   );
+  const browseKey = JSON.stringify(browseArgs);
+  const [listKey, setListKey] = useState(browseKey);
   const fetchGeneration = useRef(0);
   const appliedInitialList = useRef(matchedInitialList);
 
@@ -226,6 +244,7 @@ export function useSkillsBrowseModel({
     }
     fetchGeneration.current += 1;
     const generation = fetchGeneration.current;
+    setListKey(browseKey);
     if (matchedInitialList) {
       if (appliedInitialList.current !== matchedInitialList) {
         setListResults(matchedInitialList.results);
@@ -245,7 +264,27 @@ export function useSkillsBrowseModel({
     return () => {
       fetchGeneration.current += 1;
     };
-  }, [hasQuery, fetchPage, matchedInitialList]);
+  }, [hasQuery, fetchPage, matchedInitialList, browseKey]);
+
+  useEffect(() => {
+    if (
+      !historyKey ||
+      hasQuery ||
+      listKey !== browseKey ||
+      (listStatus !== "idle" && listStatus !== "done")
+    )
+      return;
+    browseHistory.delete(historyKey);
+    browseHistory.set(historyKey, {
+      data: { kind: "browse", key: browseKey, results: listResults, nextCursor: listCursor },
+      savedAt: Date.now(),
+    });
+    // Bound retained history without persisting catalog payloads to browser storage.
+    if (browseHistory.size > 10) {
+      const oldest = browseHistory.keys().next().value;
+      if (oldest) browseHistory.delete(oldest);
+    }
+  }, [browseKey, hasQuery, historyKey, listCursor, listKey, listResults, listStatus]);
 
   const isLoadingList = listStatus === "loading";
   const canLoadMoreList = listStatus === "idle";
@@ -484,7 +523,6 @@ export function useSkillsBrowseModel({
               return {
                 ...prev,
                 q: trimmed ? next : undefined,
-                ...(enteringSearch ? { category: undefined, topic: undefined } : null),
                 ...(enteringSearch && parseSort(prev.sort) === "recommended"
                   ? { sort: undefined, dir: undefined }
                   : null),

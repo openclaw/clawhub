@@ -237,7 +237,7 @@ describe("admin download dashboard", () => {
       await act(async () => fireEvent.click(retry));
       expect(retry.getAttribute("aria-disabled")).toBeNull();
       expect(screen.getByText(/showing the last loaded summary/i)).toBeTruthy();
-      expect(screen.getByText(/older than 30 minutes/i)).toBeTruthy();
+      expect(screen.getByText(/reporting window ended at least 30 minutes ago/i)).toBeTruthy();
       expect(screen.getByText("12,345")).toBeTruthy();
 
       query.mockResolvedValueOnce({ ...oldSummary, downloadsAllTime: 12346 });
@@ -301,7 +301,7 @@ describe("admin download dashboard", () => {
   it("marks an old summary stale without hiding its counts", async () => {
     query.mockResolvedValue({ ...summary, staleAfterAt: Date.now() - 1 });
     render(<DownloadsPage />);
-    expect(await screen.findByText(/older than 30 minutes/i)).toBeTruthy();
+    expect(await screen.findByText(/reporting window ended at least 30 minutes ago/i)).toBeTruthy();
     expect(screen.getByText("12,345")).toBeTruthy();
   });
 
@@ -421,9 +421,11 @@ describe("admin download dashboard", () => {
       const button = screen.getByRole("button", { name: "Refresh in progress…" });
       await act(() => vi.advanceTimersByTimeAsync(30_000));
       expect(screen.getByRole("alert").textContent).toMatch(/showing the last loaded summary/i);
-      expect(screen.queryByText(/older than 30 minutes/i)).toBeNull();
+      expect(screen.queryByText(/reporting window ended at least 30 minutes ago/i)).toBeNull();
       await act(() => vi.advanceTimersByTimeAsync(6_000));
-      expect.soft(screen.queryByText(/older than 30 minutes/i)).toBeTruthy();
+      expect
+        .soft(screen.queryByText(/reporting window ended at least 30 minutes ago/i))
+        .toBeTruthy();
       expect(button.getAttribute("aria-disabled")).toBe("true");
       await act(() => vi.advanceTimersByTimeAsync(4_000));
       expect(button.textContent).toBe("Refresh summary");

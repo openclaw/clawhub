@@ -111,7 +111,24 @@ export function AbusePage({
 }) {
   const queueId = useId();
   const triageNoteId = useId();
+  const tabListRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [tabHeaderHeight, setTabHeaderHeight] = useState(0);
+  useEffect(() => {
+    const header = tabListRef.current?.closest(".app-shell")?.querySelector(".navbar");
+    if (!(header instanceof HTMLElement)) return undefined;
+    let mounted = true;
+    const measure = () => {
+      if (mounted) setTabHeaderHeight(header.getBoundingClientRect().height);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    return () => {
+      mounted = false;
+      observer.disconnect();
+    };
+  }, []);
   const [focusedTab, setFocusedTab] = useState<PublisherAbuseTab | null>(null);
   const signalOpenerRef = useRef<HTMLButtonElement>(null);
   const signalSheetContentRef = useRef<HTMLDivElement>(null);
@@ -391,7 +408,11 @@ export function AbusePage({
               </Button>
             </div>
           ) : null}
-          <div className="pa-rescan">
+          <div
+            className={
+              tab === "signals" && scanRunning ? "pa-rescan pa-rescan--signal-running" : "pa-rescan"
+            }
+          >
             <div className="pa-rescan-actions">
               <Button
                 type="button"
@@ -464,6 +485,7 @@ export function AbusePage({
       ) : null}
 
       <div
+        ref={tabListRef}
         className="pa-tabs"
         role="tablist"
         aria-label="Publisher abuse queue"
@@ -481,6 +503,7 @@ export function AbusePage({
             aria-selected={tab === value}
             tabIndex={(focusedTab ?? tab) === value ? 0 : -1}
             className={tab === value ? "pa-tab is-active" : "pa-tab"}
+            style={{ scrollMarginTop: tabHeaderHeight + 4 }}
             ref={(node) => {
               tabRefs.current[index] = node;
             }}
@@ -497,7 +520,10 @@ export function AbusePage({
               else return;
               // Keep URL and queue loads on activation (native Enter/Space or click).
               event.preventDefault();
-              tabRefs.current[next]?.focus();
+              const target = tabRefs.current[next];
+              target?.focus({ preventScroll: true });
+              // Firefox can leave a partly visible focused tab behind the sticky header.
+              target?.scrollIntoView({ block: "nearest", inline: "nearest" });
             }}
           >
             {label}{" "}

@@ -303,6 +303,7 @@
 
 .publisher-profile-bio {
   max-width: 600px;
+  overflow-wrap: anywhere;
   margin: 0;
   color: var(--ink-soft);
   font-size: var(--fs-sm);

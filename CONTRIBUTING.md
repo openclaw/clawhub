@@ -257,6 +257,7 @@ to a broad local gate that can bog down a dev machine.
 **PR guidelines:**
 
 - Keep PRs focused — one concern per PR.
+- **MUST:** Keep **Allow edits from maintainers** enabled for your PR so maintainers can help update the branch when needed.
 - Use [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`, `chore:`, `docs:`, etc.
 - Include test commands and screenshots for UI changes.
 - Write a clear description of what changed and why.

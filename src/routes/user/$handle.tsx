@@ -167,29 +167,28 @@ function hasTemplatesTab(publisher: Pick<PublicPublisherProfileItem, "stats">) {
 export function resolveDefaultCatalogTab(
   publisher: Pick<PublicPublisherProfileItem, "stats">,
 ): Extract<ProfileCatalogTab, "skills" | "plugins" | "templates"> {
-  if (publisher.stats.skills > 0) return "skills";
   if (readPluginCount(publisher) > 0) return "plugins";
+  if (publisher.stats.skills > 0) return "skills";
   if ((publisher.stats.templates ?? 0) > 0) return "templates";
   return "skills";
 }
 
 function buildCatalogTabOptions(publisher: PublicPublisherProfileItem) {
+  const skills = {
+    value: "skills",
+    label: "Skills",
+    count: formatCatalogTabCount(publisher.stats.skills),
+  } as const;
+  const plugins = {
+    value: "plugins",
+    label: "Plugins",
+    count: formatCatalogTabCount(readPluginCount(publisher)),
+  } as const;
   const options: Array<{
     value: ProfileCatalogTab;
     label: string;
     count?: string;
-  }> = [
-    {
-      value: "skills",
-      label: "Skills",
-      count: formatCatalogTabCount(publisher.stats.skills),
-    },
-    {
-      value: "plugins",
-      label: "Plugins",
-      count: formatCatalogTabCount(readPluginCount(publisher)),
-    },
-  ];
+  }> = resolveDefaultCatalogTab(publisher) === "plugins" ? [plugins, skills] : [skills, plugins];
   if (publisher.stats.templates !== undefined) {
     options.push({
       value: "templates",
@@ -318,7 +317,9 @@ function PublisherProfileMemberMenuRow({
     <DropdownMenuItem asChild>
       <Link
         to="/user/$handle"
-        params={{ handle: entry.user.handle ?? publisherHandle }}
+        params={{
+          handle: entry.user.personalPublisherHandle ?? entry.user.handle ?? publisherHandle,
+        }}
         className="publisher-profile-member-menu-row"
       >
         <MarketplaceIcon kind="user" label={name} imageUrl={entry.user.image} size="xs" />
@@ -542,6 +543,10 @@ export function PublisherProfilePage({
   }, [handle, loaderPublisher, templatesTabAvailable]);
   const [catalogSort, setCatalogSort] = useState<ProfileCatalogSort>(DEFAULT_PROFILE_CATALOG_SORT);
   const [catalogSearch, setCatalogSearch] = useState("");
+  useEffect(() => {
+    // History navigation changes tabs without going through the tab click handler.
+    setCatalogSearch("");
+  }, [catalogTab]);
   const [selectedCatalogGroup, setSelectedCatalogGroup] = useState("all");
   const [showAllOrgs, setShowAllOrgs] = useState(false);
   const [isReportDialogOpen, setIsReportDialogOpen] = useState(false);
@@ -566,7 +571,14 @@ export function PublisherProfilePage({
     [handle, catalogTab, catalogSort],
   );
 
-  const githubHandle = publisher?.kind === "org" ? publisher.githubHandle : publisher?.handle;
+  const linkedUser = useQuery(
+    api.users.getById,
+    publisher?.kind === "user" && publisher.linkedUserId
+      ? { userId: publisher.linkedUserId }
+      : "skip",
+  );
+  // Personal publisher handles can differ from the login saved by GitHub sign-in.
+  const githubHandle = publisher?.kind === "org" ? publisher.githubHandle : linkedUser?.name;
 
   const publishedDisplay = useQuery(
     api.publishers.getPublishedDisplayManifest,
@@ -645,7 +657,9 @@ export function PublisherProfilePage({
     const query = catalogSearch.trim().toLowerCase();
     if (!query) return activeItems;
     return activeItems.filter((item) => {
-      const haystack = `${item.displayName} ${item.summary ?? ""}`.toLowerCase();
+      const identifier =
+        item.kind === "plugin" ? parsePluginCatalogRoute(item).name : parseCatalogItemSlug(item);
+      const haystack = `${item.displayName} ${identifier} ${item.summary ?? ""}`.toLowerCase();
       return haystack.includes(query);
     });
   }, [catalogSearch, activeItems]);
@@ -662,7 +676,7 @@ export function PublisherProfilePage({
 
   useEffect(() => {
     setSelectedCatalogGroup("all");
-  }, [catalogTab, catalogSearch]);
+  }, [catalogTab, catalogSearch, catalogSort]);
 
   const closeReportDialog = () => {
     setIsReportDialogOpen(false);
@@ -762,7 +776,6 @@ export function PublisherProfilePage({
   const showCatalogLoadMore = shouldShowPublisherCatalogLoadMore({
     activeStatus,
     catalogSearch,
-    selectedCatalogGroup,
     activePublishedDisplay,
   });
 
@@ -1082,17 +1095,13 @@ export function buildPublisherGroupTabOptions(
 export function shouldShowPublisherCatalogLoadMore({
   activeStatus,
   catalogSearch: _catalogSearch,
-  selectedCatalogGroup,
   activePublishedDisplay,
 }: {
   activeStatus: string;
   catalogSearch: string;
-  selectedCatalogGroup: string;
   activePublishedDisplay: PublicPublisherCatalogDisplay | null | undefined;
 }) {
-  return (
-    activeStatus === "CanLoadMore" && selectedCatalogGroup === "all" && !activePublishedDisplay
-  );
+  return activeStatus === "CanLoadMore" && !activePublishedDisplay;
 }
 
 function PublisherCatalogItems({

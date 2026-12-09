@@ -265,3 +265,11 @@ twenty plugins and twenty native skills, eighteen eligible entries per catalog,
 category/security exclusion controls, daily install facts, and five ready plus three
 pending editable editorial reservations. It returns exact generated identities and
 uses the canonical editorial save owner. These are local test facts only.
+
+At the default text size in a 320px desktop viewport, the staff page must fit
+the space left by the scrollbar. The local-auth lineup test checks actual page movement: comparing
+the document width with the window width alone can miss a clipped control.
+The Management header keeps the full wordmark and wraps its action group when
+enlarged text cannot fit beside it; the 200% text check guards that boundary.
+Keyboard-focused sidebar links stay below the two-row header. This does not
+change manual scrolling or reserve space for asynchronous queue counts.

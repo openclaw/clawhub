@@ -39,7 +39,7 @@
   "dependencies": {
     "@clack/prompts": "1.9.0",
     "@openclaw/plugin-inspector": "0.4.6",
-    "arktype": "2.2.10",
+    "arktype": "3.0.4",
     "commander": "15.1.0",
     "croner": "11.0.1",
     "fflate": "0.8.3",
@@ -49,8 +49,8 @@
     "ora": "10.0.0",
     "p-retry": "9.0.0",
     "semver": "7.8.6",
-    "undici": "7.30.2",
-    "unicode-case-folding": "1.1.2",
+    "undici": "7.30.5",
+    "unicode-case-folding": "2.1.0",
     "yaml": "2.9.1"
   },
   "devDependencies": {

@@ -1,3 +1,4 @@
+import "./arkConfig.js";
 import { type } from "arktype";
 
 export const FeaturedEditorialSaveSchema = type({

@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useRouterState } from "@tanstack/react-router";
 import { ConvexHttpClient } from "convex/browser";
 import { useQueries, useQuery } from "convex/react";
 import { useCallback, useMemo, useRef } from "react";
@@ -31,6 +31,7 @@ import {
   buildSkillsSearchKey,
   buildSkillsBrowseArgs,
   buildSkillsBrowseKey,
+  restoreSkillsBrowse,
   type InitialSkillsListData,
   type InitialSkillsSearchData,
   useSkillsBrowseModel,
@@ -76,10 +77,21 @@ export const Route = createFileRoute("/skills/")({
   beforeLoad: ({ search, preload }) => ({
     manualCatalogSearch: preload ? null : takeManualCatalogSearch(search.q),
   }),
-  loader: async ({ deps, abortController, context }): Promise<InitialSkillsLoaderData> =>
-    !deps.q?.trim()
-      ? await loadInitialSkillsDataWithinBudget(deps, abortController.signal)
-      : await loadInitialSkillsData(deps, abortController.signal, context?.manualCatalogSearch),
+  loader: async ({
+    deps,
+    abortController,
+    context,
+    location,
+  }): Promise<InitialSkillsLoaderData> => {
+    abortController.signal.throwIfAborted();
+    const restored = restoreSkillsBrowse(location?.state.__TSR_key, deps);
+    return (
+      restored ??
+      (!deps.q?.trim()
+        ? await loadInitialSkillsDataWithinBudget(deps, abortController.signal)
+        : await loadInitialSkillsData(deps, abortController.signal, context?.manualCatalogSearch))
+    );
+  },
   component: SkillsIndex,
 });
 
@@ -188,7 +200,14 @@ async function loadInitialSkillsDataWithinBudget(
 export function SkillsIndex() {
   const navigate = Route.useNavigate();
   const routeSearch = Route.useSearch();
-  const initialData = Route.useLoaderData() as InitialSkillsLoaderData | undefined;
+  const historyKey = useRouterState({ select: (state) => state.location.state?.__TSR_key });
+  const loaderData = Route.useLoaderData() as InitialSkillsLoaderData | undefined;
+  // Back can render a cached route match before its loader finishes revalidating.
+  const restored = useMemo(
+    () => restoreSkillsBrowse(historyKey, routeSearch),
+    [historyKey, routeSearch],
+  );
+  const initialData = restored ?? loaderData;
   const initialList = initialData && "kind" in initialData ? initialData : undefined;
   const initialSearch = initialData && !("kind" in initialData) ? initialData : undefined;
   const { search, activeTopic } = useBrowseTopicSearch(routeSearch, navigate);
@@ -197,6 +216,7 @@ export function SkillsIndex() {
   const model = useSkillsBrowseModel({
     initialList,
     initialSearch,
+    historyKey,
     navigate,
     search,
     searchInputRef,

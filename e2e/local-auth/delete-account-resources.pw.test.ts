@@ -174,7 +174,11 @@ test("users can permanently delete their account and personal publisher resource
   await signInAsLocalPersona(page, "user");
 
   const profileSkillLink = page.locator(`a[href$="/${fixture.skillSlug}"]`).first();
-  await gotoUntilVisible(page, buildPublisherProfileHref(fixture.handle), profileSkillLink);
+  await gotoUntilVisible(
+    page,
+    `${buildPublisherProfileHref(fixture.handle)}#skills`,
+    profileSkillLink,
+  );
   await expect(page.getByRole("heading", { name: "Local User" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Publisher catalog" })).toBeVisible();
   await expect(profileSkillLink).toBeVisible({ timeout: 30_000 });

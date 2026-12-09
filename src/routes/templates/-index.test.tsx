@@ -8,6 +8,7 @@ vi.mock("../../lib/packageApi", async (importOriginal) => ({
 }));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  useRouter: () => ({ invalidate: vi.fn() }),
   Link: ({ to, children, ...attrs }: { to: string; children?: React.ReactNode }) => (
     <a href={to} {...attrs}>
       {children}
@@ -16,6 +17,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 }));
 beforeEach(() => {
   vi.mocked(fetchTemplateCatalog).mockReset();
+  vi.spyOn(Route, "useMatch").mockReturnValue(false);
 });
 afterEach(() => {
   cleanup();

@@ -4,6 +4,8 @@
 
 - Skill lookup: an unscoped slug with more than 25 stored rows stays ambiguous instead of resolving to the only skill in the oldest page. An owner-qualified lookup, including admin cleanup of a banned legacy owner, still returns that owner's row.
 
+- Profile photos: keep member, profile, and publisher images the same shape when hovered instead of squaring their corners.
+
 - Skill archives: discard rejected storage response bodies without delaying or replacing the download error.
 
 - Skill exports: report stream failures without waiting for storage cleanup and release canceled transport readers.

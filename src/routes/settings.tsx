@@ -242,6 +242,7 @@ export function Settings() {
   const [deleteOrgDialogOpen, setDeleteOrgDialogOpen] = useState(false);
   const [createOrgDialogOpen, setCreateOrgDialogOpen] = useState(false);
   const [revokeTokenId, setRevokeTokenId] = useState<Id<"apiTokens"> | null>(null);
+  const [isRevokingToken, setIsRevokingToken] = useState(false);
   const [inviteDialogOpen, setInviteDialogOpen] = useState(false);
   const [inviteHandle, setInviteHandle] = useState("");
   const [inviteRole, setInviteRole] = useState<PublisherInviteRole>("publisher");
@@ -463,6 +464,19 @@ export function Settings() {
     } catch (error) {
       setIsDeletingAccount(false);
       toast.error(getUserFacingConvexError(error, "Account could not be deleted."));
+    }
+  }
+
+  async function onRevokeToken() {
+    if (!revokeTokenId || isRevokingToken) return;
+    setIsRevokingToken(true);
+    try {
+      await revokeToken({ tokenId: revokeTokenId });
+      setRevokeTokenId(null);
+    } catch (error) {
+      toast.error(getUserFacingConvexError(error, "Token could not be revoked. Try again."));
+    } finally {
+      setIsRevokingToken(false);
     }
   }
 
@@ -751,6 +765,7 @@ export function Settings() {
             <Field label="Handle" htmlFor={`settings-org-handle${idSuffix}`}>
               <Input
                 id={`settings-org-handle${idSuffix}`}
+                disabled={isCreatingOrg}
                 value={orgHandle}
                 onChange={(event) => {
                   setOrgHandle(event.target.value);
@@ -762,6 +777,7 @@ export function Settings() {
             <Field label="Display name" htmlFor={`settings-org-display-name${idSuffix}`}>
               <Input
                 id={`settings-org-display-name${idSuffix}`}
+                disabled={isCreatingOrg}
                 value={orgDisplayName}
                 onChange={(event) => {
                   setOrgDisplayName(event.target.value);
@@ -1694,10 +1710,10 @@ export function Settings() {
                 <Dialog
                   open={Boolean(revokeTokenId)}
                   onOpenChange={(open) => {
-                    if (!open) setRevokeTokenId(null);
+                    if (!open && !isRevokingToken) setRevokeTokenId(null);
                   }}
                 >
-                  <DialogContent>
+                  <DialogContent showCloseButton={!isRevokingToken}>
                     <DialogHeader>
                       <DialogTitle>Revoke token</DialogTitle>
                       <DialogDescription>
@@ -1706,21 +1722,21 @@ export function Settings() {
                       </DialogDescription>
                     </DialogHeader>
                     <DialogFooter>
-                      <Button variant="ghost" onClick={() => setRevokeTokenId(null)}>
+                      <Button
+                        variant="ghost"
+                        disabled={isRevokingToken}
+                        onClick={() => setRevokeTokenId(null)}
+                      >
                         Cancel
                       </Button>
                       <Button
                         variant="destructive"
                         disabled={!revokeTokenId}
-                        onClick={() => {
-                          if (!revokeTokenId) return;
-                          void revokeToken({ tokenId: revokeTokenId }).then(() =>
-                            setRevokeTokenId(null),
-                          );
-                        }}
+                        loading={isRevokingToken}
+                        onClick={() => void onRevokeToken()}
                       >
                         <Trash2 size={16} />
-                        Revoke token
+                        {isRevokingToken ? "Revoking..." : "Revoke token"}
                       </Button>
                     </DialogFooter>
                   </DialogContent>

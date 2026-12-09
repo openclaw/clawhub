@@ -314,7 +314,7 @@ const tiles: Record<string, readonly [string, string, string, string]> = {
   "apple-pim": [
     "Apple PIM",
     "Calendar, Reminders, Contacts, and Mail on macOS.",
-    "/plugins/apple-pim-cli",
+    "/omarshahine/plugins/apple-pim-cli",
     "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/apple.svg",
   ],
 };

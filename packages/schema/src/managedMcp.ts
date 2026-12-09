@@ -1,3 +1,4 @@
+import "./arkConfig.js";
 import { type, type inferred } from "arktype";
 import { PLUGIN_CATEGORY_DEFINITIONS } from "./catalogMetadata.js";
 import { assertManagedMcpClientMetadataUrl, assertManagedMcpUrl } from "./managedMcpUrls.js";

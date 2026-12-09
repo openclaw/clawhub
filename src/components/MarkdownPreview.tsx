@@ -12,6 +12,7 @@ import type { ComponentPropsWithoutRef, ReactNode } from "react";
 import ReactMarkdown, { type UrlTransform } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
+import rehypeSlug from "rehype-slug";
 import remarkGfm from "remark-gfm";
 import type { PluggableList } from "unified";
 import { rehypeProxyImages } from "../lib/rehypeProxyImages";
@@ -27,6 +28,8 @@ interface MarkdownPreviewProps {
   /** Enable Shiki syntax highlighting for fenced code blocks. Default: true. */
   highlight?: boolean;
   urlTransform?: UrlTransform;
+  /** Opt-in, page-scoped heading anchors. Other Markdown surfaces keep their current IDs. */
+  headingIdPrefix?: string;
   /**
    * Base URL used to resolve relative <img src> values inside the README
    * (e.g. `./images/foo.png`). When set, relative sources are resolved
@@ -54,8 +57,17 @@ const schema = {
 // sees user-authored HTML; shiki's trusted styled output flows through after.
 // rehypeProxyImages rewrites after sanitize so we rewrite only already-safe
 // image URLs (sanitize strips event handlers, javascript: URLs).
-function buildBaseRehype(assetBaseUrl: string | undefined): PluggableList {
-  return [rehypeRaw, [rehypeSanitize, schema], [rehypeProxyImages, { assetBaseUrl }]];
+function buildBaseRehype(
+  assetBaseUrl: string | undefined,
+  headingIdPrefix: string | undefined,
+): PluggableList {
+  const plugins: PluggableList = [
+    rehypeRaw,
+    [rehypeSanitize, schema],
+    [rehypeProxyImages, { assetBaseUrl }],
+  ];
+  if (headingIdPrefix) plugins.push([rehypeSlug, { prefix: headingIdPrefix }]);
+  return plugins;
 }
 
 const SHIKI_THEMES = ["github-light", "github-dark"] as const;
@@ -295,6 +307,7 @@ export function MarkdownPreview({
   highlight = true,
   urlTransform,
   assetBaseUrl,
+  headingIdPrefix,
 }: MarkdownPreviewProps) {
   const [highlighter, setHighlighter] = useState<unknown>(null);
   const shikiTheme = useShikiTheme();
@@ -319,7 +332,7 @@ export function MarkdownPreview({
   }, [children, highlight, highlighter]);
 
   const rehypePlugins = useMemo<PluggableList>(() => {
-    const baseRehype = buildBaseRehype(assetBaseUrl);
+    const baseRehype = buildBaseRehype(assetBaseUrl, headingIdPrefix);
     if (highlight && highlighter) {
       return [
         ...baseRehype,
@@ -331,7 +344,7 @@ export function MarkdownPreview({
       ];
     }
     return baseRehype;
-  }, [highlight, highlighter, assetBaseUrl, shikiTheme]);
+  }, [highlight, highlighter, assetBaseUrl, headingIdPrefix, shikiTheme]);
 
   return (
     <div

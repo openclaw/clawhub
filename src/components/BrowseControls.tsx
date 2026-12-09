@@ -405,6 +405,7 @@ export function BrowseCategorySelect({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listboxId = useId();
   const selected = useMemo(
@@ -420,9 +421,10 @@ export function BrowseCategorySelect({
     );
   }, [categories, query]);
 
-  const close = () => {
+  const close = (restoreFocus = false) => {
     setOpen(false);
     setQuery("");
+    if (restoreFocus) triggerRef.current?.focus({ preventScroll: true });
   };
 
   useEffect(() => {
@@ -432,7 +434,9 @@ export function BrowseCategorySelect({
       close();
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close();
+      if (event.key === "Escape") {
+        close(rootRef.current?.contains(document.activeElement) ?? false);
+      }
     };
     document.addEventListener("mousedown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -448,7 +452,7 @@ export function BrowseCategorySelect({
 
   const pick = (slug: string | undefined) => {
     onChange(slug);
-    close();
+    close(true);
   };
 
   return (
@@ -459,6 +463,7 @@ export function BrowseCategorySelect({
       <button
         type="button"
         className="browse-category-trigger"
+        ref={triggerRef}
         role="combobox"
         aria-label="Category"
         aria-controls={open ? listboxId : undefined}

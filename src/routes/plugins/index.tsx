@@ -37,6 +37,9 @@ type PluginSort = VisiblePluginSort | "relevance";
 type LegacyPluginSort = PluginSort | "newest" | "name" | "installs";
 
 const PLUGINS_PAGE_SIZE = 25;
+// Remember only page counts, not catalog records; Back/Forward refetch current public data.
+// This bounded browser-only history cache never receives writes during SSR.
+const pluginHistoryPages = new Map<string, number>();
 // Healthy production catalog reads can exceed five seconds. Keep a bounded
 // request budget without discarding their response as a catalog outage.
 const PLUGIN_CATALOG_REQUEST_TIMEOUT_MS = 10_000;
@@ -66,6 +69,8 @@ type PluginsLoaderData = {
   totalCount?: number | null;
   isLoading?: boolean;
   apiError?: boolean;
+  loadedPages?: number;
+  loadMoreError?: string | null;
 };
 
 type PluginsPageDataRequest = {
@@ -283,22 +288,49 @@ export const Route = createFileRoute("/plugins/")({
     !preload && manualSearchNavigation.pending && manualSearchNavigation.pending.query === deps.q
       ? true
       : undefined,
-  loader: async ({ deps, abortController, preload }): Promise<PluginsLoaderData> => {
-    const isManual = Boolean(
-      !preload &&
-      !abortController.signal.aborted &&
-      manualSearchNavigation.pending &&
-      manualSearchNavigation.pending.query === deps.q,
-    );
-    if (isManual) manualSearchNavigation.pending = null;
-    return await loadPluginsPageData({
-      ...deps,
-      ...(isManual ? { searchSource: "clawhub-web" as const } : {}),
-      signal: abortController.signal,
-    });
+  loader: {
+    // Scroll restoration needs the full list height, not a stale first-page render.
+    staleReloadMode: "blocking",
+    handler: async ({ deps, abortController, preload, location }): Promise<PluginsLoaderData> => {
+      const isManual = Boolean(
+        !preload &&
+        !abortController.signal.aborted &&
+        manualSearchNavigation.pending &&
+        manualSearchNavigation.pending.query === deps.q,
+      );
+      if (isManual) manualSearchNavigation.pending = null;
+      let data = await loadPluginsPageData({
+        ...deps,
+        ...(isManual ? { searchSource: "clawhub-web" as const } : {}),
+        signal: abortController.signal,
+      });
+      const pages =
+        !preload && !deps.q ? (pluginHistoryPages.get(location.state.__TSR_key ?? "") ?? 1) : 1;
+      let loadedPages = 1;
+      while (loadedPages < pages && data.nextCursor) {
+        const next = await loadPluginsPageData({
+          ...deps,
+          cursor: data.nextCursor,
+          signal: abortController.signal,
+        });
+        const loadMoreError = getLoadMoreError(next);
+        if (loadMoreError) return { ...data, loadedPages, loadMoreError };
+        data = { ...next, items: [...data.items, ...next.items] };
+        loadedPages++;
+      }
+      return { ...data, loadedPages };
+    },
   },
   component: PluginsIndex,
 });
+
+function getLoadMoreError(data: PluginsLoaderData) {
+  return data.rateLimited
+    ? `Too many requests. Try again ${formatRetryDelay(data.retryAfterSeconds)}.`
+    : data.apiError
+      ? "Unable to load more plugins."
+      : null;
+}
 
 function PluginsIndexPending() {
   return (
@@ -346,11 +378,17 @@ function PluginsIndex() {
   const [catalogState, setCatalogState] = useState(() => ({
     loaderData: initialLoaderData,
     data: initialLoaderData ?? createPluginsLoadingData(),
+    loadMoreError: initialLoaderData?.loadMoreError ?? null,
   }));
   const catalogData =
     catalogState.loaderData === initialLoaderData
       ? catalogState.data
       : (initialLoaderData ?? catalogState.data);
+
+  const loadMoreError =
+    catalogState.loaderData === initialLoaderData
+      ? catalogState.loadMoreError
+      : (initialLoaderData?.loadMoreError ?? null);
 
   // Defensive handling for when loader data is unavailable (SSR errors, etc.)
   const items = catalogData.items;
@@ -369,7 +407,8 @@ function PluginsIndex() {
   const lastManualQueryRef = useRef<string | null>(null);
 
   useEffect(() => {
-    setQuery(search.q ?? "");
+    // An older navigation must not overwrite text queued for the next search.
+    if (!searchNavigateTimer.current) setQuery(search.q ?? "");
   }, [search.q]);
 
   const hasQuery = Boolean(search.q?.trim());
@@ -394,7 +433,11 @@ function PluginsIndex() {
       loadMoreAbortControllerRef.current = null;
       setIsLoadingMore(false);
       loadMoreInFlightRef.current = false;
-      setCatalogState({ loaderData: initialLoaderData, data: initialLoaderData });
+      setCatalogState({
+        loaderData: initialLoaderData,
+        data: initialLoaderData,
+        loadMoreError: initialLoaderData.loadMoreError ?? null,
+      });
     }
     return () => loadMoreAbortControllerRef.current?.abort();
   }, [initialLoaderData]);
@@ -490,6 +533,7 @@ function PluginsIndex() {
       setQuery(next);
       window.clearTimeout(searchNavigateTimer.current);
       searchNavigateTimer.current = window.setTimeout(() => {
+        searchNavigateTimer.current = 0;
         navigateToPluginSearch(next, true);
       }, 250);
     },
@@ -499,11 +543,13 @@ function PluginsIndex() {
   const handleSearchSubmit = () => {
     emitPublicSearchSubmission(query, "plugins", "catalog");
     window.clearTimeout(searchNavigateTimer.current);
+    searchNavigateTimer.current = 0;
     navigateToPluginSearch(query, false);
   };
 
   const handleClearSearch = () => {
     window.clearTimeout(searchNavigateTimer.current);
+    searchNavigateTimer.current = 0;
     lastManualQueryRef.current = null;
     manualSearchNavigation.pending = null;
     setQuery("");
@@ -520,11 +566,18 @@ function PluginsIndex() {
     });
   };
   const canLoadMore =
-    !hasQuery && !isLoading && !apiError && !rateLimited && Boolean(nextCursor) && !isLoadingMore;
+    !hasQuery &&
+    !isLoading &&
+    !apiError &&
+    !rateLimited &&
+    !loadMoreError &&
+    Boolean(nextCursor) &&
+    !isLoadingMore;
 
   const loadMore = useCallback(async () => {
     if (!nextCursor || loadMoreInFlightRef.current) return;
     const controller = new AbortController();
+    const historyKey = window.history.state?.__TSR_key as string | undefined;
     loadMoreAbortControllerRef.current = controller;
     loadMoreInFlightRef.current = true;
     setIsLoadingMore(true);
@@ -538,12 +591,29 @@ function PluginsIndex() {
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;
+      const loadedPages = (catalogData.loadedPages ?? 1) + 1;
+      if (historyKey && !getLoadMoreError(data)) {
+        pluginHistoryPages.delete(historyKey);
+        pluginHistoryPages.set(historyKey, loadedPages);
+        if (pluginHistoryPages.size > 20) {
+          pluginHistoryPages.delete(pluginHistoryPages.keys().next().value!);
+        }
+      }
       setCatalogState((previous) => {
         if (previous.loaderData !== initialLoaderData) return previous;
+        // A failed later page must not hide loaded rows or discard their retry cursor.
+        if (data.apiError || data.rateLimited) {
+          return {
+            ...previous,
+            loadMoreError: getLoadMoreError(data),
+          };
+        }
         return {
           ...previous,
+          loadMoreError: null,
           data: {
             ...data,
+            loadedPages,
             items: [...previous.data.items, ...data.items],
           },
         };
@@ -557,7 +627,15 @@ function PluginsIndex() {
         loadMoreInFlightRef.current = false;
       }
     }
-  }, [initialLoaderData, nextCursor, search.category, search.q, search.sort, search.topic]);
+  }, [
+    catalogData.loadedPages,
+    initialLoaderData,
+    nextCursor,
+    search.category,
+    search.q,
+    search.sort,
+    search.topic,
+  ]);
 
   const loadMoreRef = useLoadMoreObserver(canLoadMore, loadMore);
 
@@ -647,9 +725,10 @@ function PluginsIndex() {
           )}
 
           {!isLoading && !hasQuery && (nextCursor || isLoadingMore) ? (
-            <div ref={loadMoreRef} className="mt-5 flex justify-center">
+            <div ref={loadMoreRef} className="mt-5 flex flex-col items-center gap-3">
+              {loadMoreError ? <p role="status">{loadMoreError}</p> : null}
               <Button variant="primary" type="button" onClick={loadMore} disabled={isLoadingMore}>
-                {isLoadingMore ? "Loading..." : "Load more"}
+                {isLoadingMore ? "Loading..." : loadMoreError ? "Try again" : "Load more"}
               </Button>
             </div>
           ) : null}

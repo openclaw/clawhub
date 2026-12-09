@@ -11,6 +11,7 @@ const useMutationMock = vi.fn();
 const useActionMock = vi.fn();
 const convexClientMock = { query: vi.fn(), watchQuery: vi.fn() };
 const navigateMock = vi.fn();
+const useBlockerMock = vi.fn();
 const useAuthStatusMock = vi.fn();
 const signInMock = vi.fn();
 let searchState: Record<string, unknown> = {};
@@ -285,6 +286,7 @@ vi.mock("@tanstack/react-router", () => ({
       state: { __TSR_index: historyIndex },
     }),
   useNavigate: () => navigateMock,
+  useBlocker: (...args: unknown[]) => useBlockerMock(...args),
 }));
 
 vi.mock("../lib/useAuthStatus", () => ({
@@ -302,6 +304,7 @@ describe("Management", () => {
     useMutationMock.mockReset();
     useActionMock.mockReset();
     navigateMock.mockReset();
+    useBlockerMock.mockReset();
     useAuthStatusMock.mockReset().mockImplementation(() => ({
       me: authUser,
       isAuthenticated: true,
@@ -1646,6 +1649,14 @@ describe("Management", () => {
     );
     const link = container.querySelector(`a[href="/management?view=${view}"]`);
     if (link) expect(link.querySelector("span")?.textContent).toBe(label);
+    if (view === "search-insights") {
+      expect(useBlockerMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          enableBeforeUnload: false,
+          shouldBlockFn: expect.any(Function),
+        }),
+      );
+    }
   });
 
   it.each(["constructor", "__proto__", "toString", "Skills", " skills", "skills ", "missing", ""])(
@@ -2504,6 +2515,58 @@ describe("Management", () => {
       });
     });
   });
+
+  it.each([
+    [true, true],
+    [true, false],
+    [false, true],
+    [false, false],
+  ] as const)(
+    "identifies the individual action target without confusing publisher ownership (%s, %s)",
+    async (organization, userAvailable) => {
+      const person = makeManagementUser("users:member", "member-alex");
+      const selected = makeSelectedSkill(person);
+      if (organization) {
+        Object.assign(selected.skill, { ownerPublisherId: "publishers:lantern" });
+        Object.assign(selected.owner, {
+          _id: "publishers:lantern",
+          kind: "org",
+          handle: "lantern-team",
+          displayName: "Lantern Team",
+          linkedUserId: undefined,
+        });
+      }
+      searchState = { view: "skills", skill: "owned-skill" };
+      const banUser = vi.fn(async () => ({ ok: true }));
+      const forbidden = vi.fn(() => {
+        throw new Error("Unexpected callback");
+      });
+      useMutationMock.mockImplementation((f) =>
+        getFunctionName(f) === "users:banUser" ? banUser : forbidden,
+      );
+      useQueryMock.mockImplementation((f, args) => {
+        if (args === "skip") return undefined;
+        const name = getFunctionName(f);
+        if (name === "skills:getBySlugForStaff") return selected;
+        if (name === "users:list")
+          return { items: userAvailable ? [person] : [], total: userAvailable ? 1 : 0 };
+        return undefined;
+      });
+      render(<Management />);
+      expect(screen.getByText(organization ? /@lantern-team ·/ : /@member-alex ·/)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Ban user" }));
+      const dialog = screen.getByRole("dialog", {
+        name: userAvailable || !organization ? "Ban @member-alex?" : "Ban users:member?",
+      });
+      expect(screen.queryByRole("dialog", { name: "Ban @lantern-team?" })).toBeNull();
+      expect(banUser).not.toHaveBeenCalled();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Ban user" }));
+      await waitFor(() =>
+        expect(banUser).toHaveBeenCalledWith({ userId: "users:member", reason: undefined }),
+      );
+      expect(forbidden).not.toHaveBeenCalled();
+    },
+  );
 
   it("does not offer publisher abuse bans for staff owners", () => {
     const banPublisherAbuseOwner = vi.fn(async () => ({ ok: true }));

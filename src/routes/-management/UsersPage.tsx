@@ -115,6 +115,7 @@ export function UsersPage({
           filteredUsers.map((user) => {
             const removed = Boolean(user.deletedAt || user.deactivatedAt);
             const removedAt = user.deactivatedAt ?? user.deletedAt ?? user._creationTime;
+            const removalLabel = user.deactivatedAt ? "Deleted" : "Removed";
             const label = `@${user.handle ?? user.name ?? "user"}`;
             // Scrubbed accounts can share the same visible fallback label.
             const accountTarget = user.handle ? label : `${label} (account ${user._id})`;
@@ -132,7 +133,7 @@ export function UsersPage({
                     {removed
                       ? user.banReason && user.deletedAt
                         ? `Banned ${formatTimestamp(user.deletedAt)} · ${user.banReason}`
-                        : `Deleted ${formatTimestamp(removedAt)}`
+                        : `${removalLabel} ${formatTimestamp(removedAt)}`
                       : `${user.role ?? "user"} · joined ${formatTimestamp(user._creationTime)}`}
                   </div>
                   {roleChange === "saving" ? (
