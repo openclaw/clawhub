@@ -2114,7 +2114,10 @@ function InvitationsBlock({
             respondingInvite?.inviteId === invite._id ? respondingInvite.action : null;
           const isResponding = responseAction !== null;
           return (
-            <div key={invite._id} className="flex items-center justify-between gap-3 py-3">
+            <div
+              key={invite._id}
+              className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between"
+            >
               <div className="flex min-w-0 items-center gap-3">
                 <Avatar className="h-9 w-9 rounded-[var(--radius-sm)]">
                   {invite.publisher.image ? (
@@ -2128,20 +2131,20 @@ function InvitationsBlock({
                 </Avatar>
                 <div className="flex min-w-0 flex-col gap-1">
                   <div className="flex min-w-0 items-center gap-2">
-                    <span className="truncate pr-1 text-sm font-semibold text-[color:var(--ink)]">
+                    <span className="min-w-0 break-words pr-1 text-sm font-semibold text-[color:var(--ink)] sm:truncate">
                       {invite.publisher.displayName || `@${invite.publisher.handle}`}
                     </span>
                     <Badge className="shrink-0 self-center px-2.5 py-0.5 text-fs-xs">
                       {invite.role}
                     </Badge>
                   </div>
-                  <div className="truncate text-xs text-[color:var(--ink-soft)]">
+                  <div className="break-words text-xs text-[color:var(--ink-soft)] sm:truncate">
                     @{invite.publisher.handle} · invited by @{inviterLabel} · expires{" "}
                     {formatShortDate(invite.expiresAt)}
                   </div>
                 </div>
               </div>
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex shrink-0 items-center justify-end gap-2">
                 <Button
                   variant="ghost"
                   type="button"
