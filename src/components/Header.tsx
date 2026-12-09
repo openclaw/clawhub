@@ -69,7 +69,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
-import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle } from "./ui/sheet";
+import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "./ui/sheet";
 
 const THEME_MODE_ITEMS = [
   { mode: "system", label: "System theme", Icon: Monitor },
@@ -182,7 +182,6 @@ export default function Header() {
   const [typeaheadActiveKey, setTypeaheadActiveKey] = useState<string | null>(null);
   const [hoveredTypeahead, setHoveredTypeahead] = useState<TypeaheadSnapshot | null>(null);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
   const mobileSearchWrapRef = useRef<HTMLDivElement | null>(null);
   const mobileSearchTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -547,15 +546,12 @@ export default function Header() {
         <div className="navbar-top">
           <div className="navbar-calm-start">
             <div className="nav-mobile">
-              <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
-                <button
-                  className="nav-mobile-trigger"
-                  type="button"
-                  aria-label="Open menu"
-                  onClick={() => setMobileMenuOpen(true)}
-                >
-                  <Menu className="h-4 w-4" aria-hidden="true" />
-                </button>
+              <Sheet>
+                <SheetTrigger asChild>
+                  <button className="nav-mobile-trigger" type="button" aria-label="Open menu">
+                    <Menu className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </SheetTrigger>
                 <SheetContent side="left" className="mobile-nav-sheet">
                   <SheetHeader className="pr-10">
                     <SheetTitle>
