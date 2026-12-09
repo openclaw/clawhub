@@ -588,7 +588,7 @@ export function Settings() {
   }
 
   async function onCreateInvite() {
-    if (!selectedOrg) return;
+    if (!selectedOrg || isCreatingInvite) return;
     const handle = inviteHandle.trim();
     if (!handle) {
       setInviteError("Enter a user handle.");
@@ -1286,6 +1286,7 @@ export function Settings() {
                             <Dialog
                               open={inviteDialogOpen}
                               onOpenChange={(open) => {
+                                if (isCreatingInvite) return;
                                 setInviteDialogOpen(open);
                                 if (open) {
                                   setInviteError(null);
@@ -1314,6 +1315,7 @@ export function Settings() {
                                   <Field label="User handle" htmlFor="settings-invite-handle">
                                     <Input
                                       id="settings-invite-handle"
+                                      disabled={isCreatingInvite}
                                       value={inviteHandle}
                                       onChange={(event) => {
                                         setInviteHandle(event.target.value);
@@ -1324,6 +1326,7 @@ export function Settings() {
                                   </Field>
                                   <Field label="Role" htmlFor="settings-invite-role">
                                     <Select
+                                      disabled={isCreatingInvite}
                                       value={inviteRole}
                                       onValueChange={(value) => {
                                         setInviteRole(value as PublisherInviteRole);
@@ -1354,6 +1357,7 @@ export function Settings() {
                                 <DialogFooter>
                                   <Button
                                     variant="ghost"
+                                    disabled={isCreatingInvite}
                                     onClick={() => setInviteDialogOpen(false)}
                                   >
                                     Cancel
