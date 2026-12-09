@@ -23,6 +23,12 @@ export function CatalogPreviewContent({
   return (
     <DialogContent
       className="catalog-preview-dialog"
+      onFocusCapture={(event) => {
+        // The focus trap wraps with preventScroll; keep the focused control in this scrollport.
+        if (event.target instanceof HTMLElement) {
+          event.target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+        }
+      }}
       {...(!description && { "aria-describedby": undefined })}
     >
       <header className="pr-10">
