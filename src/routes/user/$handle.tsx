@@ -569,7 +569,14 @@ export function PublisherProfilePage({
     [handle, catalogTab, catalogSort],
   );
 
-  const githubHandle = publisher?.kind === "org" ? publisher.githubHandle : publisher?.handle;
+  const linkedUser = useQuery(
+    api.users.getById,
+    publisher?.kind === "user" && publisher.linkedUserId
+      ? { userId: publisher.linkedUserId }
+      : "skip",
+  );
+  // Personal publisher handles can differ from the login saved by GitHub sign-in.
+  const githubHandle = publisher?.kind === "org" ? publisher.githubHandle : linkedUser?.name;
 
   const publishedDisplay = useQuery(
     api.publishers.getPublishedDisplayManifest,
