@@ -147,7 +147,8 @@ function useAuditFeed(type: AuditTarget) {
 
   useEffect(() => {
     const node = sentinelRef.current;
-    if (!node || !cursor || status !== "idle") return () => {};
+    // Leave failed pages to the explicit retry instead of repeatedly rearming the observer.
+    if (!node || !cursor || status !== "idle" || error) return () => {};
     const generation = generationRef.current;
     let active = true;
     const observer = new IntersectionObserver(
@@ -171,7 +172,7 @@ function useAuditFeed(type: AuditTarget) {
       active = false;
       observer.disconnect();
     };
-  }, [cursor, fetchPage, status]);
+  }, [cursor, error, fetchPage, status]);
 
   return {
     rows,
