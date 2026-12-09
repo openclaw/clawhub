@@ -503,6 +503,8 @@ export default function Header() {
 
   const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Escape") {
+      // Native search clearing would fire onChange and reopen the typeahead.
+      event.preventDefault();
       setTypeaheadOpen(false);
       setMobileSearchOpen(false);
       return;
