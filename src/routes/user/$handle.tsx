@@ -648,7 +648,9 @@ export function PublisherProfilePage({
     const query = catalogSearch.trim().toLowerCase();
     if (!query) return activeItems;
     return activeItems.filter((item) => {
-      const haystack = `${item.displayName} ${item.summary ?? ""}`.toLowerCase();
+      const identifier =
+        item.kind === "plugin" ? parsePluginCatalogRoute(item).name : parseCatalogItemSlug(item);
+      const haystack = `${item.displayName} ${identifier} ${item.summary ?? ""}`.toLowerCase();
       return haystack.includes(query);
     });
   }, [catalogSearch, activeItems]);
