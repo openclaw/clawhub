@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useRouter } from "@tanstack/react-router";
 import type { TemplateCategorySlug } from "clawhub-schema/catalogMetadata";
 import { PackageSearch } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -61,6 +61,8 @@ function TemplatesPending() {
 }
 
 function TemplatesIndex() {
+  const router = useRouter();
+  const isFetching = Route.useMatch({ select: (match) => match.isFetching });
   const search = Route.useSearch();
   const initialPage = Route.useLoaderData();
   if ("error" in initialPage)
@@ -69,6 +71,9 @@ function TemplatesIndex() {
         <PackageSearch size={22} className="empty-state-icon" aria-hidden="true" />
         <p className="empty-state-title">Unable to load templates</p>
         <p className="empty-state-body">{initialPage.error}</p>
+        <Button type="button" onClick={() => void router.invalidate()} disabled={!!isFetching}>
+          {isFetching ? "Retrying..." : "Try again"}
+        </Button>
       </div>
     );
   return (
