@@ -223,6 +223,8 @@ export function SkillDetailPage({
   const [reportError, setReportError] = useState<string | null>(null);
   const [isSubmittingReport, setIsSubmittingReport] = useState(false);
   const [hasClientPostPublishSearch, setHasClientPostPublishSearch] = useState(false);
+  const pendingStars = useRef(new Set<Id<"skills">>());
+  const [pendingStarIds, setPendingStarIds] = useState<ReadonlySet<Id<"skills">>>(new Set());
   const [optimisticStar, setOptimisticStar] = useState<{
     skillId: Id<"skills">;
     starred: boolean;
@@ -630,7 +632,10 @@ export function SkillDetailPage({
   };
 
   const handleToggleStar = async () => {
-    if (!skill) return;
+    if (!skill || pendingStars.current.has(skill._id)) return;
+    // Lock synchronously so repeated activation cannot undo the pending toggle.
+    pendingStars.current.add(skill._id);
+    setPendingStarIds(new Set(pendingStars.current));
     const operation = captureAnalyticsOperation();
     const activeStar = activeOptimisticStar;
     const baselineStarred = activeStar?.baselineStarred ?? Boolean(effectiveIsStarred);
@@ -670,6 +675,9 @@ export function SkillDetailPage({
       });
       console.error("Failed to toggle bookmark", error);
       toast.error(getUserFacingConvexError(error, "Unable to update bookmark. Please try again."));
+    } finally {
+      pendingStars.current.delete(skill._id);
+      setPendingStarIds(new Set(pendingStars.current));
     }
   };
 
@@ -783,6 +791,7 @@ export function SkillDetailPage({
       isAuthenticated={isAuthenticated}
       isStaff={isStaff}
       isStarred={effectiveIsStarred}
+      isStarPending={pendingStarIds.has(skill._id)}
       onToggleStar={() => void handleToggleStar()}
       onOpenReport={openReportDialog}
       onRequireSignIn={requireSignIn}
