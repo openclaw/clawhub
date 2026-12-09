@@ -376,6 +376,14 @@ export function Settings() {
       setSelectedSourcePublisherId("");
       return;
     }
+    if (
+      selectedSourcePublisherId &&
+      officialGitHubSourcePublishers.some(
+        (entry) => entry.publisher._id === selectedSourcePublisherId,
+      )
+    ) {
+      return;
+    }
     const requestedPublisher = requestedOwnerHandle
       ? officialGitHubSourcePublishers.find(
           (entry) => entry.publisher.handle === requestedOwnerHandle,
@@ -383,14 +391,6 @@ export function Settings() {
       : null;
     if (requestedPublisher) {
       setSelectedSourcePublisherId(requestedPublisher.publisher._id);
-      return;
-    }
-    if (
-      selectedSourcePublisherId &&
-      officialGitHubSourcePublishers.some(
-        (entry) => entry.publisher._id === selectedSourcePublisherId,
-      )
-    ) {
       return;
     }
     setSelectedSourcePublisherId(officialGitHubSourcePublishers[0]?.publisher._id ?? "");
