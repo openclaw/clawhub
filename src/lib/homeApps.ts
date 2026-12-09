@@ -15,6 +15,7 @@ export type HomePluginShortcut = {
   name: string;
   description: string;
   packageName: string;
+  ownerHandle?: string;
 };
 
 export type HomeAppIcon =
@@ -372,6 +373,7 @@ export const HOME_PLUGIN_SHORTCUTS: HomePluginShortcut[] = [
     name: "Apple PIM",
     description: "Calendar, Reminders, Contacts, and Mail on macOS.",
     packageName: "apple-pim-cli",
+    ownerHandle: "omarshahine",
   },
 ];
 
