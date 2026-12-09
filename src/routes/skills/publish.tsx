@@ -82,6 +82,8 @@ type SkillPublishField = "slug" | "displayName" | "version" | "tags" | "license"
 
 export const Route = createFileRoute("/skills/publish")({
   validateSearch: parseSkillPublishSearch,
+  // Draft files and hidden release notes must not carry into a different publishing target.
+  remountDeps: ({ search }) => [search.updateSlug, search.ownerHandle],
   component: Upload,
 });
 
