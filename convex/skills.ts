@@ -6778,14 +6778,18 @@ async function paginatePublicSkillVersions(
   skillId: Id<"skills">,
   initialCursor: string | null,
   limit: number,
+  paginated = true,
 ) {
   if (!(await getPublicSkillMetadataOwner(ctx, await ctx.db.get(skillId)))) {
     return { items: [] as Doc<"skillVersions">[], nextCursor: null };
   }
-  const scanLimit = Math.max(
-    limit,
-    Math.min(MAX_FILTERED_PUBLIC_LIST_SCAN_ROWS, limit * MAX_FILTERED_PUBLIC_LIST_SCAN_PAGES),
-  );
+  // Cursor pages must not skip releases discarded by the slice below.
+  const scanLimit = paginated
+    ? limit
+    : Math.max(
+        limit,
+        Math.min(MAX_FILTERED_PUBLIC_LIST_SCAN_ROWS, limit * MAX_FILTERED_PUBLIC_LIST_SCAN_PAGES),
+      );
   const runPaginate = (pageCursor: string | null) =>
     ctx.db
       .query("skillVersions")
@@ -6838,7 +6842,7 @@ export const listVersions = query({
         return versions.map((version) => toPublicSkillVersion(version)!);
       }
     }
-    const publicVersions = await paginatePublicSkillVersions(ctx, args.skillId, null, limit);
+    const publicVersions = await paginatePublicSkillVersions(ctx, args.skillId, null, limit, false);
     return publicVersions.items.map((version) => toPublicSkillVersion(version)!);
   },
 });
