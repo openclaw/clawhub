@@ -346,11 +346,15 @@ function PluginsIndex() {
   const [catalogState, setCatalogState] = useState(() => ({
     loaderData: initialLoaderData,
     data: initialLoaderData ?? createPluginsLoadingData(),
+    loadMoreError: null as string | null,
   }));
   const catalogData =
     catalogState.loaderData === initialLoaderData
       ? catalogState.data
       : (initialLoaderData ?? catalogState.data);
+
+  const loadMoreError =
+    catalogState.loaderData === initialLoaderData ? catalogState.loadMoreError : null;
 
   // Defensive handling for when loader data is unavailable (SSR errors, etc.)
   const items = catalogData.items;
@@ -394,7 +398,11 @@ function PluginsIndex() {
       loadMoreAbortControllerRef.current = null;
       setIsLoadingMore(false);
       loadMoreInFlightRef.current = false;
-      setCatalogState({ loaderData: initialLoaderData, data: initialLoaderData });
+      setCatalogState({
+        loaderData: initialLoaderData,
+        data: initialLoaderData,
+        loadMoreError: null,
+      });
     }
     return () => loadMoreAbortControllerRef.current?.abort();
   }, [initialLoaderData]);
@@ -520,7 +528,13 @@ function PluginsIndex() {
     });
   };
   const canLoadMore =
-    !hasQuery && !isLoading && !apiError && !rateLimited && Boolean(nextCursor) && !isLoadingMore;
+    !hasQuery &&
+    !isLoading &&
+    !apiError &&
+    !rateLimited &&
+    !loadMoreError &&
+    Boolean(nextCursor) &&
+    !isLoadingMore;
 
   const loadMore = useCallback(async () => {
     if (!nextCursor || loadMoreInFlightRef.current) return;
@@ -540,8 +554,18 @@ function PluginsIndex() {
       if (controller.signal.aborted) return;
       setCatalogState((previous) => {
         if (previous.loaderData !== initialLoaderData) return previous;
+        // A failed later page must not hide loaded rows or discard their retry cursor.
+        if (data.apiError || data.rateLimited) {
+          return {
+            ...previous,
+            loadMoreError: data.rateLimited
+              ? `Too many requests. Try again ${formatRetryDelay(data.retryAfterSeconds)}.`
+              : "Unable to load more plugins.",
+          };
+        }
         return {
           ...previous,
+          loadMoreError: null,
           data: {
             ...data,
             items: [...previous.data.items, ...data.items],
@@ -647,9 +671,10 @@ function PluginsIndex() {
           )}
 
           {!isLoading && !hasQuery && (nextCursor || isLoadingMore) ? (
-            <div ref={loadMoreRef} className="mt-5 flex justify-center">
+            <div ref={loadMoreRef} className="mt-5 flex flex-col items-center gap-3">
+              {loadMoreError ? <p role="status">{loadMoreError}</p> : null}
               <Button variant="primary" type="button" onClick={loadMore} disabled={isLoadingMore}>
-                {isLoadingMore ? "Loading..." : "Load more"}
+                {isLoadingMore ? "Loading..." : loadMoreError ? "Try again" : "Load more"}
               </Button>
             </div>
           ) : null}
