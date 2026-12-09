@@ -67,6 +67,21 @@ export function resolveSkillReadmeHref(
   )}${ownerQuery}${versionQuery}${fragment}`;
 }
 
+export function resolvePackageReadmeHref(href: string, packageName: string, version: string) {
+  const safeHref = defaultUrlTransform(href);
+  if (!safeHref) return "";
+  const trimmed = safeHref.trim();
+  if (!trimmed || ABSOLUTE_OR_ROOT_HREF.test(trimmed)) return safeHref;
+
+  const { path, fragment } = splitFragment(trimmed);
+  const normalizedPath = normalizeRelativeSkillPath(path);
+  if (!normalizedPath) return "";
+
+  // Markdown URLs encode filenames; the file API expects the decoded archive path.
+  const filePath = encodeURIComponent(decodeURIComponent(normalizedPath));
+  return `/api/v1/packages/${encodeURIComponent(packageName)}/file?path=${filePath}&version=${encodeURIComponent(version)}${fragment}`;
+}
+
 export function resolveGitHubSkillReadmeHref(href: string, sourceBaseUrl: string) {
   const safeHref = defaultUrlTransform(href);
   if (!safeHref) return "";
