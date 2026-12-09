@@ -2942,7 +2942,7 @@ function useActiveSettingsView() {
   }, [hasCheckedHash, navigate]);
 
   const navigateToView = (view: SettingsView) => {
-    void navigate({ search: { view } });
+    void navigate({ search: { view, ownerHandle: search.ownerHandle } });
   };
 
   return {
