@@ -245,6 +245,10 @@ Local fixture data lives in `convex/devSeed.ts` and `fixtures/public-corpus/`.
 
 ## UI (SPA)
 
+Footer ecosystem links use the same stationary, wrapping layout at every width.
+Each link remains visible when focused or clicked; narrow screens must not move
+links through a clipped marquee. Destinations and the desktop layout stay unchanged.
+
 - Home: search + filters + trending/featured + “Highlighted” badge.
 - Skill detail: README render, files list, version history, tags, stats, badges.
 - Upload/edit: file picker + version + tag + changelog.
