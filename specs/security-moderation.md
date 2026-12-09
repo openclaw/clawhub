@@ -1094,6 +1094,15 @@ See also: [acceptable-usage.md](./acceptable-usage.md) for the marketplace polic
   scanner evidence grouped under `security.signals`. Clients should key install
   decisions off `ok`, `decision`, `reasons`, and `security.status` instead of
   re-deriving trust from individual signal payloads.
+- Verification does not require a Skill Card. Its decision rests only on the
+  moderation malware block and the ClawScan verdict. A Skill Card is a generated
+  summary of an already-scanned release, not separate security evidence, and
+  automatic generation is retired ([deploy](deploy.md)), so a required card could
+  never be satisfied for new releases (#5124). The envelope still reports
+  `card.available`; only a generated card whose bundle fingerprint matches the
+  release counts as available, so a publisher-supplied `skill-card.md` is never
+  presented as a generated card. Do not reintroduce `card.missing` as a failing
+  reason without restoring automatic generation first.
 - Skill Card completion owns a newly stored card until its attachment mutation succeeds. If attachment rejects a stale lease or unavailable version, delete only that new blob and preserve the original error if cleanup fails. Successful replacement retains prior card blobs and generated bundle fingerprints so existing installs remain resolvable.
 - Skill Card workers default to GPT-6 Luna with medium reasoning and the Standard
   service tier. Recipe-hash claims remain inactive until the separate activation after
