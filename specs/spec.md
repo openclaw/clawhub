@@ -274,6 +274,11 @@ SSR text (including an empty string) or errors for the matching version; reject
 late responses after leaving that version. GitHub-backed skills keep displaying
 their cached source content.
 
+Skill README heading fragments reveal their section even when the preview is
+collapsed. Clicked links, repeated clicks, and direct fragment URLs expand the
+README and focus the heading before scrolling below the header. IDs are page-prefixed;
+other Markdown surfaces and reserved detail-tab hashes retain their behavior.
+
 Public skill-detail metadata is registered in `publicSkillPage:getBySlug` so
 reads do not initialize publishing or schema compilation. The legacy
 `skills:getBySlug` registration shares the same implementation. Preserve owner

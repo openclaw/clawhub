@@ -1,5 +1,5 @@
 import type { ClawdisSkillMetadata } from "clawhub-schema";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { defaultUrlTransform } from "react-markdown";
 import type { Doc } from "../../convex/_generated/dataModel";
 import { isSkillInstallTab, type DetailTab, type SkillDetailTab } from "../lib/skillDetailTabs";
@@ -9,6 +9,7 @@ import { SkillInstallPanel } from "./SkillInstallCard";
 import { Skeleton } from "./ui/skeleton";
 
 const README_COLLAPSED_LINE_COUNT = 50;
+const README_HEADING_PREFIX = "skill-readme-";
 
 function SkillTabSkeleton() {
   return (
@@ -60,6 +61,27 @@ export function SkillDetailTabs({
     isSkillInstallTab(activeTab) && tabs.some((tab) => tab.id === activeTab) ? activeTab : null;
   const [isReadmeExpanded, setIsReadmeExpanded] = useState(false);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const readmeRef = useRef<HTMLDivElement>(null);
+  const scrollFrame = useRef<number | undefined>(undefined);
+  const revealReadmeHeading = useCallback((hash: string) => {
+    if (!hash || hash === "#") return;
+    let anchor: string;
+    try {
+      anchor = decodeURIComponent(hash.replace(/^#/, ""));
+    } catch {
+      return;
+    }
+    const heading = document.getElementById(`${README_HEADING_PREFIX}${anchor}`);
+    if (!heading || !readmeRef.current?.contains(heading)) return;
+    setIsReadmeExpanded(true);
+    if (scrollFrame.current !== undefined) cancelAnimationFrame(scrollFrame.current);
+    // Wait for the collapsed container to expand before the browser measures the heading.
+    scrollFrame.current = requestAnimationFrame(() => {
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView({ block: "start" });
+    });
+  }, []);
   const readmeLineCount = useMemo(
     () => readmeContent?.split(/\r\n|\n|\r/).length ?? 0,
     [readmeContent],
@@ -69,6 +91,17 @@ export function SkillDetailTabs({
   useEffect(() => {
     setIsReadmeExpanded(false);
   }, [readmeContent]);
+
+  useEffect(() => {
+    if (activeTab !== "readme" || !readmeContent) return undefined;
+    const reveal = () => revealReadmeHeading(window.location.hash);
+    reveal();
+    window.addEventListener("hashchange", reveal);
+    return () => {
+      window.removeEventListener("hashchange", reveal);
+      if (scrollFrame.current !== undefined) cancelAnimationFrame(scrollFrame.current);
+    };
+  }, [activeTab, readmeContent, revealReadmeHeading]);
 
   const selectTab = (tab: DetailTab) => {
     const scrollPosition =
@@ -135,10 +168,25 @@ export function SkillDetailTabs({
                 className={`skill-readme-preview${
                   isReadmeLong && !isReadmeExpanded ? " is-collapsed" : ""
                 }`}
+                ref={readmeRef}
+                onClickCapture={(event) => {
+                  if (
+                    event.button !== 0 ||
+                    event.metaKey ||
+                    event.ctrlKey ||
+                    event.shiftKey ||
+                    event.altKey
+                  )
+                    return;
+                  const href = (event.target as Element).closest("a")?.getAttribute("href");
+                  // Also reveal repeated clicks: an unchanged hash does not emit hashchange.
+                  if (href?.startsWith("#")) revealReadmeHeading(href);
+                }}
                 data-analytics-public-detail=""
               >
                 <MarkdownPreview
                   highlight={false}
+                  headingIdPrefix={README_HEADING_PREFIX}
                   urlTransform={(url, key) =>
                     key === "href" ? resolveReadmeHref(url) : defaultUrlTransform(url)
                   }
