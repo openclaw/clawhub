@@ -541,6 +541,10 @@ export function PublisherProfilePage({
   }, [handle, loaderPublisher, templatesTabAvailable]);
   const [catalogSort, setCatalogSort] = useState<ProfileCatalogSort>(DEFAULT_PROFILE_CATALOG_SORT);
   const [catalogSearch, setCatalogSearch] = useState("");
+  useEffect(() => {
+    // History navigation changes tabs without going through the tab click handler.
+    setCatalogSearch("");
+  }, [catalogTab]);
   const [selectedCatalogGroup, setSelectedCatalogGroup] = useState("all");
   const [showAllOrgs, setShowAllOrgs] = useState(false);
   const [isReportDialogOpen, setIsReportDialogOpen] = useState(false);
