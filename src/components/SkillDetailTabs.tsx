@@ -1,5 +1,5 @@
 import type { ClawdisSkillMetadata } from "clawhub-schema";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { defaultUrlTransform } from "react-markdown";
 import type { Doc } from "../../convex/_generated/dataModel";
 import { isSkillInstallTab, type DetailTab, type SkillDetailTab } from "../lib/skillDetailTabs";
@@ -59,6 +59,7 @@ export function SkillDetailTabs({
   const activeInstallTab =
     isSkillInstallTab(activeTab) && tabs.some((tab) => tab.id === activeTab) ? activeTab : null;
   const [isReadmeExpanded, setIsReadmeExpanded] = useState(false);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const readmeLineCount = useMemo(
     () => readmeContent?.split(/\r\n|\n|\r/).length ?? 0,
     [readmeContent],
@@ -89,7 +90,7 @@ export function SkillDetailTabs({
   return (
     <div className="tab-card detail-mobile-tabs skill-detail-tabs-card">
       <div className="tab-header" role="tablist" aria-label="Skill detail tabs">
-        {tabs.map((tab) => (
+        {tabs.map((tab, index) => (
           <button
             key={tab.id}
             id={`skill-tab-${tab.id}`}
@@ -98,7 +99,22 @@ export function SkillDetailTabs({
             role="tab"
             aria-selected={activeTab === tab.id}
             aria-controls={`skill-tabpanel-${tab.id}`}
+            tabIndex={activeTab === tab.id ? 0 : -1}
+            ref={(node) => {
+              tabRefs.current[index] = node;
+            }}
             onClick={() => selectTab(tab.id)}
+            onKeyDown={(event) => {
+              let next = index;
+              if (event.key === "ArrowRight") next = (index + 1) % tabs.length;
+              else if (event.key === "ArrowLeft") next = (index + tabs.length - 1) % tabs.length;
+              else if (event.key === "Home") next = 0;
+              else if (event.key === "End") next = tabs.length - 1;
+              else return;
+              event.preventDefault();
+              selectTab(tabs[next].id);
+              tabRefs.current[next]?.focus();
+            }}
           >
             {tab.label}
           </button>
@@ -111,6 +127,7 @@ export function SkillDetailTabs({
           role="tabpanel"
           id="skill-tabpanel-readme"
           aria-labelledby="skill-tab-readme"
+          tabIndex={0}
         >
           {readmeContent ? (
             <>
@@ -164,6 +181,7 @@ export function SkillDetailTabs({
           role="tabpanel"
           id="skill-tabpanel-evaluation"
           aria-labelledby="skill-tab-evaluation"
+          tabIndex={0}
         >
           {evaluationContent}
         </div>
@@ -175,6 +193,7 @@ export function SkillDetailTabs({
           role="tabpanel"
           id={`skill-tabpanel-${activeInstallTab}`}
           aria-labelledby={`skill-tab-${activeInstallTab}`}
+          tabIndex={0}
         >
           <SkillInstallPanel tab={activeInstallTab} clawdis={clawdis} osLabels={osLabels} />
         </div>
