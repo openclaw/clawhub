@@ -100,8 +100,13 @@ The desktop header, mobile menu, and Browse footer link to `/templates` alongsid
 the Plugins browse layout and reads the public package list and search APIs anonymously,
 with `family=template`. The URL keeps the search text (`q`) and category filter so a
 filtered view can be shared. Results show download counts and link to the existing
-publisher-scoped Template detail pages. Browse lists load more entries by cursor; text
-search returns up to 25 results without pagination.
+publisher-scoped Template detail pages. Browse, category and text-search results load
+more entries by cursor. Back/Forward restores the loaded page depth for that history
+entry and its query/category before restoring scroll. Keep only the last 20 depth
+records in browser memory; replay fresh pages and their returned cursors, never old
+catalog records or cursors. New query/category combinations start at the first page.
+If replay fails partway, retain the fetched rows and retry cursor, show the existing
+paging error, and wait for an explicit retry rather than retrying automatically.
 
 Global search also includes Templates. The header suggestions and `/search` list Templates as their own group, after
 Skills and before Creators, and read the same ranked Template catalog query as
