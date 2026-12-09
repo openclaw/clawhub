@@ -23,6 +23,10 @@ five-second deadline and catalog SSR errors at about 5.2 seconds. A six-second
 healthy response must render records rather than become an unavailable catalog.
 This budget is not a performance claim or permission to wait indefinitely.
 
+While a newer query edit is waiting for the search debounce, a completed older
+navigation must not copy its query back into the input. This also preserves newly
+committed IME text. Submitting or clearing cancels that pending edit normally.
+
 Navigation cancellation still aborts immediately. Requests that exceed the full
 budget still stop and render the existing API-error state; real API failures and
 rate limits retain their existing behavior. Do not add retry traffic, weaken auth,

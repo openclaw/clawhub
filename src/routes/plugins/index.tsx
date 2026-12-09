@@ -407,7 +407,8 @@ function PluginsIndex() {
   const lastManualQueryRef = useRef<string | null>(null);
 
   useEffect(() => {
-    setQuery(search.q ?? "");
+    // An older navigation must not overwrite text queued for the next search.
+    if (!searchNavigateTimer.current) setQuery(search.q ?? "");
   }, [search.q]);
 
   const hasQuery = Boolean(search.q?.trim());
@@ -532,6 +533,7 @@ function PluginsIndex() {
       setQuery(next);
       window.clearTimeout(searchNavigateTimer.current);
       searchNavigateTimer.current = window.setTimeout(() => {
+        searchNavigateTimer.current = 0;
         navigateToPluginSearch(next, true);
       }, 250);
     },
@@ -541,11 +543,13 @@ function PluginsIndex() {
   const handleSearchSubmit = () => {
     emitPublicSearchSubmission(query, "plugins", "catalog");
     window.clearTimeout(searchNavigateTimer.current);
+    searchNavigateTimer.current = 0;
     navigateToPluginSearch(query, false);
   };
 
   const handleClearSearch = () => {
     window.clearTimeout(searchNavigateTimer.current);
+    searchNavigateTimer.current = 0;
     lastManualQueryRef.current = null;
     manualSearchNavigation.pending = null;
     setQuery("");
