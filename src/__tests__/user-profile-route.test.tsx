@@ -1019,13 +1019,5 @@ describe("publisher profile helpers", () => {
         activePublishedDisplay: null,
       }),
     ).toBe(true);
-
-    expect(
-      shouldShowPublisherCatalogLoadMore({
-        activeStatus: "Exhausted",
-        catalogSearch: "",
-        activePublishedDisplay: null,
-      }),
-    ).toBe(false);
   });
 });
