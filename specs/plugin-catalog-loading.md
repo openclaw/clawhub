@@ -40,3 +40,7 @@ in browser memory, never plugin records or credentials. Refetch each page throug
 the same anonymous API and abort chain; category/sort navigations get their own
 history entry state. Stop restoration on the first paging error, retaining loaded
 rows and their retry cursor instead of automatically retrying failed requests.
+
+The mobile category picker returns focus to its trigger after a selection or
+Escape from inside the picker. Outside dismissal keeps focus at its destination,
+so continuing with catalog search does not jump back to the category control.
