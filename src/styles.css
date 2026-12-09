@@ -17621,7 +17621,7 @@ a.home-v2-apps-see-all:focus-visible svg {
   max-width: 720px;
   /* Reserve the taller (terminal) height so switching tabs never resizes the
      section — otherwise the % background reflows and the artwork jumps. */
-  min-height: 184px;
+  min-height: 230px;
   margin: 0 auto;
 }
 
@@ -17690,10 +17690,9 @@ a.home-v2-apps-see-all:focus-visible svg {
 }
 
 .home-v2-byos-copy.skill-install-copy-button {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  width: auto;
+  display: flex;
+  width: max-content;
+  margin: 0 12px 12px auto;
 }
 
 .home-v2-byos-prompt-spark {
@@ -17702,7 +17701,7 @@ a.home-v2-apps-see-all:focus-visible svg {
 
 .home-v2-byos-prompt-text {
   margin: 0;
-  padding: 18px 56px 18px 18px;
+  padding: 18px;
   font-size: 14.5px;
   line-height: 1.6;
   color: var(--hv2-text-secondary);
