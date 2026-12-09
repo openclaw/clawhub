@@ -358,6 +358,10 @@ export function Settings() {
   );
 
   useEffect(() => {
+    if (requestedOwnerHandle) setSelectedOrgHandle(requestedOwnerHandle);
+  }, [requestedOwnerHandle]);
+
+  useEffect(() => {
     if (requestedRepo) setGithubRepo(requestedRepo);
   }, [requestedRepo]);
 
@@ -2942,7 +2946,7 @@ function useActiveSettingsView() {
   }, [hasCheckedHash, navigate]);
 
   const navigateToView = (view: SettingsView) => {
-    void navigate({ search: { view, ownerHandle: search.ownerHandle } });
+    void navigate({ search: { view } });
   };
 
   return {
