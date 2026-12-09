@@ -159,6 +159,24 @@ metadata. The release path may honor a stored reservation timestamp only while
 the current hide provenance is still owner-initiated (`hiddenBy === ownerUserId`).
 Moderator/security hides are not owner unpublishes and do not expire.
 
+## Bare skill slug lookups
+
+An unscoped skill request, such as `/api/v1/skills/<slug>` or
+`clawhub install <slug>`, names no publisher. It may resolve only when one
+skill is the clear match across every publisher that uses the slug.
+
+The lookup reads a bounded page of skill rows and historical aliases for the
+slug, including hidden and deleted rows. When either page has more rows than
+the bound, the candidate set is incomplete: treat the slug as ambiguous and
+return the ambiguous-slug response, never a skill chosen from the partial page.
+A later publisher's row may sit past the bound. An owner-qualified request
+still resolves that owner's skill. The official-only web shortcut
+(`resolveOfficialSkillShortcut`) follows the same rule and continues past the
+bound with a cursor instead of guessing.
+
+The cost is that a slug whose stored history exceeds the bound answers as
+ambiguous even when only one live skill remains, so callers must add the owner.
+
 ## Adding an official extension
 
 When OpenClaw ships a new extension:
