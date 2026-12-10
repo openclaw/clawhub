@@ -466,9 +466,9 @@ describe("public skill version queries", () => {
       limit: 1,
     } as never)) as { items: Array<{ version: string }>; nextCursor: string | null };
 
-    expect(result).toEqual({ items: [], nextCursor: "12" });
+    expect(result).toEqual({ items: [], nextCursor: "1" });
     expect(paginated.paginate).toHaveBeenCalledOnce();
-    expect(paginated.paginate).toHaveBeenCalledWith({ cursor: null, numItems: 12 });
+    expect(paginated.paginate).toHaveBeenCalledWith({ cursor: null, numItems: 1 });
   });
 
   it.each(["admin", "moderator"] as const)(
@@ -710,7 +710,7 @@ describe("public skill version queries", () => {
         ["softDeletedAt", undefined],
       ]),
     );
-    expect(paginate).toHaveBeenCalledWith({ cursor: "active-page", numItems: 12 });
+    expect(paginate).toHaveBeenCalledWith({ cursor: "active-page", numItems: 1 });
   });
 
   it("recovers public version pagination from stale pre-active-index cursors", async () => {
@@ -742,7 +742,7 @@ describe("public skill version queries", () => {
 
     expect(result).toEqual({ items: [], nextCursor: null });
     expect(paginate).toHaveBeenCalledTimes(1);
-    expect(paginate).toHaveBeenCalledWith({ cursor: "legacy-by-skill-cursor", numItems: 12 });
+    expect(paginate).toHaveBeenCalledWith({ cursor: "legacy-by-skill-cursor", numItems: 1 });
   });
 
   it("sanitizes latestVersion in listWithLatest", async () => {
