@@ -1045,6 +1045,7 @@ field to be absent when querying registries that predate it.
 
 Notes:
 
+- `package.latestVersionPublication`, when present, identifies the trusted GitHub Actions workflow that published `package.latestVersion`. See `version.publication` below for its fields.
 - Skills and Templates can also resolve through this route in the unified catalog.
 - Package read routes also accept a Template's publisher-qualified reference:
   `@publisher/slug` resolves an unscoped Template `slug` owned by `publisher`
@@ -1111,6 +1112,7 @@ verification, artifact metadata, and scan data.
 
 Notes:
 
+- `version.publication`, when present, contains `kind: "github-actions"`, `repository`, `workflow` (filename), and `runId`. It identifies the workflow that authenticated this publish, not how the artifact was built. Manual publishes and releases with no recorded actor omit the field.
 - Template versions may include bounded `version.templateManifestSummary`; full
   manifests remain only in the exact immutable artifact.
 - `version.pluginManifestSummary` exposes optional declared `contracts` (capability

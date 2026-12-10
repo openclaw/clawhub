@@ -2,6 +2,7 @@ import type {
   PackageArtifactSummary,
   PackageChannel,
   PackageFamily as PublicPackageFamily,
+  WorkflowPublication,
 } from "clawhub-schema";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
@@ -50,6 +51,7 @@ type PublicPackageDoc = {
   tags: Record<string, Id<"packageReleases">>;
   latestReleaseId?: Id<"packageReleases">;
   latestVersion?: string | null;
+  latestVersionPublication?: WorkflowPublication;
   categories?: string[];
   topics?: string[];
   compatibility?: Doc<"packages">["compatibility"];
@@ -62,6 +64,15 @@ type PublicPackageDoc = {
   createdAt: number;
   updatedAt: number;
 };
+
+// Only the recorded authentication actor identifies the publisher, never uploaded source metadata.
+function workflowPublication(
+  actor: Doc<"packageReleases">["publishActor"],
+): WorkflowPublication | undefined {
+  if (actor?.kind !== "github-actions") return undefined;
+  const { kind, repository, workflow, runId } = actor;
+  return { kind, repository, workflow, runId };
+}
 
 function normalizePublicPackageSourcePath(sourcePath: unknown) {
   if (typeof sourcePath !== "string") return undefined;
@@ -123,6 +134,9 @@ export function toPublicPackage(
     tags: pkg.tags,
     latestReleaseId: pkg.latestReleaseId,
     latestVersion,
+    latestVersionPublication: isPublishedPackageRelease(latestRelease, pkg._id)
+      ? workflowPublication(latestRelease.publishActor)
+      : undefined,
     categories: pkg.categories,
     topics: pkg.topics,
     compatibility: pkg.compatibility,
@@ -154,10 +168,12 @@ export function toPublicPackageRelease(release: Doc<"packageReleases">, family: 
   family = resolvePackageReleaseFamily(family, release);
   if (family === "claw") {
     const sourcePath = release.verification?.sourcePath ?? getReleaseSourcePath(release);
+    const publication = workflowPublication(release.publishActor);
     return {
       _id: release._id,
       packageId: release.packageId,
       version: release.version,
+      ...(publication ? { publication } : {}),
       changelog: release.changelog,
       summary: release.summary,
       icon: release.icon,
@@ -210,13 +226,13 @@ export function toPublicPluginRelease(release: Doc<"packageReleases">) {
     extractedTemplateManifest?: unknown;
   };
   const sourcePath = release.verification?.sourcePath ?? getReleaseSourcePath(release);
-  if (!release.verification || !sourcePath) return publicRelease;
+  const publication = workflowPublication(release.publishActor);
   return {
     ...publicRelease,
-    verification: {
-      ...release.verification,
-      sourcePath,
-    },
+    ...(publication ? { publication } : {}),
+    ...(release.verification && sourcePath
+      ? { verification: { ...release.verification, sourcePath } }
+      : {}),
   };
 }
 
