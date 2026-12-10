@@ -12,14 +12,14 @@ Install @convex-dev/agent for durable threads, message history, tool-calls, and 
 ## Workflow
 
 1. Install @convex-dev/agent + @convex-dev/ai-sdk-provider; add the agent component to convex.config.ts.
-2. Define the agent (tools, instructions) with `languageModel: convexGateway("provider/model")` — no API key needed (needs convex 1.45+ on a Convex Cloud deployment, paid plan).
+2. Define the agent (tools, instructions) with `languageModel: convexGateway("provider/model")` — no API key needed (needs convex 1.46+, a paid plan, and a cloud deployment or a local one linked to a project).
 3. Create threads + stream messages; persist history in Convex.
-4. For RAG: embed docs into a vector index and retrieve in the tool. The gateway does not serve embeddings yet, so store the embedding provider's key via the `env` micro power.
-5. Only if the gateway is unavailable (free plan, self-hosted, local backend): call the provider SDK with a key stored via the `env` micro power.
+4. For RAG: embed docs into a vector index and retrieve in the tool. Use `convexGateway.embeddingModel("openai/text-embedding-3-small")` for the embeddings.
+5. Only if the gateway is unavailable (free plan, self-hosted, anonymous local deployment): call the provider SDK with a key stored via the `env` micro power.
 
 ## Rules
 
-- Default to the Convex AI Gateway (`convexGateway` from @convex-dev/ai-sdk-provider) for model calls; fall back to a provider key in Convex env only where the gateway is unavailable (free plan, self-hosted, local backend).
-- Never expose a provider API key client-side; when one is needed (embeddings, gateway fallback), keep it in Convex env via the `env` micro power.
+- Default to the Convex AI Gateway (`convexGateway` from @convex-dev/ai-sdk-provider) for model calls; fall back to a provider key in Convex env only where the gateway is unavailable (free plan, self-hosted, anonymous local deployment).
+- Never expose a provider API key client-side; when one is needed (gateway fallback), keep it in Convex env via the `env` micro power.
 - Run model calls in actions ('use node' if the SDK needs it).
 - Persist threads/messages in Convex for durability + reactivity.
