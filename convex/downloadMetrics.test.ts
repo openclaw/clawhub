@@ -240,7 +240,9 @@ describe("download metric helpers", () => {
     expect(indexCalls.map((call) => call.table)).toEqual([
       "downloadMetricDedupes",
       "packageInstallMetricDedupes",
+      "packageInstallSourceMetricDedupes",
     ]);
+    expect(indexCalls[2]?.indexName).toBe("by_day");
     expect(indexCalls[1]?.indexName).toBe("by_day");
     expect(delete_).toHaveBeenCalledWith("packageInstallMetricDedupes:one");
     expect(delete_).toHaveBeenCalledWith("packageInstallMetricDedupes:two");

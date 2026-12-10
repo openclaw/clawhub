@@ -1282,10 +1282,18 @@ Notes:
 
 Downloads the version artifact through the explicit resolver path.
 
+Query params:
+
+- `installSource` (optional): analytics attribution for where an OpenClaw plugin install started.
+  Recognized values are `openclaw-control-ui`, `openclaw-chat`, `openclaw-cli`, and
+  `openclaw-welcome`. A missing or unrecognized value is ignored and the download is served
+  unchanged. The value grants no access. See [Telemetry](/telemetry#install-source-labels).
+
 Notes:
 
 - ClawPack versions stream the exact uploaded npm-pack `.tgz` bytes.
-- Legacy ZIP versions redirect to `/api/v1/packages/{name}/download?version=`.
+- Legacy ZIP versions redirect to `/api/v1/packages/{name}/download?version=`, keeping a
+  recognized `installSource`.
 - Uses the download rate bucket.
 
 ### `GET /api/v1/packages/{name}/readiness`
@@ -1653,6 +1661,7 @@ Query params:
 
 - `version` (optional)
 - `tag` (optional)
+- `installSource` (optional): the same attribution label as the artifact download route.
 
 Notes:
 

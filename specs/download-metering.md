@@ -38,6 +38,48 @@ committed historical counters. Do not infer or backfill past events from those
 counters. This adds no public telemetry endpoint, external scheduler, or new
 counter pipeline.
 
+## Install source counts
+
+OpenClaw labels the package download of a plugin install with the surface where the install
+started: `installSource=openclaw-control-ui | openclaw-chat | openclaw-cli | openclaw-welcome`.
+The label is analytics attribution only. It is not authorization, grants no access, and changes
+no response. A missing or unrecognized value is ignored, the same as an unrecognized
+`searchSource`, so OpenClaw and ClawHub can ship in either order.
+
+Source counts are a separate measurement, not a breakdown of the existing counters. The label
+never reaches `recordDownloadMetricInternal` or `recordPackageInstallInternal`: a labelled and an
+unlabelled download write identical `downloadMetricDedupes`, `packageInstallMetricDedupes` and
+`packageStatEvents` rows. The source mutation runs after them in its own transaction, so a failure
+or write conflict there cannot roll back a download count.
+
+`packageInstallSourceMetricDedupes` holds one row per source, package, identity kind, identity
+hash, and UTC day. It reuses the download identity hash and is pruned by the same job on the same
+14-day window; source counting must not retain an identity hash any longer than download counting
+does. A newly inserted row adds one to that package's `packageInstallSourceDailyStats.downloads`.
+If it is the identity's first row for the source that day, it also adds one to
+`installSourceDailyStats.identities`. That is the top-line number: a setup that installs three
+plugins from the welcome chat in one day counts once for `openclaw-welcome` and once for each
+plugin.
+
+The two daily tables hold no identity and are kept as product analytics. They are written only for
+labelled downloads, so the per-download counter write the admin report avoids does not apply to
+ordinary skill or package traffic.
+
+Accepted inaccuracy, from following the per-day pattern instead of remembering identities:
+
+- An identity counts again on each UTC day it installs from a source. Summing days gives
+  identity-days, not distinct identities, and "once ever" is not available.
+- An install session that crosses UTC midnight counts on both days.
+- Anonymous identity is the client IP. Setups sharing an IP count once per day; one setup whose IP
+  changes, or that signs in to ClawHub part-way through, counts more than once.
+- A download is counted when it is served, whether or not the install then succeeds.
+- Nothing is counted while download metrics are paused or when no identity is available, and
+  those gaps are not backfilled.
+
+Operators read the counts with
+`bunx convex run downloadMetrics:getInstallSourceReportInternal '{"startDay":<ms>,"endDay":<ms>}'`
+for an inclusive window of at most 31 UTC days. There is no public or admin HTTP surface.
+
 ## Identity Hashing
 
 The identity hash input includes the identity kind:

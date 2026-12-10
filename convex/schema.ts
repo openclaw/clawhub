@@ -15,6 +15,7 @@ import { EMBEDDING_DIMENSIONS } from "./lib/embeddings";
 import { endorAnalysisValidator } from "./lib/endorAnalysis";
 import { editorialSelection, featuredPublication } from "./lib/featuredSelections";
 import { storedFilesValidator } from "./lib/fileValidators";
+import { installSource } from "./lib/installSource";
 import {
   packageLeaderboardEntryValidator,
   skillLeaderboardEntryValidator,
@@ -4035,6 +4036,39 @@ const packageInstallMetricDedupes = defineTable({
   ])
   .index("by_day", ["dayStart"]);
 
+const packageInstallSourceMetricDedupes = defineTable({
+  source: installSource,
+  packageId: v.id("packages"),
+  identityKind: downloadMetricIdentityKind,
+  identityHash: v.string(),
+  dayStart: v.number(),
+  createdAt: v.number(),
+})
+  // Identity fields lead so one prefix answers "has this identity counted for the source today?".
+  .index("by_source_identity_day_package", [
+    "source",
+    "identityKind",
+    "identityHash",
+    "dayStart",
+    "packageId",
+  ])
+  .index("by_day", ["dayStart"]);
+
+const installSourceDailyStats = defineTable({
+  source: installSource,
+  dayStart: v.number(),
+  identities: v.number(),
+  updatedAt: v.number(),
+}).index("by_source_day", ["source", "dayStart"]);
+
+const packageInstallSourceDailyStats = defineTable({
+  source: installSource,
+  dayStart: v.number(),
+  packageId: v.id("packages"),
+  downloads: v.number(),
+  updatedAt: v.number(),
+}).index("by_source_day_package", ["source", "dayStart", "packageId"]);
+
 const installTelemetryDedupes = defineTable({
   userId: v.id("users"),
   skillId: v.id("skills"),
@@ -4396,6 +4430,9 @@ export default defineSchema({
   httpRateLimitKeysV2: httpRateLimitKeys,
   downloadMetricDedupes,
   packageInstallMetricDedupes,
+  packageInstallSourceMetricDedupes,
+  installSourceDailyStats,
+  packageInstallSourceDailyStats,
   installTelemetryDedupes,
   reservedSlugs,
   reservedHandles,

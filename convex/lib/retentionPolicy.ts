@@ -481,6 +481,21 @@ export const RETENTION_POLICIES = {
       retention: "14 days.",
     },
   ),
+  packageInstallSourceMetricDedupes: ephemeral(
+    "Install source dedupe rows are only needed for recent metric windows.",
+    {
+      expirationField: "dayStart",
+      expirationIndex: "by_day",
+      prune: "downloadMetrics.pruneDownloadMetricDedupesInternal",
+      retention: "14 days.",
+    },
+  ),
+  installSourceDailyStats: permanent(
+    "Daily aggregate install source counts are product analytics without identities.",
+  ),
+  packageInstallSourceDailyStats: permanent(
+    "Daily aggregate per-package install source counts are product analytics without identities.",
+  ),
   installTelemetryDedupes: ephemeral(
     "Install telemetry dedupe rows are only needed for recent metric windows.",
     {
