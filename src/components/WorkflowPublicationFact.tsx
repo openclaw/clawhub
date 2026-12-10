@@ -20,13 +20,15 @@ export function WorkflowPublicationFact({
       <span>v{version}</span>
       {workflowRunHref ? (
         <a
+          className="inline-flex max-w-full items-center gap-1 hover:underline"
           href={workflowRunHref}
           target="_blank"
           rel="noopener noreferrer"
           aria-label={`View ${publication.workflow} run for v${version} in ${publication.repository}`}
           data-analytics-public-detail=""
         >
-          {publication.workflow} <ArrowUpRight size={12} aria-hidden="true" />
+          <span>{publication.workflow}</span>
+          <ArrowUpRight className="shrink-0" size={12} aria-hidden="true" />
         </a>
       ) : (
         publication.workflow
