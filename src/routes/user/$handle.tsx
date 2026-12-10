@@ -1,6 +1,5 @@
 import { useAuthActions } from "@convex-dev/auth/react";
 import { createFileRoute, Link, notFound, redirect } from "@tanstack/react-router";
-import { normalizeCatalogTopic } from "clawhub-schema/catalogMetadata";
 import { ConvexHttpClient } from "convex/browser";
 import { usePaginatedQuery, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
@@ -666,13 +665,14 @@ export function PublisherProfilePage({
 
   const activePublishedDisplay = catalogTab === "skills" ? publishedDisplay : null;
 
+  // Only a publisher's own skills.sh.json arranges sections. Topics are free-text search
+  // keywords, so they never group a profile; everything else renders as one list.
   const catalogGroups = useMemo(() => {
-    if (catalogTab === "stars") return [];
     if (activePublishedDisplay && catalogSearch.trim().length === 0) {
       return displaySectionsToCatalogGroups(activePublishedDisplay);
     }
-    return groupPublisherCatalogItemsByTopic(filteredItems);
-  }, [activePublishedDisplay, catalogSearch, catalogTab, filteredItems]);
+    return [];
+  }, [activePublishedDisplay, catalogSearch]);
 
   useEffect(() => {
     setSelectedCatalogGroup("all");
@@ -1032,7 +1032,6 @@ export function PublisherProfilePage({
   );
 }
 
-const UNCATEGORIZED_GROUP_KEY = "other";
 const UNCATEGORIZED_GROUP_TITLE = "Uncategorized";
 
 export type PublisherCatalogGroup = {
@@ -1051,29 +1050,6 @@ export function displaySectionsToCatalogGroups(
     description: section.description,
     items: section.items,
   }));
-}
-
-export function groupPublisherCatalogItemsByTopic(
-  items: PublicPublisherCatalogItem[],
-): PublisherCatalogGroup[] {
-  const groups = new Map<string, { title: string; items: PublicPublisherCatalogItem[] }>();
-  for (const item of items) {
-    const rawTopic = item.topics?.[0]?.trim();
-    const title = rawTopic || UNCATEGORIZED_GROUP_TITLE;
-    const key = rawTopic
-      ? (normalizeCatalogTopic(rawTopic) ?? rawTopic.toLocaleLowerCase("en-US"))
-      : UNCATEGORIZED_GROUP_KEY;
-    const group = groups.get(key) ?? { title, items: [] };
-    group.items.push(item);
-    groups.set(key, group);
-  }
-  return [...groups.entries()]
-    .map(([key, value]) => ({ key, ...value }))
-    .sort((left, right) => {
-      if (left.key === UNCATEGORIZED_GROUP_KEY) return 1;
-      if (right.key === UNCATEGORIZED_GROUP_KEY) return -1;
-      return left.title.localeCompare(right.title);
-    });
 }
 
 export function buildPublisherGroupTabOptions(
