@@ -3,7 +3,7 @@
 import { register as registerRateLimiter } from "@convex-dev/rate-limiter/test";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { hashToken } from "./lib/tokens";
 import schema from "./schema";
@@ -17,7 +17,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllEnvs());
 
-async function fixture() {
+async function fixture(extraHeldUpdates = 0) {
   const t = convexTest(schema, modules);
   registerRateLimiter(t, "rateLimiterV2");
   await t.run(async (ctx) => {
@@ -76,6 +76,10 @@ async function fixture() {
     for (const [slug, publisherId, hasApproved] of [
       ["public-old", alice, true],
       ["only-held-versions", empty, false],
+      ...Array.from(
+        { length: extraHeldUpdates },
+        (_, i) => [`held-update-${i}`, alice, false] as const,
+      ),
     ] as const) {
       const existing = await ctx.db
         .query("skills")
@@ -141,6 +145,24 @@ async function fixture() {
   });
   return t;
 }
+
+it("continues the owner's scan in another transaction before exceeding the fallback read budget", async () => {
+  const t = await fixture(7);
+  const first = await t.query(internal.publishers.listPublicSkillBatchInternal, {
+    handle: "alice",
+    after: null,
+    numItems: 200,
+  });
+  // The raw batch may contain multiple pending releases with near-limit manifests.
+  expect(first.scanAfter).not.toBeNull();
+  const response = await t.fetch("/api/v1/skills?owner=alice&limit=200");
+  const body = await response.json();
+  expect(body.items.map((item: { slug: string }) => item.slug)).toEqual([
+    "public-new",
+    "public-old",
+  ]);
+  expect(body.nextCursor).toBeNull();
+});
 
 it("rejects invalid scopes, mixed filters and cursors from another publisher", async () => {
   const t = await fixture();

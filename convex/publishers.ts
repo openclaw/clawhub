@@ -2765,10 +2765,22 @@ async function readPublicPublisherSkillPage(
             upperBoundInclusive: false,
           });
   const result = await pageQuery.paginate(opts);
-  const last = result.page.at(-1);
+  // The HTTP index scan is byte-bounded, but resolving one pending update can
+  // read two additional near-limit version manifests. Keep at most five such
+  // resolutions per transaction without shrinking ordinary public/hidden scans.
+  let pending = 0;
+  const cutoff =
+    apiAfter === undefined
+      ? -1
+      : result.page.findIndex(
+          (skill) =>
+            isPublicSkillDoc(skill) && isHostedSkillPendingPublicReview(skill) && ++pending > 5,
+        );
+  const rows = cutoff === -1 ? result.page : result.page.slice(0, cutoff);
+  const last = rows.at(-1);
   return {
-    result: { ...result, page: await publicPublishedSkills(ctx, result.page) },
-    scanAfter: !result.isDone && last ? skillPosition(last) : null,
+    result: { ...result, page: await publicPublishedSkills(ctx, rows) },
+    scanAfter: (cutoff !== -1 || !result.isDone) && last ? skillPosition(last) : null,
   };
 }
 
