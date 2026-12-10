@@ -164,6 +164,28 @@ it("continues the owner's scan in another transaction before exceeding the fallb
   expect(body.nextCursor).toBeNull();
 });
 
+it("preserves a native continuation when pending updates exceed one profile read budget", async () => {
+  const t = await fixture(9);
+  const page = (cursor: string | null) =>
+    t.query(api.publishers.listPublishedPage, {
+      handle: "alice",
+      kind: "skill",
+      sort: "recent",
+      paginationOpts: { numItems: 24, cursor },
+    });
+  let result = await page(null);
+  expect(result.isDone).toBe(false);
+  const slugs = result.page.map((item) => item.slug);
+  const seen = new Set<string>();
+  while (!result.isDone) {
+    expect(seen.has(result.continueCursor)).toBe(false);
+    seen.add(result.continueCursor);
+    result = await page(result.continueCursor);
+    slugs.push(...result.page.map((item) => item.slug));
+  }
+  expect(slugs).toEqual(["public-new", "public-old"]);
+});
+
 it("rejects invalid scopes, mixed filters and cursors from another publisher", async () => {
   const t = await fixture();
   for (const query of [
@@ -199,7 +221,18 @@ it.each(["anonymous", "authenticated owner"])(
       sort: "recent",
       paginationOpts: { numItems: 24, cursor: null },
     });
-    expect(profile.page.map((item) => item.slug)).toEqual(["public-new", "public-old"]);
+    const profileSlugs = profile.page.map((item) => item.slug);
+    let profilePage = profile;
+    while (!profilePage.isDone) {
+      profilePage = await t.query(api.publishers.listPublishedPage, {
+        handle: "alice",
+        kind: "skill",
+        sort: "recent",
+        paginationOpts: { numItems: 24, cursor: profilePage.continueCursor },
+      });
+      profileSlugs.push(...profilePage.page.map((item) => item.slug));
+    }
+    expect(profileSlugs).toEqual(["public-new", "public-old"]);
     const headers = caller === "anonymous" ? undefined : { Authorization: `Bearer ${token}` };
     async function page(owner: string, cursor?: string) {
       const params = new URLSearchParams({ owner, limit: "1", ...(cursor ? { cursor } : {}) });

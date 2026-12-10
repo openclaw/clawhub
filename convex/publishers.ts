@@ -166,8 +166,12 @@ type PublisherListSummary = {
   visibility?: PublicPublisherVisibility;
 };
 
+function isPublicPublishedSkill(skill: Doc<"skills">) {
+  return isPublicSkillDoc(skill);
+}
+
 async function publicPublishedSkill(ctx: Pick<QueryCtx, "db">, skill: Doc<"skills">) {
-  if (!isPublicSkillDoc(skill)) return null;
+  if (!isPublicPublishedSkill(skill)) return null;
   if (!isHostedSkillPendingPublicReview(skill)) return skill;
   // A pending hosted update only appears if the existing browse policy can
   // resolve an approved release. Never present the pending release or its tags.
@@ -398,7 +402,7 @@ async function getPublisherPublishedRows(
       .collect(),
   ]);
   return {
-    skills: await publicPublishedSkills(ctx, skills),
+    skills: skills.filter(isPublicPublishedSkill),
     packages: options?.includeUnpublishedPackages
       ? packages
       : packages.filter((pkg) => !hasNoPublishedPackageVersions(pkg)),
@@ -426,7 +430,7 @@ async function getPublisherPublishedPreviewRows(
       .take(PUBLISHER_LIST_PREVIEW_SCAN_LIMIT),
   ]);
   return {
-    skills: await publicPublishedSkills(ctx, skills),
+    skills: skills.filter(isPublicPublishedSkill),
     packages: packages
       .filter(isPublicPublisherCatalogPackage)
       .slice(0, PUBLISHER_LIST_PREVIEW_LIMIT),
@@ -589,8 +593,8 @@ function decodeIndexedPublisherEndCursor(endCursor: string | null | undefined) {
   return endCursor.startsWith("indexed:") ? endCursor.slice("indexed:".length) : endCursor;
 }
 
-function paginatePublisherItems(
-  items: PublisherCatalogItem[],
+function paginatePublisherItems<T>(
+  items: T[],
   paginationOpts: { cursor: string | null; numItems: number },
   mode: Exclude<PublisherPageCursorMode, "indexed">,
 ) {
@@ -2679,9 +2683,8 @@ export const listStarredPage = query({
     const items = (
       await Promise.all(
         starRows.map(async (star): Promise<PublisherCatalogItem | null> => {
-          const row = await ctx.db.get(star.skillId);
-          const skill = row && (await publicPublishedSkill(ctx, row));
-          if (!skill) return null;
+          const skill = await ctx.db.get(star.skillId);
+          if (!skill || !isPublicPublishedSkill(skill)) return null;
           const ownerPublisher = skill.ownerPublisherId
             ? await ctx.db.get(skill.ownerPublisherId)
             : null;
@@ -2727,6 +2730,10 @@ export const listStarredPage = query({
   },
 });
 
+// Each pending update may require two near-limit version manifests in addition to the skill rows.
+const PUBLISHER_SKILL_FALLBACKS_PER_TRANSACTION = 5;
+const PUBLISHER_SKILL_SCAN_BYTES = 2 * 1024 * 1024;
+
 type PublisherSkillPosition = { updatedAt: number; creationTime: number; id: string };
 
 function skillPosition(skill: Doc<"skills">): PublisherSkillPosition {
@@ -2764,7 +2771,21 @@ async function readPublicPublisherSkillPage(
             ],
             upperBoundInclusive: false,
           });
-  const result = await pageQuery.paginate(opts);
+  // Let Convex issue the native continuation/split cursors. A client-supplied
+  // endCursor overrides numItems, so also bound the rows and bytes read.
+  const result = await pageQuery.paginate(
+    apiAfter === undefined
+      ? {
+          ...opts,
+          numItems: Math.min(opts.numItems, PUBLISHER_SKILL_FALLBACKS_PER_TRANSACTION),
+          maximumRowsRead: Math.min(
+            opts.maximumRowsRead ?? Infinity,
+            PUBLISHER_SKILL_FALLBACKS_PER_TRANSACTION,
+          ),
+          maximumBytesRead: Math.min(opts.maximumBytesRead ?? Infinity, PUBLISHER_SKILL_SCAN_BYTES),
+        }
+      : opts,
+  );
   // The HTTP index scan is byte-bounded, but resolving one pending update can
   // read two additional near-limit version manifests. Keep at most five such
   // resolutions per transaction without shrinking ordinary public/hidden scans.
@@ -2774,7 +2795,9 @@ async function readPublicPublisherSkillPage(
       ? -1
       : result.page.findIndex(
           (skill) =>
-            isPublicSkillDoc(skill) && isHostedSkillPendingPublicReview(skill) && ++pending > 5,
+            isPublicSkillDoc(skill) &&
+            isHostedSkillPendingPublicReview(skill) &&
+            ++pending > PUBLISHER_SKILL_FALLBACKS_PER_TRANSACTION,
         );
   const rows = cutoff === -1 ? result.page : result.page.slice(0, cutoff);
   const last = rows.at(-1);
@@ -2806,7 +2829,7 @@ export const listPublicSkillBatchInternal = internalQuery({
       {
         cursor: null,
         numItems: clampInt(args.numItems, 32, 128),
-        maximumBytesRead: 2 * 1024 * 1024,
+        maximumBytesRead: PUBLISHER_SKILL_SCAN_BYTES,
       },
       args.after,
     );
@@ -2876,39 +2899,37 @@ export const listPublishedPage = query({
       }
 
       if (cursorMode !== "indexed") {
-        const skills = await publicPublishedSkills(
-          ctx,
+        const skills = (
           await ctx.db
             .query("skills")
             .withIndex("by_owner_publisher_active_updated", (q) =>
               q.eq("ownerPublisherId", visiblePublisher._id).eq("softDeletedAt", undefined),
             )
-            .collect(),
-        );
-        const items =
+            .collect()
+        ).filter(isPublicPublishedSkill);
+        const catalogItem = (skill: Doc<"skills">) =>
+          toPublisherSkillCatalogItem(visiblePublisher, skill, publisherOfficial);
+        const compareItems = comparePublisherCatalogItems(sort);
+        const ordered =
           cursorMode === "preindex"
             ? skills
-                .map((skill) =>
-                  toPublisherSkillCatalogItem(visiblePublisher, skill, publisherOfficial),
-                )
-                .sort(comparePublisherCatalogItems(sort))
-            : skills
-                .sort(
-                  comparePublisherIndexOrder(sort, (skill) =>
-                    readCanonicalStat(skill, "downloads"),
-                  ),
-                )
-                .map((skill) =>
-                  toPublisherSkillCatalogItem(visiblePublisher, skill, publisherOfficial),
-                );
-        return paginatePublisherItems(
-          items,
+                .map((skill) => ({ skill, item: catalogItem(skill) }))
+                .sort((a, b) => compareItems(a.item, b.item))
+                .map(({ skill }) => skill)
+            : skills.sort(
+                comparePublisherIndexOrder(sort, (skill) => readCanonicalStat(skill, "downloads")),
+              );
+        // Legacy offsets refer to the original catalog order. Slice that order
+        // before checking versions so the rest of the publisher costs no manifest reads.
+        const page = paginatePublisherItems(
+          ordered,
           {
             cursor: cursorState.cursor,
-            numItems: paginationOpts.numItems,
+            numItems: Math.min(paginationOpts.numItems, PUBLISHER_SKILL_FALLBACKS_PER_TRANSACTION),
           },
           cursorMode,
         );
+        return { ...page, page: (await publicPublishedSkills(ctx, page.page)).map(catalogItem) };
       }
 
       const { result } = await readPublicPublisherSkillPage(ctx, visiblePublisher._id, index, {
