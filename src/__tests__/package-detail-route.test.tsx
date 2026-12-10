@@ -868,6 +868,10 @@ describe("plugin detail route", () => {
         );
         expect(screen.getByRole("button", { name: "More install options" })).toBeTruthy();
         if (rollout !== "0") {
+          expect(section.queryByText(/Opens this example in OpenClaw/)).toBeNull();
+          for (const link of section.getAllByRole("link")) {
+            expect(link.hasAttribute("aria-describedby")).toBe(false);
+          }
           const prefix = "openclaw://plugins/try?name=%40maker%2Fdemo-plugin&example=";
           expect(links).toEqual([
             prefix + "65e617d9bbb01bf29fb1b55ecda1d03a731f697403019020d587c445c5069dbb",
@@ -876,6 +880,9 @@ describe("plugin detail route", () => {
         } else {
           expect(data.promptTryLinks).toBeUndefined();
           expect(links).toEqual([legacy, legacy]);
+          expect(
+            section.getByText("Opens the plugin in OpenClaw. Choose a prompt there to try it."),
+          ).toBeTruthy();
         }
       }
     } finally {
