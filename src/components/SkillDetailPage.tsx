@@ -169,7 +169,7 @@ export function SkillDetailPage({
   const navigate = useNavigate();
   const router = useRouter();
   const searchStr = useRouterState({ select: (state) => state.location.searchStr });
-  const { isAuthenticated, me } = useAuthStatus();
+  const { isAuthenticated, isLoading: isAuthLoading, me } = useAuthStatus();
   const { signIn } = useAuthActions();
   const initialResult = initialData?.result ?? undefined;
 
@@ -734,6 +734,9 @@ export function SkillDetailPage({
     Boolean(onDismissPostPublish);
 
   if (mode === "settings") {
+    // Missing identity or publisher memberships are not a denial until their queries settle.
+    const isAccessPending =
+      isAuthLoading || Boolean(me && skill.ownerPublisherId && myPublishers === undefined);
     return (
       <main className="section detail-page-section skill-detail-page">
         <DetailPageShell className="skill-settings-page">
@@ -763,6 +766,8 @@ export function SkillDetailPage({
                   <SkillVersionComparison key={skill._id} skill={skill} />
                 ) : null}
               </>
+            ) : isAccessPending ? (
+              <Card role="status">Loading settings…</Card>
             ) : (
               <Card>
                 <h2 className="section-title text-[1.2rem] m-0">Settings unavailable</h2>
