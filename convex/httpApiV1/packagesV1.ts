@@ -1,7 +1,6 @@
 import type {
   ApiV1PackageCategoriesBatchRequest,
   ApiV1PackageSecurityResponse,
-  ApiV1PluginOverviewResponse,
   PackageListItem,
   PackagePublishMetadata,
   PackageAppealListStatus,
@@ -76,6 +75,7 @@ import {
 import { sha256Hex } from "../lib/hash";
 import { corsHeaders, mergeHeaders } from "../lib/httpHeaders";
 import { applyRateLimit } from "../lib/httpRateLimit";
+import { parseStrictBooleanQueryParam as parseBooleanQueryParam } from "../lib/httpUtils";
 import { verifyOpenClawPublishAuthorization } from "../lib/openClawPublishAuthorization";
 import { streamClawPackRelease } from "../lib/packageArchiveHttp";
 import { toReleaseArtifact } from "../lib/packageArtifacts";
@@ -108,7 +108,10 @@ import {
   searchPluginConnections,
   type PluginConnector,
 } from "../lib/pluginConnections";
-import { getPluginDiscoveryCategories } from "../lib/pluginDiscovery";
+import {
+  getPluginDiscoveryCategories,
+  PLUGIN_DISCOVERY_CACHE_CONTROL,
+} from "../lib/pluginDiscovery";
 import type { PublicPublisher } from "../lib/public";
 import {
   getClawPackSizeError,
@@ -180,12 +183,7 @@ const apiRefs = api as unknown as {
   };
 };
 const internalRefs = internal as unknown as {
-  publicPluginDiscovery: {
-    listPluginOverviewCategoryInternal: unknown;
-    listPluginDiscoveryCategoryInternal: unknown;
-  };
   packages: {
-    listPluginOverviewCategoryInternal: unknown;
     listPluginDiscoveryCategoryInternal: unknown;
     countPublicPluginsInternal: unknown;
     getByNameForViewerInternal: unknown;
@@ -307,8 +305,7 @@ async function getOptionalViewerUserIdForRequest(ctx: ActionCtx, request: Reques
 const PACKAGE_FAMILY_VALUES = ["skill", "code-plugin", "bundle-plugin", "template"] as const;
 const PLUGIN_EXPORT_FAMILY_VALUES = ["code-plugin", "bundle-plugin"] as const;
 const PACKAGE_CHANNEL_VALUES = ["official", "community", "private"] as const;
-const PLUGIN_DISCOVERY_CACHE_CONTROL =
-  "public, max-age=60, s-maxage=300, stale-while-revalidate=3600";
+
 const PACKAGE_LIST_SORT_VALUES = [
   "updated",
   "recommended",
@@ -388,17 +385,6 @@ function parseEnumQueryParam<const T extends readonly string[]>(
   if (!params.has(name)) return { ok: true, value: undefined };
   const value = params.get(name)?.trim() ?? "";
   if ((allowed as readonly string[]).includes(value)) return { ok: true, value };
-  return { ok: false, message: invalidQueryParamMessage(name) };
-}
-
-function parseBooleanQueryParam(
-  params: URLSearchParams,
-  name: string,
-): { ok: true; value: boolean | undefined } | { ok: false; message: string } {
-  if (!params.has(name)) return { ok: true, value: undefined };
-  const value = params.get(name)?.trim().toLowerCase() ?? "";
-  if (value === "true" || value === "1") return { ok: true, value: true };
-  if (value === "false" || value === "0") return { ok: true, value: false };
   return { ok: false, message: invalidQueryParamMessage(name) };
 }
 
@@ -637,15 +623,6 @@ function releaseArtifactUrls(request: Request, packageName: string, release: Rel
 
 type CatalogListItem = PackageListItem & {
   ownerOfficial?: boolean;
-};
-
-type CatalogListPage = { page: CatalogListItem[]; isDone: boolean; continueCursor: string };
-
-type PluginOverviewItem = CatalogListItem & {
-  featured?: boolean;
-  featuredRank?: number;
-  trending?: boolean;
-  trendingRank?: number;
 };
 
 const UNIFIED_CATALOG_CURSOR_PREFIX = "pkgcatalog:";
@@ -2029,120 +2006,6 @@ export async function listPluginsV1Handler(ctx: ActionCtx, request: Request) {
     defaultSort: "recommended",
     includeSkills: false,
     pluginFamilies: ["code-plugin", "bundle-plugin"],
-  });
-}
-
-const PLUGIN_OVERVIEW_SECTION_SIZE = 8;
-// Bound the overview fanout while letting sparse categories get past a single scan.
-const PLUGIN_OVERVIEW_MAX_CATEGORY_QUERIES = 4;
-const PLUGIN_OVERVIEW_FAMILIES = ["code-plugin", "bundle-plugin"] as const;
-
-function mergePluginOverviewItem(
-  items: Map<string, PluginOverviewItem>,
-  item: CatalogListItem,
-  options: {
-    category?: string;
-    featuredRank?: number;
-    trendingRank?: number;
-  },
-) {
-  const existing = items.get(item.name);
-  const categories = [
-    ...new Set([...(existing?.categories ?? []), ...(item.categories ?? []), options.category]),
-  ].filter((category): category is string => Boolean(category));
-  const featuredRank = existing?.featuredRank ?? options.featuredRank;
-  const trendingRank = existing?.trendingRank ?? options.trendingRank;
-  items.set(item.name, {
-    ...(existing ?? item),
-    ...(categories.length > 0 ? { categories } : {}),
-    ...(featuredRank === undefined ? {} : { featured: true, featuredRank }),
-    ...(trendingRank === undefined ? {} : { trending: true, trendingRank }),
-  });
-}
-
-export async function listPluginOverviewV1Handler(ctx: ActionCtx, request: Request) {
-  const rate = await applyRateLimit(ctx, request, "read");
-  if (!rate.ok) return rate.response;
-  const previewCursors = parseBooleanQueryParam(
-    new URL(request.url).searchParams,
-    "previewCursors",
-  );
-  if (!previewCursors.ok) return text(previewCursors.message, 400, rate.headers);
-
-  const page = async (args: { highlightedOnly?: boolean; sort?: "trending" }) =>
-    await runQueryRef<CatalogListPage>(ctx, internalRefs.packages.listPageForViewerInternal, {
-      ...(args.highlightedOnly || args.sort === "trending"
-        ? { families: [...PLUGIN_OVERVIEW_FAMILIES] }
-        : {}),
-      ...args,
-      paginationOpts: { cursor: null, numItems: PLUGIN_OVERVIEW_SECTION_SIZE },
-    });
-
-  const categories = getPluginDiscoveryCategories(true);
-  const categoryPage = async (category: string): Promise<CatalogListPage> => {
-    const items: CatalogListItem[] = [];
-    let cursor: string | null = null;
-    for (let attempt = 1; ; attempt++) {
-      const result: CatalogListPage = await runQueryRef<CatalogListPage>(
-        ctx,
-        internalRefs.packages.listPluginOverviewCategoryInternal,
-        {
-          category,
-          numItems: PLUGIN_OVERVIEW_SECTION_SIZE - items.length,
-          cursor,
-        },
-      );
-      items.push(...result.page);
-      if (
-        result.isDone ||
-        items.length >= PLUGIN_OVERVIEW_SECTION_SIZE ||
-        attempt === PLUGIN_OVERVIEW_MAX_CATEGORY_QUERIES
-      ) {
-        return { ...result, page: items };
-      }
-      cursor = result.continueCursor;
-    }
-  };
-  // Bounded fanout and continuation replace one public request per shelf.
-  const [featured, trending, ...categoryPages] = await Promise.all([
-    page({ highlightedOnly: true }),
-    page({ sort: "trending" }),
-    ...categories.map((category) => categoryPage(category.slug)),
-  ]);
-  const items = new Map<string, PluginOverviewItem>();
-  for (const [featuredRank, item] of featured.page.entries()) {
-    mergePluginOverviewItem(items, item, { featuredRank });
-  }
-  for (const [trendingRank, item] of trending.page.entries()) {
-    mergePluginOverviewItem(items, item, { trendingRank });
-  }
-  const overviewCategories = categoryPages.map((result, index) => {
-    const category = categories[index];
-    for (const item of result.page) {
-      mergePluginOverviewItem(items, item, { category: category.slug });
-    }
-    return previewCursors.value && !result.isDone
-      ? { ...category, previewCursor: result.continueCursor }
-      : category;
-  });
-
-  const response: ApiV1PluginOverviewResponse = {
-    categories: overviewCategories,
-    items: [...items.values()],
-  };
-  return json(
-    response,
-    200,
-    mergeHeaders(rate.headers, {
-      "Cache-Control": PLUGIN_DISCOVERY_CACHE_CONTROL,
-    }),
-  );
-}
-
-export async function listPluginCategoriesV1Handler(_ctx: ActionCtx, _request: Request) {
-  // This taxonomy is static and identical for every viewer.
-  return json({ categories: getPluginDiscoveryCategories() }, 200, {
-    "Cache-Control": PLUGIN_DISCOVERY_CACHE_CONTROL,
   });
 }
 

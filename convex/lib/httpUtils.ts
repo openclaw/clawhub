@@ -45,6 +45,23 @@ export function getTransientConvexErrorKind(error: unknown): TransientConvexErro
   return null;
 }
 
+export function toOptionalNumber(value: string | null) {
+  if (!value) return undefined;
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+export function parseStrictBooleanQueryParam(
+  params: URLSearchParams,
+  name: string,
+): { ok: true; value: boolean | undefined } | { ok: false; message: string } {
+  if (!params.has(name)) return { ok: true, value: undefined };
+  const value = params.get(name)?.trim().toLowerCase() ?? "";
+  if (value === "true" || value === "1") return { ok: true, value: true };
+  if (value === "false" || value === "0") return { ok: true, value: false };
+  return { ok: false, message: `Invalid ${name} query parameter` };
+}
+
 export function parseBooleanQueryParam(value: string | null) {
   if (!value) return false;
   const normalized = value.trim().toLowerCase();

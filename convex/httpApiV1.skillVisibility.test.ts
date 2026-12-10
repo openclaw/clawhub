@@ -15,8 +15,8 @@ vi.mock("./lib/apiTokenAuth", () => ({
 vi.mock("./skills", () => ({ publishVersionForUser: vi.fn() }));
 
 const { resolvePublicSkillVersions } = await import("./httpApiV1/shared");
-const { exportSkillsV1Handler, skillsGetRouterV1Handler, listSkillsV1Handler } =
-  await import("./httpApiV1/skillsV1");
+const { exportSkillsV1Handler, skillsGetRouterV1Handler } = await import("./httpApiV1/skillsV1");
+const { listSkillsV1Handler } = await import("./httpApiV1/skillDiscoveryV1");
 
 const skillId = "skills:catalog" as Id<"skills">;
 const ids = {

@@ -5,6 +5,9 @@ import {
 import reviewedEnglishListings from "./reviewedEnglishPluginListings.json";
 import { isEnglishTrendingText } from "./trendingLanguage";
 
+export const PLUGIN_DISCOVERY_CACHE_CONTROL =
+  "public, max-age=60, s-maxage=300, stale-while-revalidate=3600";
+
 // Canonical package identities also let clients rank their trusted bundled copies.
 // Missing or ineligible packages never reserve a visible slot.
 const PINNED_PACKAGES: Partial<Record<PluginCategorySlug, readonly string[]>> = {
