@@ -66,6 +66,12 @@ function renderPublishRoute() {
   render(createElement(PublishPluginRoute as never));
 }
 
+function getPublisherMembershipArgs() {
+  return useQueryMock.mock.calls.find(
+    ([query]) => getFunctionName(query as never) === "publishers:listMine",
+  )?.[1];
+}
+
 function withRelativePath(file: File, path: string) {
   Object.defineProperty(file, "webkitRelativePath", {
     value: path,
@@ -241,6 +247,12 @@ describe("plugins publish route", () => {
     expect(guideLink.getAttribute("target")).toBe("_blank");
   });
 
+  it("loads publisher memberships without published items for the owner picker", () => {
+    renderPublishRoute();
+
+    expect(getPublisherMembershipArgs()).toEqual({ includePublishedItems: false });
+  });
+
   it("requires sign-in before showing the plugin publish form", () => {
     useAuthStatusMock.mockReturnValue({
       isAuthenticated: false,
@@ -250,6 +262,7 @@ describe("plugins publish route", () => {
 
     renderPublishRoute();
 
+    expect(getPublisherMembershipArgs()).toBe("skip");
     expect(screen.getByText("Sign in to publish a plugin")).toBeTruthy();
     expect(
       screen.getByText("You need to be signed in to publish plugins on ClawHub."),
