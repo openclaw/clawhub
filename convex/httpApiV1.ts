@@ -15,8 +15,6 @@ import {
   listCodePluginsV1Handler,
   listPackagesV1Handler,
   listPluginsV1Handler,
-  listPluginOverviewV1Handler,
-  listPluginCategoriesV1Handler,
   mintPublishTokenV1Handler,
   npmMirrorGetHandler,
   packagesDeleteRouterV1Handler,
@@ -27,6 +25,10 @@ import {
   publishPackageV1Handler,
 } from "./httpApiV1/packagesV1";
 import {
+  listPluginOverviewV1Handler,
+  listPluginCategoriesV1Handler,
+} from "./httpApiV1/pluginDiscoveryV1";
+import {
   createPromotionV1Handler,
   listPromotionsV1Handler,
   promotionsGetRouterV1Handler,
@@ -35,16 +37,15 @@ import {
 import { createPublisherV1Handler } from "./httpApiV1/publishersV1";
 import { searchInsightsV1Handler } from "./httpApiV1/searchInsightsV1";
 import { searchReportsV1Handler } from "./httpApiV1/searchReportsV1";
+import { listSkillsV1Handler, searchSkillsV1Handler } from "./httpApiV1/skillDiscoveryV1";
 import {
   skillsShCatalogPublicV1Handler,
   skillsShCatalogTestV1Handler,
 } from "./httpApiV1/skillsShCatalogV1";
 import {
   exportSkillsV1Handler,
-  listSkillsV1Handler,
   publishSkillV1Handler,
   resolveSkillVersionV1Handler,
-  searchSkillsV1Handler,
   skillScanBatchStatusV1Handler,
   skillScanJobHistoryV1Handler,
   skillScanBatchSubmitV1Handler,

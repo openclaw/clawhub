@@ -1,3 +1,4 @@
+import "./arkConfig.js";
 import { type inferred, type } from "arktype";
 import { SkillPlatformLicenseSchema } from "./license.js";
 import {
@@ -57,6 +58,7 @@ export const ApiV1SkillCategoriesResponseSchema = type({
 });
 
 export const ApiV1SkillListResponseSchema = type({
+  owner: "string?",
   items: type({
     ownerHandle: "string",
     slug: "string",

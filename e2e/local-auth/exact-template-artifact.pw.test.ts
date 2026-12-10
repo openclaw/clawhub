@@ -378,7 +378,12 @@ test("publishes, polls, retries, and downloads the exact Template tarball", asyn
     await soul.getByRole("button", { name: "Close" }).click();
     await expect(page.getByRole("dialog", { name: "Release files" })).toHaveCount(0);
     const skills = included.getByRole("region", { name: "Skills" });
-    await skills.getByRole("button", { name: remoteSkillRef }).click();
+    await skills.scrollIntoViewIfNeeded();
+    const research = skills
+      .getByRole("button")
+      .filter({ has: page.getByText("Research", { exact: true }) });
+    await expect(research.getByText("@cli-user", { exact: true })).toBeVisible();
+    await research.click();
     const pinnedSkill = page.getByRole("dialog", { name: remoteSkillRef });
     await expect(
       pinnedSkill.getByRole("heading", { name: "Pinned research instructions", exact: true }),

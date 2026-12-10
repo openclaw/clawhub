@@ -7,6 +7,8 @@ import { TemplateDetailPage } from "../../../components/TemplateDetailPage";
 import type { PackageDetailResponse } from "../../../lib/packageApi";
 import { getTemplateManifestPath, parseTemplateDocument } from "../../../lib/templateDetail";
 
+vi.mock("../../../convex/client", () => ({ convexHttp: { query: async () => null } }));
+
 const mocks = vi.hoisted(() => ({
   fetchPackageDetail: vi.fn(),
   fetchPackageFile: vi.fn(),
@@ -525,6 +527,24 @@ describe("Template detail composition and interactions", () => {
       expect(screen.getByLabelText("Official")).toBeTruthy();
     },
   );
+
+  it("identifies the workflow that published the latest Template version", () => {
+    const detail = packageDetail();
+    detail.package!.latestVersionPublication = {
+      kind: "github-actions",
+      repository: "maker/workflows",
+      workflow: "publish.yml",
+      runId: "42",
+    };
+    render(
+      <TemplateDetailPage detail={detail} contents={templateContents} fallbackOwner="maker" />,
+    );
+    expect(
+      screen
+        .getByRole("link", { name: "View publish.yml run for v0.1.0 in maker/workflows" })
+        .getAttribute("href"),
+    ).toBe("https://github.com/maker/workflows/actions/runs/42");
+  });
 
   it("renders title, summary and personality without browsing files when the archive exceeds inventory capacity", async () => {
     const ordinary = packageDetail();

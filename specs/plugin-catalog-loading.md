@@ -23,6 +23,10 @@ five-second deadline and catalog SSR errors at about 5.2 seconds. A six-second
 healthy response must render records rather than become an unavailable catalog.
 This budget is not a performance claim or permission to wait indefinitely.
 
+While a newer query edit is waiting for the search debounce, a completed older
+navigation must not copy its query back into the input. This also preserves newly
+committed IME text. Submitting or clearing cancels that pending edit normally.
+
 Navigation cancellation still aborts immediately. Requests that exceed the full
 budget still stop and render the existing API-error state; real API failures and
 rate limits retain their existing behavior. Do not add retry traffic, weaken auth,
@@ -33,3 +37,14 @@ prefixes, including explicit `isOfficial: false`. Keep channel filtering and
 cursor continuation in their existing callers. Category and topic digest rows
 share one field projection; only their facet keys differ. Preserve both projections
 when package metadata changes.
+
+Browser Back/Forward restores the number of pages previously loaded in that
+history entry before scroll restoration. Keep at most 20 entry/page-count pairs
+in browser memory, never plugin records or credentials. Refetch each page through
+the same anonymous API and abort chain; category/sort navigations get their own
+history entry state. Stop restoration on the first paging error, retaining loaded
+rows and their retry cursor instead of automatically retrying failed requests.
+
+The mobile category picker returns focus to its trigger after a selection or
+Escape from inside the picker. Outside dismissal keeps focus at its destination,
+so continuing with catalog search does not jump back to the category control.

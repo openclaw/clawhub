@@ -253,6 +253,7 @@ Query params:
 - `cursor` (optional): pagination cursor for any non-`trending` sort
 - `sort` (optional): `updated` (default), `recommended` (alias: `default`), `createdAt` (alias: `newest`), `downloads`, `stars` (alias: `rating`), `name`, legacy install aliases `installsCurrent`/`installs`/`installsAllTime` map to `downloads`, `trending`
 - `category` (optional): filter by a canonical skill category; invalid slugs or combining `category` with `prefix` return `400`. Keep the category and sort fixed when following `nextCursor`. Bounded category reads may return a short or empty page with a continuation.
+- `owner` (optional; alias: `ownerHandle`): list one publisher’s public profile skills, most recently updated first. Handles are case-insensitive and may start with `@`. Supports `limit`, `cursor`, and `sort=updated`; other sorts, `category`, `prefix`, or `nonSuspiciousOnly=true` return `400`. Keep the same owner when continuing.
 - `prefix` (optional): literal skill-slug prefix; results use ascending slug order and require `sort=name` when `sort` is supplied
 - `nonSuspiciousOnly` (optional): `true` to hide suspicious (`flagged.suspicious`) skills
 - `nonSuspicious` (optional): legacy alias for `nonSuspiciousOnly`
@@ -261,6 +262,7 @@ Invalid `sort` values return `400`.
 
 Notes:
 
+- Example: `GET /api/v1/skills?owner=openclaw&limit=10`. The response includes the normalized `owner` alongside `items` and `nextCursor`. An unknown, unavailable, or public-skill-less publisher gets the same empty result for the requested handle. Authentication does not expand visibility. Older servers ignore this filter: clients must check the response’s `owner` before treating it as a publisher inventory.
 - `recommended` uses engagement and recency signals.
 - `trending` ranks by installs in the last 7 days (telemetry-based).
 - `createdAt` is stable for new-skill crawls; `updated` changes when existing skills are republished.
@@ -635,7 +637,8 @@ Query params:
 Notes:
 
 - `ownerHandle` is normalized by trimming whitespace, removing leading `@` characters, and lowercasing.
-- `ok` is `true` only when the selected version has a generated Skill Card, is not malware-blocked by moderation, and ClawScan verification is clean.
+- `ok` is `true` when the selected version is not malware-blocked by moderation and ClawScan verification is clean.
+- A missing Skill Card does not affect `ok`, `decision`, or `reasons`. Automatic card generation is retired, so most releases have no card. `card.available` still reports whether a generated card matching this release exists, and `card.url` serves it when it does. Servers before this change reported `card.missing` as a failing reason; clients can ignore that reason.
 - Skill identity, publisher identity, and selected version metadata are top-level envelope fields (`slug`, `displayName`, `publisherHandle`, `version`, `resolvedFrom`, `tag`, `createdAt`) so shell automation can read them without unpacking nested wrappers.
 - `security` is the top-level ClawScan/security verdict. Automation should key off `ok`, `decision`, `reasons`, and `security.status`.
 - `security.scannerReports.aig` contains the complete upstream A.I.G SARIF JSON, and `security.scannerReports.skillspector` contains the complete upstream SkillSpector JSON, including completeness, limitations, findings, and scanner-specific metadata. These reports are supporting evidence; they do not override the ClawScan verdict or verification exit codes.
@@ -1044,6 +1047,7 @@ field to be absent when querying registries that predate it.
 
 Notes:
 
+- `package.latestVersionPublication`, when present, identifies the trusted GitHub Actions workflow that published `package.latestVersion`. See `version.publication` below for its fields.
 - Skills and Templates can also resolve through this route in the unified catalog.
 - Package read routes also accept a Template's publisher-qualified reference:
   `@publisher/slug` resolves an unscoped Template `slug` owned by `publisher`
@@ -1110,6 +1114,7 @@ verification, artifact metadata, and scan data.
 
 Notes:
 
+- `version.publication`, when present, contains `kind: "github-actions"`, `repository`, `workflow` (filename), and `runId`. It identifies the workflow that authenticated this publish, not how the artifact was built. Manual publishes and releases with no recorded actor omit the field.
 - Template versions may include bounded `version.templateManifestSummary`; full
   manifests remain only in the exact immutable artifact.
 - `version.pluginManifestSummary` exposes optional declared `contracts` (capability

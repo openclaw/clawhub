@@ -1666,6 +1666,88 @@ describe("SkillDetailPage", () => {
     expect(screen.getByText(/Report skill/i)).toBeTruthy();
   });
 
+  it("waits for the personal owner's identity before showing settings", () => {
+    useAuthStatusMock.mockReturnValue({ isAuthenticated: true, isLoading: true, me: undefined });
+    const initialData = {
+      result: makeWeatherSkillResult(),
+      readme: "# Weather",
+      readmeError: null,
+    };
+    const settings = () => (
+      <SkillDetailPage slug="weather" mode="settings" initialData={initialData} />
+    );
+    const { rerender } = render(settings());
+
+    expect(screen.queryByText("Settings unavailable")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("Loading settings…");
+    expect(screen.queryByText("Rename slug")).toBeNull();
+
+    useAuthStatusMock.mockReturnValue({
+      isAuthenticated: true,
+      isLoading: false,
+      me: { _id: ownerId },
+    });
+    rerender(settings());
+
+    // A known owner does not need to wait for the publisher query.
+    expect(screen.getByText("Rename slug")).toBeTruthy();
+    expect(screen.queryByText("Loading settings…")).toBeNull();
+  });
+
+  it.each(["admin", "publisher"])(
+    "waits for a late org membership (%s) before deciding settings access",
+    (role) => {
+      useAuthStatusMock.mockReturnValue({
+        isAuthenticated: true,
+        isLoading: false,
+        me: { _id: "users:org-member" },
+      });
+      let memberships: Array<{ publisher: { _id: Id<"publishers"> }; role: string }> | undefined;
+      useQueryMock.mockImplementation((fn: unknown) =>
+        getFunctionName(fn as never) === "publishers:listMine" ? memberships : undefined,
+      );
+      const initialData = {
+        result: {
+          ...makeWeatherSkillResult(),
+          owner: {
+            _id: ownerPublisherId,
+            _creationTime: 0,
+            kind: "org" as const,
+            handle: "weather-org",
+            displayName: "Weather Org",
+          },
+        },
+        readme: "# Weather",
+        readmeError: null,
+      };
+      const settings = () => (
+        <SkillDetailPage slug="weather" mode="settings" initialData={initialData} />
+      );
+      const { rerender } = render(settings());
+
+      expect(screen.queryByText("Settings unavailable")).toBeNull();
+      expect(screen.getByRole("status").textContent).toBe("Loading settings…");
+      expect(screen.queryByText("Rename slug")).toBeNull();
+
+      memberships = [{ publisher: { _id: ownerPublisherId }, role }];
+      rerender(settings());
+
+      expect(screen.queryByText("Loading settings…")).toBeNull();
+      if (role === "admin") {
+        expect(screen.getByText("Rename slug")).toBeTruthy();
+      } else {
+        expect(screen.getByText("Settings unavailable")).toBeTruthy();
+        expect(screen.queryByText("Rename slug")).toBeNull();
+      }
+    },
+  );
+
+  it("denies signed-out visitors without waiting for the skipped memberships query", () => {
+    render(<SkillDetailPage slug="weather" mode="settings" initialData={makeInitialData()} />);
+    expect(screen.getByText("Settings unavailable")).toBeTruthy();
+    expect(screen.queryByText("Rename slug")).toBeNull();
+  });
+
   it("links owner tools from the detail page and renders them on settings", async () => {
     useAuthStatusMock.mockReturnValue({
       isAuthenticated: true,

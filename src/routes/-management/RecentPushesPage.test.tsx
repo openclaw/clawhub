@@ -40,6 +40,7 @@ function push(
   return {
     skill: entrySkill,
     owner: null,
+    publicOwnerHandle: entrySkill ? ownerUserId : null,
     version: {
       _id: `fixture-${version}` as Id<"skillVersions">,
       _creationTime: creationTime,
@@ -93,6 +94,35 @@ it("only attributes a push to the matching account, without inventing handles", 
     expect(screen.getByText(`v${version} · Publisher unavailable ·`)).toBeTruthy();
   }
   expect(screen.getByText("v5 · @user ·")).toBeTruthy();
+});
+
+it("links to the owning organization without crediting it for the user's push", async () => {
+  const orgSkill = { ...skill, ownerPublisherId: "fixture-org" as Id<"publishers"> };
+  const owner = { _id: ownerUserId, _creationTime: 1, handle: "release-author" };
+  renderRecentPushes([
+    { ...push("2", orgSkill), owner, publicOwnerHandle: "release-org" },
+    { ...push("1", orgSkill), owner, publicOwnerHandle: null },
+  ]);
+
+  expect(await screen.findByText("v2 · @release-author ·")).toBeTruthy();
+  const [link] = screen.getAllByRole("link", { name: /^View public page:/ });
+  expect(link.getAttribute("href")).toBe("/release-org/skills/release-notes-helper");
+  const metadata = screen.getByText("v1 · @release-author ·");
+  const row = metadata.closest<HTMLElement>(".management-item");
+  if (!row) throw new Error("Missing release row");
+  const title = within(row).getByText(orgSkill.displayName);
+  const time = within(metadata).getByText("Jan 1, 1970, 00:00 UTC");
+  expect(time.getAttribute("datetime")).toBe(new Date(1).toISOString());
+
+  const control = 'a, button, [href], [role="link"], [role="button"], [tabindex]';
+  for (const text of [title, metadata, time]) {
+    expect(text.closest(control)).toBeNull();
+    expect(text.querySelector(control)).toBeNull();
+  }
+  const manage = within(row).getByRole("link", { name: /Manage skill:.*v1 push/ });
+  expect(manage.getAttribute("href")).toBe("/management?view=skills&skill=release-notes-helper");
+  expect(Array.from(row.querySelectorAll(control))).toEqual([manage]);
+  expect(within(row).queryByText("View public page")).toBeNull();
 });
 
 it("announces when loading resolves to an empty result in the same status region", () => {
@@ -151,7 +181,9 @@ it("announces loaded results without including the individual push links in the 
   for (const version of ["2.0.0", "1.0.0"]) {
     const context = `Release Notes Helper (release-notes-helper), v${version} push`;
     const manage = screen.getByRole("link", { name: `Manage skill: ${context}` });
-    const view = screen.getByRole("link", { name: `View public page: ${context}` });
+    const view = screen.getByRole("link", {
+      name: `View public page: Release Notes Helper (fixture-owner/release-notes-helper), v${version} push`,
+    });
     expect(manage.getAttribute("href")).toBe("/management?view=skills&skill=release-notes-helper");
     expect(view.getAttribute("href")).toBe("/fixture-owner/skills/release-notes-helper");
   }
@@ -163,7 +195,11 @@ it("keeps the full release and publisher in wrapping text alongside the push act
   const version = "2.4.0+sha." + "b12a397ec12d1b6e".repeat(4);
   const handle = "worldwidereleaseengineeringmaintainers";
   renderRecentPushes([
-    { ...push(version, skill), owner: { _id: ownerUserId, _creationTime: 1, handle } },
+    {
+      ...push(version, skill),
+      publicOwnerHandle: handle,
+      owner: { _id: ownerUserId, _creationTime: 1, handle },
+    },
   ]);
 
   const metadata = await screen.findByText(`v${version} · @${handle}`, { exact: false });
@@ -171,6 +207,49 @@ it("keeps the full release and publisher in wrapping text alongside the push act
   const context = `Release Notes Helper (release-notes-helper), v${version} push`;
   expect(screen.getByRole("link", { name: `Manage skill: ${context}` })).toBeTruthy();
   expect(
-    screen.getByRole("link", { name: `View public page: ${context}` }).getAttribute("href"),
+    screen
+      .getByRole("link", {
+        name: `View public page: Release Notes Helper (${handle}/release-notes-helper), v${version} push`,
+      })
+      .getAttribute("href"),
   ).toBe(`/${handle}/skills/release-notes-helper`);
+});
+
+it("keeps same-slug public names tied to destination through live ownership updates", async () => {
+  const owner = { _id: ownerUserId, _creationTime: 1, handle: "release-editor" };
+  const rows: RecentVersionEntry[] = ["acme-tools", "orbit-labs", null].map((handle, index) => ({
+    ...push("1.2.3", { ...skill, _id: `fixture-skill-${index}` as Id<"skills"> }),
+    owner,
+    publicOwnerHandle: handle,
+    version: {
+      ...push("1.2.3", skill).version,
+      _id: `fixture-release-${index}` as Id<"skillVersions">,
+      skillId: `fixture-skill-${index}` as Id<"skills">,
+    },
+  }));
+  const update = renderRecentPushes(rows);
+  const name = (handle: string) =>
+    `View public page: Release Notes Helper (${handle}/release-notes-helper), v1.2.3 push`;
+  const first = await screen.findByRole("link", { name: name("acme-tools") });
+  expect(first.getAttribute("href")).toBe("/acme-tools/skills/release-notes-helper");
+  expect(screen.getByRole("link", { name: name("orbit-labs") }).getAttribute("href")).toBe(
+    "/orbit-labs/skills/release-notes-helper",
+  );
+  expect(screen.getAllByText("v1.2.3 · @release-editor ·")).toHaveLength(3);
+  expect(screen.getAllByRole("link", { name: /^Manage skill:/ })).toHaveLength(3);
+  expect(screen.getAllByRole("link", { name: /^View public page:/ })).toHaveLength(2);
+
+  await act(async () => {
+    update(
+      rows.map((row, index) => ({ ...row, publicOwnerHandle: index === 0 ? "new-owner" : null })),
+    );
+  });
+  const current = screen.getByRole("link", { name: name("new-owner") });
+  expect(current).toBe(first);
+  expect(current.getAttribute("href")).toBe("/new-owner/skills/release-notes-helper");
+  expect(screen.queryByRole("link", { name: name("acme-tools") })).toBeNull();
+  expect(screen.queryByRole("link", { name: name("orbit-labs") })).toBeNull();
+  expect(screen.getAllByRole("link", { name: /^View public page:/ })).toEqual([current]);
+  expect(screen.getAllByRole("link", { name: /^Manage skill:/ })).toHaveLength(3);
+  expect(screen.getAllByText("v1.2.3 · @release-editor ·")).toHaveLength(3);
 });

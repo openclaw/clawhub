@@ -1,3 +1,4 @@
+import "./arkConfig.js";
 import { type inferred, type } from "arktype";
 import { CatalogFeedPublisherTrustSchema, CatalogFeedStateSchema } from "./catalogFeed.js";
 import { assertFeedTiming, serializeFeedEnvelope } from "./feedEnvelope.js";

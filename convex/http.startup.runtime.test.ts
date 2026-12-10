@@ -1,6 +1,7 @@
 /* @vitest-environment node */
 import { expect, it, vi } from "vitest";
 import type { ActionCtx } from "./_generated/server";
+import { getRegisteredHttpHandler } from "./lib/httpRouteRateLimit";
 
 vi.mock("clawhub-schema", () => {
   throw new Error("Publication schema initialized before HTTP admission");
@@ -33,3 +34,32 @@ it("denies a package read before initializing publication schemas or reading pac
   expect(response.status).toBe(429);
   expect(runQuery).not.toHaveBeenCalled();
 });
+
+it.each([
+  ["/api/v1/search?q=notes", null],
+  ["/api/v1/skills?sort=downloads&limit=25", { items: [], nextCursor: null }],
+  ["/api/v1/trending?kind=skills", { status: "ok", page: { items: [] } }],
+  ["/api/v1/plugins/categories", null],
+  ["/api/v1/plugins/overview?previewCursors=true", { page: [], isDone: true, continueCursor: "" }],
+] as const)(
+  "serves admitted discovery reads without publication schemas: %s",
+  async (path, page) => {
+    const { default: http } = await import("./http");
+    const request = new Request("https://example.invalid" + path);
+    const route = http.lookup(new URL(request.url).pathname, "GET");
+    if (!route) throw new Error("Missing discovery route");
+    const runMutation = vi.fn(async (_ref: unknown, args: Record<string, unknown>) =>
+      "config" in args ? { ok: true } : { action: "retained" },
+    );
+    const response = await getRegisteredHttpHandler(route[0])(
+      {
+        runQuery: vi.fn(async () => page),
+        runAction: vi.fn(async () => []),
+        runMutation,
+      } as unknown as ActionCtx,
+      request,
+    );
+    expect(response.status).toBe(200);
+    expect(runMutation.mock.calls.filter(([, args]) => "config" in args)).toHaveLength(1);
+  },
+);

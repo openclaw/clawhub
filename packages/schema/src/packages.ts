@@ -1,3 +1,4 @@
+import "./arkConfig.js";
 import { type inferred, type } from "arktype";
 import {
   ApiV1PackageSecurityResponseSchema,
@@ -81,6 +82,14 @@ export const PackageVerificationSummarySchema = type({
   scanStatus: '"clean"|"suspicious"|"malicious"|"pending"|"not-run"?',
 });
 export type PackageVerificationSummary = (typeof PackageVerificationSummarySchema)[inferred];
+
+const WorkflowPublicationSchema = type({
+  kind: '"github-actions"',
+  repository: "string",
+  workflow: "string",
+  runId: "string",
+});
+export type WorkflowPublication = (typeof WorkflowPublicationSchema)[inferred];
 
 export const PackageSkillSpectorAnalysisSchema = type({
   status: "string",
@@ -232,6 +241,7 @@ export const ApiV1PackageResponseSchema = type({
     createdAt: "number",
     updatedAt: "number",
     latestVersion: "string|null?",
+    latestVersionPublication: WorkflowPublicationSchema.optional(),
     categories: "string[]?",
     topics: "string[]?",
     tags: "unknown",
@@ -269,6 +279,7 @@ export const ApiV1PackageVersionResponseSchema = type({
     icon: "string|null?",
     distTags: "string[]?",
     files: "unknown",
+    publication: WorkflowPublicationSchema.optional(),
     compatibility: PackageCompatibilitySchema.or("null").optional(),
     pluginManifestSummary: PluginManifestSummarySchema.or("null").optional(),
     templateManifestSummary: TemplateManifestSummarySchema.or("null").optional(),

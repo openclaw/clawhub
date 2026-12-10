@@ -106,7 +106,9 @@ import { assertOperationalSkillRetryFinalization } from "./lib/publishAttemptOpe
 import {
   assertCanManageOwnedResource,
   canAccessPublisherOwnerScope,
+  derivePersonalPublisherHandle,
   ensurePersonalPublisherForUser,
+  getPersonalPublisherForUser,
   getPersonalPublisherForUserOrFallback,
   getOwnerPublisher,
   getPublisherByHandle,
@@ -2403,95 +2405,118 @@ export const getBySlugForStaff = query({
     ownerHandle: v.optional(v.string()),
     auditLogLimit: v.optional(v.number()),
   },
-  handler: async (ctx, args) => {
-    const { user } = await requireUser(ctx);
-    assertModerator(user);
-
-    const auditLogLimit = clampStaffAuditLogLimit(args.auditLogLimit);
-
-    const resolved = await resolveSkillBySlugOrAliasForOwner(ctx, args.slug, args.ownerHandle);
-    const skill = resolved.skill;
-    if (!skill) return null;
-
-    const latestVersion = skill.latestVersionId ? await ctx.db.get(skill.latestVersionId) : null;
-    const generatedSkillCard = await getGeneratedSkillCardPublicFile(ctx, latestVersion);
-    const ownerPublisher = await getOwnerPublisher(ctx, {
-      ownerPublisherId: skill.ownerPublisherId,
-      ownerUserId: skill.ownerUserId,
-    });
-    const owner = await toPublicSkillDetailOwner(ctx, ownerPublisher, skill.ownerPublisherId);
-    const badges = await getSkillBadgeMap(ctx, skill._id);
-    const rawAuditLogs = await ctx.db
-      .query("auditLogs")
-      .withIndex("by_target_createdAt", (q) =>
-        q.eq("targetType", "skill").eq("targetId", skill._id),
-      )
-      .order("desc")
-      .take(auditLogLimit);
-
-    const staffUserIds = new Set<Id<"users">>();
-    for (const log of rawAuditLogs) {
-      if (log.actorUserId) staffUserIds.add(log.actorUserId);
-    }
-    const publicUsers = await loadPublicUsersById(ctx, [...staffUserIds]);
-    const auditLogs: StaffSkillAuditLogEntry[] = rawAuditLogs.map((log) => ({
-      ...log,
-      actor: log.actorUserId ? (publicUsers.get(log.actorUserId) ?? null) : null,
-    }));
-
-    const forkOfSkill = skill.forkOf?.skillId ? await ctx.db.get(skill.forkOf.skillId) : null;
-    const forkOfOwner = forkOfSkill
-      ? await getOwnerPublisher(ctx, {
-          ownerPublisherId: forkOfSkill.ownerPublisherId,
-          ownerUserId: forkOfSkill.ownerUserId,
-        })
-      : null;
-
-    const canonicalSkill = skill.canonicalSkillId ? await ctx.db.get(skill.canonicalSkillId) : null;
-    const canonicalOwner = canonicalSkill
-      ? await getOwnerPublisher(ctx, {
-          ownerPublisherId: canonicalSkill.ownerPublisherId,
-          ownerUserId: canonicalSkill.ownerUserId,
-        })
-      : null;
-
-    return {
-      requestedSlug: resolved.requestedSlug,
-      resolvedSlug: resolved.resolvedSlug,
-      skill: { ...skill, badges },
-      latestVersion: latestVersion ? { ...latestVersion, generatedSkillCard } : null,
-      owner,
-      publicationProgress: await readSkillPublicationProgress(ctx, skill),
-      auditLogs,
-      forkOf: forkOfSkill
-        ? {
-            kind: skill.forkOf?.kind ?? "fork",
-            version: skill.forkOf?.version ?? null,
-            skill: {
-              slug: forkOfSkill.slug,
-              displayName: forkOfSkill.displayName,
-            },
-            owner: {
-              handle: forkOfOwner?.handle ?? null,
-              userId: forkOfOwner?.linkedUserId ?? null,
-            },
-          }
-        : null,
-      canonical: canonicalSkill
-        ? {
-            skill: {
-              slug: canonicalSkill.slug,
-              displayName: canonicalSkill.displayName,
-            },
-            owner: {
-              handle: canonicalOwner?.handle ?? null,
-              userId: canonicalOwner?.linkedUserId ?? null,
-            },
-          }
-        : null,
-    };
-  },
+  handler: (ctx, args) => readSkillForStaff(ctx, args),
 });
+
+export const getByIdForStaff = query({
+  args: { skillId: v.string(), auditLogLimit: v.optional(v.number()) },
+  handler: (ctx, args) => readSkillForStaff(ctx, args),
+});
+
+async function resolveStaffSkillById(ctx: QueryCtx, rawId: string) {
+  // Browser history is untrusted. Invalid or expired selectors produce an empty detail.
+  const id = ctx.db.normalizeId("skills", rawId);
+  const skill = id ? await ctx.db.get(id) : null;
+  return {
+    skill: skill?.softDeletedAt ? null : skill,
+    // An ID lookup makes no claim that a manual slug lookup resolves to this skill.
+    requestedSlug: "",
+    resolvedSlug: skill?.slug ?? null,
+  };
+}
+
+async function readSkillForStaff(
+  ctx: QueryCtx,
+  args: ({ skillId: string } | { slug: string; ownerHandle?: string }) & { auditLogLimit?: number },
+) {
+  const { user } = await requireUser(ctx);
+  assertModerator(user);
+
+  const auditLogLimit = clampStaffAuditLogLimit(args.auditLogLimit);
+
+  const resolved =
+    "skillId" in args
+      ? await resolveStaffSkillById(ctx, args.skillId)
+      : await resolveSkillBySlugOrAliasForOwner(ctx, args.slug, args.ownerHandle);
+  const skill = resolved.skill;
+  if (!skill) return null;
+
+  const latestVersion = skill.latestVersionId ? await ctx.db.get(skill.latestVersionId) : null;
+  const generatedSkillCard = await getGeneratedSkillCardPublicFile(ctx, latestVersion);
+  const ownerPublisher = await getOwnerPublisher(ctx, {
+    ownerPublisherId: skill.ownerPublisherId,
+    ownerUserId: skill.ownerUserId,
+  });
+  const owner = await toPublicSkillDetailOwner(ctx, ownerPublisher, skill.ownerPublisherId);
+  const badges = await getSkillBadgeMap(ctx, skill._id);
+  const rawAuditLogs = await ctx.db
+    .query("auditLogs")
+    .withIndex("by_target_createdAt", (q) => q.eq("targetType", "skill").eq("targetId", skill._id))
+    .order("desc")
+    .take(auditLogLimit);
+
+  const staffUserIds = new Set<Id<"users">>();
+  for (const log of rawAuditLogs) {
+    if (log.actorUserId) staffUserIds.add(log.actorUserId);
+  }
+  const publicUsers = await loadPublicUsersById(ctx, [...staffUserIds]);
+  const auditLogs: StaffSkillAuditLogEntry[] = rawAuditLogs.map((log) => ({
+    ...log,
+    actor: log.actorUserId ? (publicUsers.get(log.actorUserId) ?? null) : null,
+  }));
+
+  const forkOfSkill = skill.forkOf?.skillId ? await ctx.db.get(skill.forkOf.skillId) : null;
+  const forkOfOwner = forkOfSkill
+    ? await getOwnerPublisher(ctx, {
+        ownerPublisherId: forkOfSkill.ownerPublisherId,
+        ownerUserId: forkOfSkill.ownerUserId,
+      })
+    : null;
+
+  const canonicalSkill = skill.canonicalSkillId ? await ctx.db.get(skill.canonicalSkillId) : null;
+  const canonicalOwner = canonicalSkill
+    ? await getOwnerPublisher(ctx, {
+        ownerPublisherId: canonicalSkill.ownerPublisherId,
+        ownerUserId: canonicalSkill.ownerUserId,
+      })
+    : null;
+
+  return {
+    requestedSlug: resolved.requestedSlug,
+    resolvedSlug: resolved.resolvedSlug,
+    skill: { ...skill, badges },
+    latestVersion: latestVersion ? { ...latestVersion, generatedSkillCard } : null,
+    owner,
+    publicationProgress: await readSkillPublicationProgress(ctx, skill),
+    auditLogs,
+    forkOf: forkOfSkill
+      ? {
+          kind: skill.forkOf?.kind ?? "fork",
+          version: skill.forkOf?.version ?? null,
+          skill: {
+            slug: forkOfSkill.slug,
+            displayName: forkOfSkill.displayName,
+          },
+          owner: {
+            handle: forkOfOwner?.handle ?? null,
+            userId: forkOfOwner?.linkedUserId ?? null,
+          },
+        }
+      : null,
+    canonical: canonicalSkill
+      ? {
+          skill: {
+            slug: canonicalSkill.slug,
+            displayName: canonicalSkill.displayName,
+          },
+          owner: {
+            handle: canonicalOwner?.handle ?? null,
+            userId: canonicalOwner?.linkedUserId ?? null,
+          },
+        }
+      : null,
+  };
+}
 
 function clampStaffAuditLogLimit(limit?: number) {
   if (!Number.isFinite(limit)) return DEFAULT_STAFF_AUDIT_LOG_LIMIT;
@@ -3263,6 +3288,60 @@ export const listForManagement = query({
   },
 });
 
+async function recentVersionPublicHandle(
+  ctx: QueryCtx,
+  skill: Doc<"skills">,
+  owner: Doc<"users"> | null,
+  publisherHandles: Map<Id<"publishers">, string | null>,
+) {
+  if (!isPublicSkillDoc(skill)) return null;
+  let expectedPublisherId = skill.ownerPublisherId;
+  let handle: string | undefined;
+  if (!expectedPublisherId) {
+    if (!owner || owner.deletedAt || owner.deactivatedAt) return null;
+    const linked = await getPersonalPublisherForUser(ctx, owner._id);
+    if (linked && owner.personalPublisherId && linked._id !== owner.personalPublisherId)
+      return null;
+    expectedPublisherId = owner.personalPublisherId ?? linked?._id;
+    if (linked) publisherHandles.set(linked._id, isPublisherActive(linked) ? linked.handle : null);
+    if (!expectedPublisherId && owner.handle?.trim()) {
+      // With no materialized personal link, getOwnerPublisher synthesizes the detail page's
+      // canonical handle. Verify that destination, not an old handle that redirects to it.
+      handle = derivePersonalPublisherHandle(owner);
+    }
+  }
+
+  if (expectedPublisherId) {
+    if (!publisherHandles.has(expectedPublisherId)) {
+      const stored = await ctx.db.get(expectedPublisherId);
+      publisherHandles.set(
+        expectedPublisherId,
+        stored && isPublisherActive(stored) ? stored.handle : null,
+      );
+    }
+    handle = publisherHandles.get(expectedPublisherId) ?? undefined;
+  }
+  if (!handle) return null;
+
+  const { publisher } = await resolvePublisherByOwnerHandle(ctx, handle);
+  if (!publisher || (expectedPublisherId && publisher._id !== expectedPublisherId)) return null;
+  if (
+    !skill.ownerPublisherId &&
+    (publisher.kind !== "user" ||
+      (publisher.linkedUserId && publisher.linkedUserId !== skill.ownerUserId))
+  )
+    return null;
+
+  // The public lookup also resolves early personal publishers via their handle user. A namespace
+  // alone is never enough: the current slug might select another skill (including a successor).
+  const slug = normalizeSkillSlugKey(skill.slug);
+  if (!slug) return null;
+  const target = await getSkillBySlugForPublisher(ctx, slug, publisher, {
+    onHistoryConflict: "omit",
+  });
+  return target?._id === skill._id ? handle : null;
+}
+
 export const listRecentVersions = query({
   args: { limit: v.optional(v.number()) },
   handler: async (ctx, args) => {
@@ -3279,16 +3358,24 @@ export const listRecentVersions = query({
       version: Doc<"skillVersions">;
       skill: Doc<"skills"> | null;
       owner: Doc<"users"> | null;
+      publicOwnerHandle: string | null;
     }> = [];
+    const publisherHandles = new Map<Id<"publishers">, string | null>();
 
     for (const version of entries) {
       const skill = await ctx.db.get(version.skillId);
       if (!skill) {
-        results.push({ version, skill: null, owner: null });
+        results.push({ version, skill: null, owner: null, publicOwnerHandle: null });
         continue;
       }
       const owner = await ctx.db.get(skill.ownerUserId);
-      results.push({ version, skill, owner });
+      const publicOwnerHandle = await recentVersionPublicHandle(
+        ctx,
+        skill,
+        owner,
+        publisherHandles,
+      );
+      results.push({ version, skill, owner, publicOwnerHandle });
     }
 
     return results;
@@ -6691,14 +6778,18 @@ async function paginatePublicSkillVersions(
   skillId: Id<"skills">,
   initialCursor: string | null,
   limit: number,
+  paginated = true,
 ) {
   if (!(await getPublicSkillMetadataOwner(ctx, await ctx.db.get(skillId)))) {
     return { items: [] as Doc<"skillVersions">[], nextCursor: null };
   }
-  const scanLimit = Math.max(
-    limit,
-    Math.min(MAX_FILTERED_PUBLIC_LIST_SCAN_ROWS, limit * MAX_FILTERED_PUBLIC_LIST_SCAN_PAGES),
-  );
+  // Cursor pages must not skip releases discarded by the slice below.
+  const scanLimit = paginated
+    ? limit
+    : Math.max(
+        limit,
+        Math.min(MAX_FILTERED_PUBLIC_LIST_SCAN_ROWS, limit * MAX_FILTERED_PUBLIC_LIST_SCAN_PAGES),
+      );
   const runPaginate = (pageCursor: string | null) =>
     ctx.db
       .query("skillVersions")
@@ -6751,7 +6842,7 @@ export const listVersions = query({
         return versions.map((version) => toPublicSkillVersion(version)!);
       }
     }
-    const publicVersions = await paginatePublicSkillVersions(ctx, args.skillId, null, limit);
+    const publicVersions = await paginatePublicSkillVersions(ctx, args.skillId, null, limit, false);
     return publicVersions.items.map((version) => toPublicSkillVersion(version)!);
   },
 });

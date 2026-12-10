@@ -189,6 +189,68 @@ describe("explore helpers", () => {
 });
 
 describe("cmdExplore", () => {
+  it("requests a public owner's page and round-trips the opaque cursor", async () => {
+    const payload = { items: [], nextCursor: null, owner: "openclaw" };
+    mockApiRequest.mockResolvedValue(payload);
+
+    await cmdExplore(makeOpts(), {
+      owner: "@OpenClaw",
+      limit: 3,
+      cursor: "page+/&=",
+      json: true,
+    });
+
+    const url = new URL(String(mockApiRequest.mock.calls[0]?.[1]?.url));
+    expect(url.pathname).toBe("/api/v1/skills");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      owner: "openclaw",
+      limit: "3",
+      cursor: "page+/&=",
+    });
+    expect(mockLog.mock.calls).toEqual([[JSON.stringify(payload, null, 2)]]);
+  });
+
+  it("prints a continuation even when a filtered page contains no visible rows", async () => {
+    mockApiRequest.mockResolvedValue({ owner: "openclaw", items: [], nextCursor: "page2" });
+
+    await cmdExplore(makeOpts(), { owner: "openclaw" });
+
+    expect(mockLog).toHaveBeenCalledWith("Next cursor: page2");
+    expect(mockLog).not.toHaveBeenCalledWith("No skills found.");
+  });
+
+  it.each([
+    { marker: {}, json: false },
+    { marker: {}, json: true },
+    { marker: { owner: "other-owner" }, json: false },
+    { marker: { owner: "other-owner" }, json: true },
+  ])("refuses unconfirmed owner results before printing: %j", async ({ marker, json }) => {
+    // Even a matching item on the first page is not proof that the server applied the filter.
+    const item = { ownerHandle: "openclaw", slug: "weather", updatedAt: 1 };
+    mockApiRequest.mockResolvedValue({ ...marker, items: [item], nextCursor: null });
+
+    await expect(cmdExplore(makeOpts(), { owner: "openclaw", json })).rejects.toThrow(/owner/i);
+    expect(mockLog).not.toHaveBeenCalled();
+  });
+
+  it("refuses an empty owner or incompatible sort rather than falling back to global results", async () => {
+    await expect(cmdExplore(makeOpts(), { owner: "@" })).rejects.toThrow(/owner/i);
+    await expect(cmdExplore(makeOpts(), { owner: "acme", sort: "trending" })).rejects.toThrow(
+      /sort/i,
+    );
+    expect(mockApiRequest).not.toHaveBeenCalled();
+  });
+
+  it("keeps newest as the default for unfiltered requests to older registries", async () => {
+    mockApiRequest.mockResolvedValue({ items: [], nextCursor: null });
+
+    await cmdExplore(makeOpts());
+
+    const url = new URL(String(mockApiRequest.mock.calls[0]?.[1]?.url));
+    expect(Object.fromEntries(url.searchParams)).toEqual({ limit: "25", sort: "createdAt" });
+    expect(mockLog).toHaveBeenCalledWith("No skills found.");
+  });
+
   it("passes optional auth token to apiRequest", async () => {
     mockGetOptionalAuthToken.mockResolvedValue("tkn");
     mockApiRequest.mockResolvedValue({ items: [] });

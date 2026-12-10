@@ -1,5 +1,6 @@
+import { useBlocker } from "@tanstack/react-router";
 import { useAction, useMutation, useQuery } from "convex/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FocusEvent } from "react";
 import { api } from "../../../convex/_generated/api";
 import type { SearchInsightArgs, SearchInsightReport } from "../../../convex/lib/searchInsights";
 import { REPORT_SCAN_BUDGET_EXCEEDED } from "../../../convex/lib/searchReportContract";
@@ -9,11 +10,47 @@ import type {
   SearchReportStatus,
 } from "../../../packages/clawhub/src/schema/searchReports";
 import { Button } from "../../components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "../../components/ui/dialog";
 import { FeaturedEditorial } from "./FeaturedEditorial";
 import { FeaturedRecommendations } from "./FeaturedRecommendations";
 import { insightTime as date } from "./insightTime";
 
 type FeaturedIntelligenceReport = typeof FeaturedIntelligenceReportSchema.infer;
+
+function revealFocusedTableLink(event: FocusEvent<HTMLElement>) {
+  const region = event.currentTarget;
+  const link = event.target;
+  if (!(link instanceof HTMLAnchorElement) || !link.matches(":focus-visible")) return;
+
+  const innerLeft = region.getBoundingClientRect().left + region.clientLeft;
+  const left = Math.max(0, innerLeft);
+  const right = Math.min(
+    region.ownerDocument.documentElement.clientWidth,
+    innerLeft + region.clientWidth,
+  );
+  if (right <= left) return;
+
+  const style = getComputedStyle(link);
+  const pad = Math.max(
+    0,
+    (parseFloat(style.outlineWidth) || 0) + (parseFloat(style.outlineOffset) || 0),
+  );
+  const bounds = link.getBoundingClientRect();
+  const start = bounds.left - pad;
+  const end = bounds.right + pad;
+  // If the link cannot fit, leave its already-visible portion where the reader put it.
+  if (end - start > right - left && end > left && start < right) return;
+
+  // Reveal only on focus, and only within the table. Subsequent manual scroll must stick.
+  if (start < left) region.scrollLeft += Math.floor(start - left);
+  else if (end > right) region.scrollLeft += Math.ceil(end - right);
+}
 
 export function SearchInsightsPage({ endDay }: { endDay?: number }) {
   const startReport = useMutation(api.searchReports.start);
@@ -24,6 +61,58 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
   const [source, setSource] = useState<SearchInsightArgs["source"]>();
   const [window, setWindow] = useState<7 | 30>(7);
   const [view, setView] = useState("all");
+  const [editorialState, setEditorialState] = useState({ dirty: false, saving: false });
+  const editorialStateRef = useRef(editorialState);
+  editorialStateRef.current = editorialState;
+  const [leavePending, setLeavePending] = useState(false);
+  const leaveDecision = useRef<((leave: boolean) => void) | null>(null);
+  const keepEditingRef = useRef<HTMLButtonElement>(null);
+  const leaveOpener = useRef<HTMLElement | null>(null);
+  const finishLeave = useCallback((leave: boolean) => {
+    const resolve = leaveDecision.current;
+    leaveDecision.current = null;
+    if (leave) leaveOpener.current = null;
+    setLeavePending(false);
+    resolve?.(leave);
+  }, []);
+  const requestLeave = useCallback(() => {
+    const { dirty, saving } = editorialStateRef.current;
+    if (!dirty && !saving) return Promise.resolve(true);
+    // A second navigation must not replace the destination awaiting a decision.
+    if (leaveDecision.current) return Promise.resolve(false);
+    return new Promise<boolean>((resolve) => {
+      leaveOpener.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      leaveDecision.current = resolve;
+      setLeavePending(true);
+    });
+  }, []);
+  useEffect(() => {
+    if (leavePending && !editorialState.dirty && !editorialState.saving) finishLeave(true);
+  }, [leavePending, editorialState.dirty, editorialState.saving, finishLeave]);
+  useEffect(() => () => leaveDecision.current?.(false), []);
+  useBlocker({
+    shouldBlockFn: async ({ next }) => {
+      const { search } = next;
+      const selectsSkill =
+        "skill" in search && typeof search.skill === "string" && search.skill.trim().length > 0;
+      const selectsPlugin =
+        "plugin" in search && typeof search.plugin === "string" && search.plugin.trim().length > 0;
+      // Management gives selected artifacts precedence over the requested view.
+      if (
+        !selectsSkill &&
+        !selectsPlugin &&
+        next.pathname === "/management" &&
+        "view" in next.search &&
+        next.search.view === "search-insights"
+      ) {
+        finishLeave(false);
+        return false;
+      }
+      return !(await requestLeave());
+    },
+    enableBeforeUnload: editorialState.dirty || editorialState.saving,
+  });
   const [refresh, setRefresh] = useState(0);
   const [readAttempt, setReadAttempt] = useState(0);
   const [failedReadId, setFailedReadId] = useState<string | null>(null);
@@ -33,6 +122,7 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
   const [now, setNow] = useState(Date.now);
   const windowEnd = endDay ?? new Date(now).setUTCHours(0, 0, 0, 0);
   const lastRequest = useRef<{ requestKey: string; reportId: string } | null>(null);
+  const scopeSelectRef = useRef<HTMLSelectElement>(null);
   const input = useMemo<SearchReportRequest>(
     () => ({
       view: view === "featured" ? "recommendations" : "demand",
@@ -152,6 +242,7 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
           : "Analyzing search demand…"
         : "Waiting to generate the report…";
   const rows = report?.rows;
+  const hasDemandFilters = scope !== undefined || source !== undefined || view !== "all";
   return (
     <div className="search-insights">
       <header className="search-insights-header">
@@ -187,7 +278,12 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
           <select
             aria-label="Catalog"
             value={artifactKind}
-            onChange={(event) => setArtifactKind(event.target.value as "plugin" | "skill")}
+            onChange={(event) => {
+              const next = event.target.value as "plugin" | "skill";
+              void requestLeave().then((leave) => {
+                if (leave) setArtifactKind(next);
+              });
+            }}
           >
             <option value="plugin">Plugins</option>
             <option value="skill">Skills</option>
@@ -196,6 +292,7 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
         <label>
           Search scope
           <select
+            ref={scopeSelectRef}
             aria-label="Search scope"
             value={scope ?? "all"}
             onChange={(event) =>
@@ -244,7 +341,16 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
         </label>
         <label>
           View
-          <select aria-label="View" value={view} onChange={(event) => setView(event.target.value)}>
+          <select
+            aria-label="View"
+            value={view}
+            onChange={(event) => {
+              const next = event.target.value;
+              void requestLeave().then((leave) => {
+                if (leave) setView(next);
+              });
+            }}
+          >
             <option value="all">All demand</option>
             <option value="gaps">Official gaps</option>
             <option value="company">Company opportunities</option>
@@ -256,9 +362,56 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
         <FeaturedEditorial
           key={artifactKind}
           artifactKind={artifactKind}
+          onNavigationStateChange={setEditorialState}
           reportRevision={intelligence?.recommendations.lineup.editorialRevision}
         />
       ) : null}
+      <Dialog
+        open={leavePending}
+        onOpenChange={(open) => {
+          if (!open) finishLeave(false);
+        }}
+      >
+        <DialogContent
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            const opener = leaveOpener.current;
+            leaveOpener.current = null;
+            if (opener?.isConnected && !opener.matches(":disabled")) {
+              opener.focus({ preventScroll: true });
+            }
+          }}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            keepEditingRef.current?.focus();
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>
+              {editorialState.saving
+                ? "Saving editorial choices…"
+                : "Discard unsaved editorial changes?"}
+            </DialogTitle>
+            <DialogDescription>
+              {editorialState.saving
+                ? "Wait for saving to finish before leaving."
+                : "Leaving this view will discard your changes. Your saved Featured choices will not change."}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end gap-2">
+            <Button ref={keepEditingRef} variant="outline" onClick={() => finishLeave(false)}>
+              Keep editing
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={editorialState.saving}
+              onClick={() => finishLeave(true)}
+            >
+              Discard changes
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
       {failure ? <p role="alert">{failure}</p> : null}
       <div className={loading ? undefined : "sr-only"}>
         <p role="status" aria-label="Report progress" aria-live="polite">
@@ -338,6 +491,7 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
               <section
                 className="search-insights-table-wrap"
                 aria-label="Search demand results"
+                onFocusCapture={revealFocusedTableLink}
                 tabIndex={0}
               >
                 <table className="search-insights-table">
@@ -410,10 +564,27 @@ export function SearchInsightsPage({ endDay }: { endDay?: number }) {
                 </table>
               </section>
               {!rows?.length ? (
-                <p role="status">
-                  No matching search demand yet. Collection starts with manually entered searches;
-                  there is no historical log backfill.
-                </p>
+                <div className="flex flex-col items-start gap-3">
+                  <p role="status">
+                    {hasDemandFilters
+                      ? "No search demand matches these filters. Clear demand filters to check this catalog and period."
+                      : "No search demand recorded for this catalog and period. Collection starts with manually entered searches; there is no historical log backfill."}
+                  </p>
+                  {hasDemandFilters ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        setScope(undefined);
+                        setSource(undefined);
+                        setView("all");
+                        scopeSelectRef.current?.focus();
+                      }}
+                    >
+                      Clear demand filters
+                    </Button>
+                  ) : null}
+                </div>
               ) : null}
               {report.truncated ? (
                 <p>

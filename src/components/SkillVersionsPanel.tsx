@@ -1,6 +1,6 @@
 import { useMutation, usePaginatedQuery } from "convex/react";
 import { Download } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../../convex/_generated/api";
 import type { Doc } from "../../convex/_generated/dataModel";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -13,9 +13,15 @@ import { VersionDeleteDialog } from "./VersionDeleteDialog";
 import { VersionReleaseRow } from "./VersionReleaseRow";
 import { VersionRestoreDialog } from "./VersionRestoreDialog";
 
+type HistoryVersion = Pick<
+  Doc<"skillVersions">,
+  "_id" | "version" | "changelogSource" | "softDeletedAt" | "ownerDeletedAt"
+> & { createdAt?: number; changelog?: string };
+
 type SkillVersionsPanelProps = {
   skillId: Id<"skills">;
-  versions: Doc<"skillVersions">[] | undefined;
+  historyFooter?: ReactNode;
+  versions: HistoryVersion[] | undefined;
   latestVersionId: Id<"skillVersions"> | null;
   latestTaggedVersionId?: Id<"skillVersions"> | null;
   canDeleteVersions: boolean;
@@ -24,12 +30,12 @@ type SkillVersionsPanelProps = {
   ownerHandle?: string | null;
 };
 
-function mergeSkillVersions(...groups: Doc<"skillVersions">[][]) {
+function mergeSkillVersions(...groups: HistoryVersion[][]) {
   return [
     ...new Map(
       groups
         .flat()
-        .sort((a, b) => b.createdAt - a.createdAt)
+        .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
         .map((version) => [version._id, version]),
     ).values(),
   ];
@@ -49,6 +55,7 @@ function buildVersionDownloadHref(
 
 export function SkillVersionsPanel({
   skillId,
+  historyFooter,
   versions,
   latestVersionId,
   latestTaggedVersionId = null,
@@ -74,10 +81,7 @@ export function SkillVersionsPanel({
   });
   const { reset: resetWithdrawal } = withdrawal;
   const [expandedVersionIds, setExpandedVersionIds] = useState<Set<string>>(() => new Set());
-  const visibleVersions = mergeSkillVersions(
-    versions ?? [],
-    managerVersionResults as Doc<"skillVersions">[],
-  );
+  const visibleVersions = mergeSkillVersions(versions ?? [], managerVersionResults);
 
   useEffect(() => {
     resetWithdrawal();
@@ -130,7 +134,11 @@ export function SkillVersionsPanel({
                 <VersionReleaseRow
                   key={version._id}
                   versionLabel={`v${version.version}`}
-                  dateLabel={new Date(version.createdAt).toLocaleDateString()}
+                  dateLabel={
+                    version.createdAt === undefined
+                      ? ""
+                      : new Date(version.createdAt).toLocaleDateString()
+                  }
                   isLatest={isLatest}
                   isExpanded={isExpanded}
                   changelogId={changelogId}
@@ -207,6 +215,7 @@ export function SkillVersionsPanel({
               );
             })}
           </div>
+          {historyFooter}
           {canDeleteVersions &&
           (managerVersionsStatus === "CanLoadMore" || managerVersionsStatus === "LoadingMore") ? (
             <div className="mt-3 flex justify-center">

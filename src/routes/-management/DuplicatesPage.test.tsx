@@ -106,6 +106,33 @@ function renderQueue(
   };
 }
 
+it("renders each directed pair once while preserving both candidate directions", async () => {
+  const entry = makeEntry();
+  const original = entry.matches[0];
+  entry.fingerprint = "shared-fingerprint";
+  entry.matches = [original, original];
+  const reverse = {
+    ...entry,
+    skill: original.skill,
+    owner: original.owner,
+    matches: [
+      { skill: entry.skill, owner: entry.owner },
+      { skill: entry.skill, owner: entry.owner },
+    ],
+  };
+  const onSetDuplicate = vi.fn().mockResolvedValue(undefined);
+  renderQueue([entry, reverse], onSetDuplicate);
+  const actions = await screen.findAllByRole("button", { name: /^Mark duplicate:/ });
+  expect(actions).toHaveLength(2);
+  expect(screen.getAllByText("Possible original", { exact: true })).toHaveLength(2);
+  expect(screen.queryByText("Possible originals", { exact: true })).toBeNull();
+  for (const action of actions) await act(async () => fireEvent.click(action));
+  expect(onSetDuplicate.mock.calls).toEqual([
+    [entry.skill._id, original.skill._id],
+    [original.skill._id, entry.skill._id],
+  ]);
+});
+
 const firstActionName =
   "Mark duplicate: Calendar Digest (@candidate-owner/calendar-digest) as a duplicate of Calendar Digest (@original-owner/calendar-digest-original)";
 const alternateActionName =
@@ -197,7 +224,7 @@ it("stops offering a retry when another moderator saves the failed target", asyn
 });
 
 it.each([
-  [0, "No duplicate candidates."],
+  [0, "No duplicate candidates to display for this recent skill window."],
   [1, "1 duplicate candidate loaded."],
   [2, "2 duplicate candidates loaded."],
 ] as const)(
@@ -224,7 +251,9 @@ it.each([
 it("leaves a cached empty queue and its subsequent updates silent", async () => {
   const { updateCandidates } = renderQueue([], vi.fn());
   expect(
-    (await screen.findByText("No duplicate candidates.")).closest('[role="status"]'),
+    (
+      await screen.findByText("No duplicate candidates to display for this recent skill window.")
+    ).closest('[role="status"]'),
   ).toBeNull();
   await act(async () => updateCandidates([makeEntry()]));
   expect(screen.getByRole("button", { name: firstActionName })).toBeTruthy();
@@ -251,7 +280,11 @@ it("leaves later queue updates to the existing mutation feedback", async () => {
     updateCandidates([]);
     resolve();
   });
-  expect(screen.getByText("No duplicate candidates.").closest('[role="status"]')).toBeNull();
+  expect(
+    screen
+      .getByText("No duplicate candidates to display for this recent skill window.")
+      .closest('[role="status"]'),
+  ).toBeNull();
   expect(screen.getByText(/^Marked @candidate-owner/).closest('[role="status"]')).not.toBeNull();
 
   await act(async () => updateCandidates([entry]));

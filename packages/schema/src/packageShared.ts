@@ -1,3 +1,4 @@
+import "./arkConfig.js";
 import { type inferred, type } from "arktype";
 
 export const PackageFamilySchema = type('"skill"|"code-plugin"|"bundle-plugin"|"template"');

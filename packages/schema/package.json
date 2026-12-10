@@ -12,6 +12,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./arkConfig": {
+      "types": "./dist/arkConfig.d.ts",
+      "default": "./dist/arkConfig.js"
+    },
     "./licenseConstants": {
       "types": "./dist/licenseConstants.d.ts",
       "default": "./dist/licenseConstants.js"
@@ -90,10 +94,10 @@
     "prepublishOnly": "npm run build"
   },
   "dependencies": {
-    "arktype": "2.2.10",
-    "croner": "11.0.1",
+    "arktype": "3.0.4",
+    "croner": "11.1.0",
     "json5": "2.2.3",
-    "unicode-case-folding": "1.1.2",
+    "unicode-case-folding": "2.1.0",
     "yaml": "2.9.1"
   },
   "devDependencies": {

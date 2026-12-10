@@ -36,12 +36,16 @@ The publisher profile lists the two kinds on separate tabs. `publishers.getProfi
 
 `publishers.listPublishedPage` applies the same split. `kind: "plugin"` returns every package family except templates, and `kind: "template"` returns only templates, linked at `/<publisher>/templates/<slug>`.
 
+When a publisher has at least one plugin, Plugins is the first tab and opens by default. Otherwise Skills stays first, and a template-only publisher still opens on Templates. An explicit tab link takes precedence over the default.
+
 The website shows the Templates tab only when the profile response carries `templates`. A website build that is newer than the deployed backend therefore keeps the previous two tabs and never sends the `template` kind to a backend that would reject it.
+
+Topic filters apply to loaded profile rows, not a complete catalog. Keep Load more available while the paginated query has more rows, including with a topic selected. Changing sort restarts pagination and resets the topic to All so a topic absent from the new first page cannot leave the catalog blank. Full display manifests remain separate from paginated lists.
 
 ## Membership-only UI reads
 
-The dashboard, Add page, skill publishing, skill detail, skill security audit, and publisher profile request `publishers.listMine` with `includePublishedItems: false`. They need publisher identity, membership roles, and counters, not the published inventory. Their existing authentication guards and owner-selection rules stay unchanged.
+The dashboard, Add page, skill and plugin publishing, skill detail, skill security audit, and publisher profile request `publishers.listMine` with `includePublishedItems: false`. They need publisher identity, membership roles, and counters, not the published inventory. Their existing authentication guards and owner-selection rules stay unchanged.
 
 Complete stored counters let these summary reads avoid loading skill and package rows. Publishers with incomplete legacy counters still use the existing catalog fallback. The API default continues to include the full inventory for callers that need it.
 
-Plugin publishing has not adopted the summary option. The publisher profile's separate display-manifest query also remains an inventory read; neither is covered by this optimization.
+The profile's skill display manifest reads no packages, and no skill rows unless a source has a renderable manifest. A mixed-kind request stops at the first public, published package. A renderable manifest still needs the full public skill set: group entries can match by slug, name, or path, and every unclaimed skill belongs in Other skills. Do not cap either the source list or the skill list without a way to continue through all groups in order.

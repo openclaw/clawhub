@@ -21,6 +21,7 @@ into `docs/` and leave only the design record here.
 - `orgs.md`: org, publisher membership, and scoped identity plan.
 - `github-import.md`: GitHub import feature spec.
 - `github-backed-skills.md`: source-backed GitHub skills catalog and install invariants.
+- `skills-sh-vercel-oidc-identity.md`: Vercel OIDC self-identity check before live skills.sh Test discovery.
 - `diffing.md`: skill version diffing UI/API design.
 - `slug-routing.md`: internal web route precedence and plugin alias contract.
 - `og-routes.md`: public OG card metadata fetches and hang timeouts.
@@ -30,6 +31,7 @@ into `docs/` and leave only the design record here.
 - `ci.md`: PR check and production deploy audit-tag policy.
 - `rate-limiting.md`: HTTP quota buckets, batching, switches, and truthful rate-limit headers.
 - `http-error-semantics.md`: publish-path 4xx/503 mapping for transient Convex failures and the CLI retry contract.
+- `arktype-validation-contract.md`: what arktype-backed validation promises publishers, the global arktype config, and the arktype 3 upgrade record.
 - `manual-testing.md`: maintainer CLI smoke checklist.
 - `dev-worktrees.md`: disposable Worktrunk/Codex worktree lifecycle contract.
 - `dev-seeding.md`: local development fixture seeding ownership rules.

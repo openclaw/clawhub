@@ -1,6 +1,8 @@
 /// <reference types="vite/client" />
 /* @vitest-environment edge-runtime */
 
+import { register as registerRateLimiter } from "@convex-dev/rate-limiter/test";
+import { ApiRoutes } from "clawhub-schema";
 import { convexTest } from "convex-test";
 import { strFromU8, unzipSync } from "fflate";
 import { exportJWK, exportPKCS8, generateKeyPair, SignJWT } from "jose";
@@ -271,5 +273,56 @@ describe("hosted HTTP ingress with endpoint-owned credentials", () => {
     });
     expect(forged.status).toBe(401);
     expect(forged.headers.get("Location")).toBeNull();
+  });
+});
+
+describe("anonymous HTTP permission boundaries", () => {
+  beforeEach(() => {
+    vi.stubEnv("CLAWHUB_ENV", "");
+    vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
+  });
+
+  const cases = [
+    { method: "DELETE", path: `${ApiRoutes.skills}/gifgrep` },
+    { method: "POST", path: `${ApiRoutes.skills}/gifgrep/undelete`, body: {} },
+    {
+      method: "POST",
+      path: `${ApiRoutes.skills}/gifgrep/transfer`,
+      body: { toUserHandle: "openclaw" },
+    },
+    { method: "DELETE", path: `${ApiRoutes.packages}/e2e-nonexistent-permission` },
+    { method: "POST", path: `${ApiRoutes.packages}/e2e-nonexistent-permission/undelete` },
+    {
+      method: "POST",
+      path: `${ApiRoutes.packages}/e2e-nonexistent-permission/transfer`,
+      body: { toOwner: "openclaw" },
+    },
+    {
+      method: "POST",
+      path: `${ApiRoutes.packages}/e2e-nonexistent-permission/trusted-publisher`,
+      body: {
+        repository: "openclaw/clawhub",
+        workflowFilename: "release.yml",
+      },
+    },
+    {
+      method: "DELETE",
+      path: `${ApiRoutes.packages}/e2e-nonexistent-permission/trusted-publisher`,
+    },
+    { method: "POST", path: `${ApiRoutes.users}/reclaim`, body: { handle: "nobody" } },
+    { method: "POST", path: `${ApiRoutes.users}/reserve`, body: { handle: "nobody" } },
+    { method: "POST", path: `${ApiRoutes.users}/publisher`, body: { handle: "nobody" } },
+  ] as const;
+
+  it.each(cases)("rejects unauthenticated $method $path before mutation", async (testCase) => {
+    const t = convexTest(schema, modules);
+    registerRateLimiter(t, "rateLimiterV2");
+    const response = await t.fetch(testCase.path, {
+      method: testCase.method,
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: "body" in testCase ? JSON.stringify(testCase.body) : undefined,
+    });
+    expect(response.status, `${testCase.method} ${testCase.path}`).toBe(401);
+    expect(await response.text()).toMatch(/Unauthorized/i);
   });
 });

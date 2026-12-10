@@ -88,8 +88,11 @@ geography, or viewer locale. It classifies the public listing text, not the full
 short or ambiguous descriptions can be excluded. Other browse, search, and install paths retain
 their existing language behavior.
 
-Snapshot reads recheck both the cached listing and its current source description, refilling pages
-after exclusions. Ranking version v6 invalidates old native candidate pools. Version v4/v5 snapshots
+Snapshot reads check both the cached and current listing text. An identical title and summary
+need one classification, not two; a changed title or summary must still qualify independently.
+Read the full page's worth of candidates first, then refill after exclusions. Always read current
+digest visibility and categories for each displayed card. Continue from the last position consumed,
+not from the end of a prefetched batch. Ranking version v6 invalidates old native candidate pools. Version v4/v5 snapshots
 remain readable with these checks during deployment until materialization replaces them; their
 stored counts, like counts after other visibility changes, can temporarily overstate visible rows.
 

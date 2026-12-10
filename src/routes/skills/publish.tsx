@@ -82,6 +82,8 @@ type SkillPublishField = "slug" | "displayName" | "version" | "tags" | "license"
 
 export const Route = createFileRoute("/skills/publish")({
   validateSearch: parseSkillPublishSearch,
+  // Draft files and hidden release notes must not carry into a different publishing target.
+  remountDeps: ({ search }) => [search.updateSlug, search.ownerHandle],
   component: Upload,
 });
 
@@ -117,6 +119,7 @@ export function Upload() {
   const [hasAttempted, setHasAttempted] = useState(false);
   const analyticsFormStarted = useRef(false);
   const [files, setFiles] = useState<File[]>([]);
+  const [fileSelectionError, setFileSelectionError] = useState<string | null>(null);
   const [ignoredLocalMetadataPaths, setIgnoredLocalMetadataPaths] = useState<string[]>([]);
   const [pendingFileRemovalIndex, setPendingFileRemovalIndex] = useState<number | null>(null);
   const [slug, setSlug] = useState(updateSlug ?? "");
@@ -571,7 +574,9 @@ export function Upload() {
     if (issue.startsWith("Total file size")) return shouldShowFileIssues;
     return false;
   });
-  const hasFilePanelFooter = Boolean(ignoredLocalMetadataNote || visibleFileIssues.length > 0);
+  const hasFilePanelFooter = Boolean(
+    fileSelectionError || ignoredLocalMetadataNote || visibleFileIssues.length > 0,
+  );
   const hasPublished =
     status?.startsWith("Published.") || status?.startsWith("Publish received.") || false;
   const isPublishDisabled = !validation.ready || isSubmitting || hasPublished;
@@ -606,26 +611,35 @@ export function Upload() {
     setSummaryRecommendationDismissed(false);
   }
 
-  async function applyExpandedFiles(selected: File[]) {
-    const report = await expandFilesWithReport(selected);
-    resetSummaryPrefillState();
-    setFiles(report.files);
-    setIgnoredLocalMetadataPaths(report.ignoredLocalMetadataPaths);
-    setPendingFileRemovalIndex(null);
-    resetFileInput();
+  async function applyExpandedFiles(selected: File[] | Promise<File[]>) {
+    setFileSelectionError(null);
+    try {
+      const report = await expandFilesWithReport(await selected);
+      resetSummaryPrefillState();
+      setFiles(report.files);
+      setIgnoredLocalMetadataPaths(report.ignoredLocalMetadataPaths);
+      setPendingFileRemovalIndex(null);
 
-    if (updateSlug) return;
+      if (updateSlug) return;
 
-    const folderName = getSharedTopLevelFolderName(report.files);
-    if (!folderName) return;
+      const folderName = getSharedTopLevelFolderName(report.files);
+      if (!folderName) return;
 
-    const nextSlug = slugFromFolderName(folderName);
-    const nextDisplayName = displayNameFromFolderName(folderName);
-    if (nextSlug && !dirtyFields.slug && !trimmedSlug) {
-      setSlug(nextSlug);
-    }
-    if (nextDisplayName && !dirtyFields.displayName && !trimmedName) {
-      setDisplayName(nextDisplayName);
+      const nextSlug = slugFromFolderName(folderName);
+      const nextDisplayName = displayNameFromFolderName(folderName);
+      if (nextSlug && !dirtyFields.slug && !trimmedSlug) {
+        setSlug(nextSlug);
+      }
+      if (nextDisplayName && !dirtyFields.displayName && !trimmedName) {
+        setDisplayName(nextDisplayName);
+      }
+    } catch {
+      setFileSelectionError(
+        "Could not read the selected files. Check the folder and any archives, then try again. Your draft has not changed.",
+      );
+    } finally {
+      // A failed selection must be selectable again without choosing a different folder first.
+      resetFileInput();
     }
   }
 
@@ -633,15 +647,13 @@ export function Upload() {
     event.preventDefault();
     setIsDragging(false);
     const items = event.dataTransfer.items;
-    void (async () => {
-      const dropped = items?.length
-        ? await expandDroppedItems(items)
-        : Array.from(event.dataTransfer.files);
-      await applyExpandedFiles(dropped);
-    })();
+    void applyExpandedFiles(
+      items?.length ? expandDroppedItems(items) : Array.from(event.dataTransfer.files),
+    );
   }
 
   function clearSelectedFiles() {
+    setFileSelectionError(null);
     resetSummaryPrefillState();
     setFiles([]);
     setIgnoredLocalMetadataPaths([]);
@@ -966,6 +978,11 @@ export function Upload() {
                 {hasFilePanelFooter ? (
                   <div className="border-t border-[color:var(--line)] bg-[color:var(--surface-muted)] px-3 py-2 text-xs text-[color:var(--ink-soft)]">
                     <div className="flex flex-col gap-1">
+                      {fileSelectionError ? (
+                        <p className="font-medium text-status-error-fg" role="alert">
+                          {fileSelectionError}
+                        </p>
+                      ) : null}
                       {ignoredLocalMetadataNote ? <p>{ignoredLocalMetadataNote}</p> : null}
                       {visibleFileIssues.map((issue) => (
                         <p key={issue}>{issue}</p>
@@ -1017,6 +1034,11 @@ export function Upload() {
                     >
                       Choose folder
                     </Button>
+                    {fileSelectionError ? (
+                      <p className="text-sm font-medium text-status-error-fg" role="alert">
+                        {fileSelectionError}
+                      </p>
+                    ) : null}
                   </div>
                 </div>
               </CardContent>

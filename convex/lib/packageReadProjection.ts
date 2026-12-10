@@ -1,3 +1,4 @@
+import type { WorkflowPublication } from "clawhub-schema";
 import type { Doc, Id } from "../_generated/dataModel";
 import { toReleaseArtifact } from "./packageArtifacts";
 import { resolvePackageReleaseScanStatus } from "./packageSecurity";
@@ -7,6 +8,7 @@ export type ReleaseLike = {
   _id: Id<"packageReleases">;
   packageId: Id<"packages">;
   version: string;
+  publication?: WorkflowPublication;
   createdAt: number;
   changelog: string;
   icon?: Doc<"packageReleases">["icon"];
@@ -62,6 +64,7 @@ export type PublicPackageDocLike = {
   runtimeId?: string;
   summary?: string;
   latestVersion?: string | null;
+  latestVersionPublication?: WorkflowPublication;
   compatibility?: Doc<"packages">["compatibility"];
   verification?: Doc<"packages">["verification"];
   artifact?: NonNullable<NonNullable<Doc<"packages">["latestVersionSummary"]>["artifact"]>;
@@ -77,6 +80,7 @@ export function toPackageVersionResponse(release: ReleaseLike, packageName: stri
   const verification = release.verification ? { ...release.verification, scanStatus } : null;
   return {
     version: release.version,
+    ...(release.publication ? { publication: release.publication } : {}),
     createdAt: release.createdAt,
     changelog: release.changelog,
     icon: release.icon ?? null,

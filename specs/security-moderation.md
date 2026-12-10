@@ -359,6 +359,12 @@ See also: [acceptable-usage.md](./acceptable-usage.md) for the marketplace polic
 ## Reporting + moderation review
 
 - Reports are unique per user + target (skill/package).
+- In Management, opening a reported skill selects that row’s exact skill ID via a
+  staff-authorized read. The URL identifies a Reports handoff; the private history
+  state identifies the skill, not the caller or their permissions. Without a matching
+  result, select nothing: never fall back to manual slug search or a previous row.
+  Explicit Skill tools searches keep their existing slug semantics. Navigation does
+  not authorize a moderation action.
 - Report reason required (trimmed, max 500 chars). Abuse of reporting may result in account bans.
 - Per-user cap: 20 **active** reports.
   - Active skill report = skill exists, not soft-deleted, not `moderationStatus = removed`,
@@ -911,6 +917,17 @@ See also: [acceptable-usage.md](./acceptable-usage.md) for the marketplace polic
   or claim complete scanner coverage. The fixed038 run name binds the public age
   recipient even when no artifact is uploaded. This nonpublishing diagnostic adds
   no recovery count or retry authority.
+- Fixed encrypted diagnostics accept one native age X25519 (`age1`) or native
+  age v1.3.2 hybrid ML-KEM-768 + X25519 (`age1pq1`) recipient. The pinned age
+  executable validates its checksum and key before encryption. SSH keys,
+  plugins, passphrases, unknown formats and recipient lists remain excluded.
+  Encrypted custody, credential exclusion, manifest receipts and fail-closed
+  artifact publication remain mandatory. Classic recipients and recovery of
+  existing ciphertext remain supported. Authorized decryptors must support the
+  chosen format before a recipient is provisioned or rotated; real recipient
+  changes and retained-data migration require the credential/data owner's
+  separate approval. The hybrid format is a general-purpose PQC profile, not
+  strict ML-KEM-1024/CNSA compliance.
 - The manual diagnostic workflow always dispatches from `main`. Its default
   `consumer: workflow` executes that workflow revision. The bounded
   `consumer: recovery-approved` mode instead checks out the reviewed immutable
@@ -1077,6 +1094,15 @@ See also: [acceptable-usage.md](./acceptable-usage.md) for the marketplace polic
   scanner evidence grouped under `security.signals`. Clients should key install
   decisions off `ok`, `decision`, `reasons`, and `security.status` instead of
   re-deriving trust from individual signal payloads.
+- Verification does not require a Skill Card. Its decision rests only on the
+  moderation malware block and the ClawScan verdict. A Skill Card is a generated
+  summary of an already-scanned release, not separate security evidence, and
+  automatic generation is retired ([deploy](deploy.md)), so a required card could
+  never be satisfied for new releases (#5124). The envelope still reports
+  `card.available`; only a generated card whose bundle fingerprint matches the
+  release counts as available, so a publisher-supplied `skill-card.md` is never
+  presented as a generated card. Do not reintroduce `card.missing` as a failing
+  reason without restoring automatic generation first.
 - Skill Card completion owns a newly stored card until its attachment mutation succeeds. If attachment rejects a stale lease or unavailable version, delete only that new blob and preserve the original error if cleanup fails. Successful replacement retains prior card blobs and generated bundle fingerprints so existing installs remain resolvable.
 - Skill Card workers default to GPT-6 Luna with medium reasoning and the Standard
   service tier. Recipe-hash claims remain inactive until the separate activation after
@@ -1211,6 +1237,9 @@ See also: [acceptable-usage.md](./acceptable-usage.md) for the marketplace polic
     a later matching unban can restore them
   - revokes API tokens
   - sets `deletedAt` on the user
+- Management Users labels a removal timestamp without a ban reason or explicit
+  deactivation as "Removed": it may be a reasonless ban or a legacy deletion.
+  An absent optional reason alone must not imply that the account was deleted.
 - Admins can manually unban (`deletedAt` + `banReason` cleared); revoked API tokens
   stay revoked and should be recreated by the user.
 - The external appeals site may query ban context and accept account-ban appeals
@@ -1288,9 +1317,13 @@ See also: [acceptable-usage.md](./acceptable-usage.md) for the marketplace polic
 
 ## Managed company MCP wrappers
 
+Version and display-name validation feedback belongs to its own field: disclose it after interaction, retain native required validation, and clear only the corrected field’s error. Server validation remains authoritative for the full definition.
+
 Admin-managed MCP packages use ordinary package releases as their authority. Both management UI and admin CLI require an active administrator and normal OpenClaw organization publishing access, including definition reads and unpublication. They cannot replace unrelated package identities. Each edit creates a new immutable version; unpublication uses the existing package policy and checks current administrator, publisher, and membership authority in the same transaction as soft deletion. Finalizing a queued managed release rechecks the submitting administrator, the active OpenClaw publisher, and current publishing membership in the same transaction that makes the release public. Revocation while scans run must leave the release unavailable.
 
 Generated wrappers accept only remote public HTTPS HTTP/SSE connections, current categories, credential placeholders, and PNG icons with attribution and explicit rights metadata. Wrapper code remains MIT-licensed; company artwork can have separate terms and must not inherit that license. Non-MIT icons require public HTTPS source and terms URLs, and the publishing operator must verify permission to redistribute the asset. Recording those URLs does not itself grant permission. They contain no arbitrary local commands or fetched provider code. OpenClaw wrapper authorship is distinct from remote-service ownership.
+
+The management editor keeps the accepted icon and its edited rights when a new file is rejected. A valid replacement starts with empty rights; choosing the original restores its parked rights without clearing other draft fields. Discard checks include retained replacement bytes even after the native picker is reset, and a late preview error must not replace the latest picker rejection.
 
 Managed publication always enters the ordinary staged security pipeline. Neither admin authorship nor the `@openclaw` namespace grants trusted-package scan exemption; subsequent ordinary submissions retaining the managed definition marker also remain subject to checks. A successful package scan says nothing about the remote service's current or future tools.
 

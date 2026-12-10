@@ -99,6 +99,7 @@ export async function getSkillBySlugForPublisher(
   ctx: DbCtx,
   slug: string,
   publisher: Doc<"publishers">,
+  options?: { onHistoryConflict: "omit" },
 ) {
   const scopedCandidates = await takeQueryResults<Doc<"skills">>(
     ctx.db
@@ -109,6 +110,7 @@ export async function getSkillBySlugForPublisher(
     MAX_PUBLISHER_SLUG_MATCHES + 1,
   );
   if (scopedCandidates.length > MAX_PUBLISHER_SLUG_MATCHES) {
+    if (options?.onHistoryConflict === "omit") return null;
     throw new Error(
       `Publisher slug history exceeds the safe lookup bound for @${publisher.handle}/${slug}`,
     );
@@ -117,6 +119,7 @@ export async function getSkillBySlugForPublisher(
     (candidate) => candidate.softDeletedAt === undefined,
   );
   if (activeScopedSkills.length > 1) {
+    if (options?.onHistoryConflict === "omit") return null;
     throw new Error(`Active publisher slug invariant violated for @${publisher.handle}/${slug}`);
   }
   if (activeScopedSkills[0]) return activeScopedSkills[0];
@@ -126,6 +129,7 @@ export async function getSkillBySlugForPublisher(
   // multiple deleted lineages when no active canonical row exists.
   const scopedHistory = scopedCandidates;
   if (scopedHistory.length > 1) {
+    if (options?.onHistoryConflict === "omit") return null;
     throw new Error(
       `Soft-deleted publisher slug history is ambiguous for @${publisher.handle}/${slug}`,
     );
@@ -231,18 +235,26 @@ export async function resolveLegacySkillBySlugOrAlias(
   };
   if (!normalizedSlug) return emptyResult;
 
-  const directCandidates = await takeQueryResults<Doc<"skills">>(
+  // A full page is not the whole slug. Returning the only visible public row
+  // would hide a publisher stored after the oldest 25.
+  const directPage = await takeQueryResults<Doc<"skills">>(
     ctx.db.query("skills").withIndex("by_slug", (q) => q.eq("slug", normalizedSlug)),
-    25,
+    MAX_LEGACY_OWNER_MATCHES + 1,
   );
+  const aliasPage = await takeQueryResults<Doc<"skillSlugAliases">>(
+    ctx.db.query("skillSlugAliases").withIndex("by_slug", (q) => q.eq("slug", normalizedSlug)),
+    MAX_LEGACY_OWNER_MATCHES + 1,
+  );
+  const slugPageOverflow =
+    directPage.length > MAX_LEGACY_OWNER_MATCHES || aliasPage.length > MAX_LEGACY_OWNER_MATCHES;
+  const directCandidates = slugPageOverflow
+    ? directPage.slice(0, MAX_LEGACY_OWNER_MATCHES)
+    : directPage;
   const directSkills = options.includeSoftDeleted
     ? directCandidates
     : directCandidates.filter((skill) => !skill.softDeletedAt);
 
-  const aliases = await takeQueryResults<Doc<"skillSlugAliases">>(
-    ctx.db.query("skillSlugAliases").withIndex("by_slug", (q) => q.eq("slug", normalizedSlug)),
-    25,
-  );
+  const aliases = slugPageOverflow ? aliasPage.slice(0, MAX_LEGACY_OWNER_MATCHES) : aliasPage;
   const aliasMatches = (
     await Promise.all(
       aliases.map(async (alias) => {
@@ -261,6 +273,20 @@ export async function resolveLegacySkillBySlugOrAlias(
   const candidateSkills = options.ownerHandle
     ? await filterLegacySkillsByOwnerHandle(ctx, unscopedCandidateSkills, options.ownerHandle)
     : unscopedCandidateSkills;
+  // A bare lookup must not guess from a truncated page. An owner-qualified
+  // caller, including admin cleanup of a banned legacy owner, still resolves
+  // that owner's row when it is inside the page.
+  if (slugPageOverflow && !options.ownerHandle) {
+    const ambiguousMatches = await buildLegacyAmbiguousSkillMatches(ctx, unscopedCandidateSkills);
+    return {
+      ...emptyResult,
+      ambiguous: true,
+      ambiguousMatches:
+        ambiguousMatches.length > 0
+          ? ambiguousMatches
+          : [{ slug: normalizedSlug, ownerHandle: null }],
+    };
+  }
   const selectedSkill = await selectLegacySkillMatch(ctx, candidateSkills, options);
   if (selectedSkill === "ambiguous") {
     const ambiguousMatches = await buildLegacyAmbiguousSkillMatches(ctx, candidateSkills);

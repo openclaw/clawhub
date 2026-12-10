@@ -186,7 +186,7 @@ it.each(["skills", "plugins"] as const)(
     );
     render(<RouterProvider router={auditRouter(target)} />);
     await screen.findByText("first");
-    expect(observers.at(-1)?.options).toEqual({ rootMargin: "420px 0px" });
+    await waitFor(() => expect(observers.at(-1)?.options).toEqual({ rootMargin: "420px 0px" }));
     const calls = queryMock.mock.calls.length;
     await act(async () =>
       observers

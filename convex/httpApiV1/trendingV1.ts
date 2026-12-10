@@ -1,7 +1,8 @@
 import { internal } from "../_generated/api";
 import type { ActionCtx } from "../_generated/server";
+import { httpAction } from "../_generated/server";
+import { json, text } from "../lib/httpHeaders";
 import { applyRateLimit } from "../lib/httpRateLimit";
-import { json, text } from "./shared";
 
 const internalRefs = internal as unknown as {
   canonicalTrending: {
@@ -47,3 +48,5 @@ export async function trendingV1Handler(ctx: ActionCtx, request: Request) {
   if (result.status === "expired") return text("Trending snapshot expired", 410, rate.headers);
   return json(result.page, 200, rate.headers);
 }
+
+export const get = httpAction(trendingV1Handler);

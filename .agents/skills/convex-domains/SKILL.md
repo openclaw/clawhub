@@ -15,7 +15,7 @@ Walk the user's own registrar through pointing their domain at the Convex app: i
 2. Detect an ALREADY-AUTHENTICATED DNS CLI for the user's provider and OFFER to create the records automatically: Cloudflare → `flarectl dns create` (note: `wrangler` itself doesn't manage DNS records) or the CF API via their token env; Route53 → `aws route53 change-resource-record-sets`; Google Cloud DNS → `gcloud dns record-sets create`; DigitalOcean → `doctl compute domain records create`; Vercel DNS → `vercel dns add`. Check auth read-only first (`flarectl user info` / `aws sts get-caller-identity` / `doctl account get`); show the exact commands and get a yes before running.
 3. If no authed CLI (or the user declines), tell the user exactly which records to create at THEIR registrar: the CNAME (or A/ALIAS at the apex) plus the TXT verification record — with concrete host/value strings, not placeholders.
 4. Attach the domain as a Convex custom domain (dashboard or CLI) and wait for verification; note DNS propagation can take minutes to hours. Verify records landed with `dig +short`.
-5. If the app uses auth (passkeys/OAuth), rebind the auth origin (SITE_URL / RP_ID / ORIGIN env vars) to the new domain and re-deploy/re-publish.
+5. If the app uses auth (passkeys/OAuth), rebind the auth origin (for Convex Auth passkeys, `PASSKEY_RP_ID` and `PASSKEY_ORIGIN` on production) to the new domain and re-deploy/re-publish. Changing `PASSKEY_RP_ID` stops existing passkeys from working: if the app already has passkey users, tell the user first and give those people another way to sign in.
 6. Verify: the domain serves the app over HTTPS, including the apex → www redirect if configured.
 
 ## Rules

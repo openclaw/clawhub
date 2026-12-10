@@ -73,7 +73,7 @@ function findManifestItem(
   );
 }
 
-function isRenderableSource(source: GitHubSkillCatalogSource) {
+export function hasRenderableDisplayManifest(source: GitHubSkillCatalogSource) {
   return (
     source.displayManifestStatus === "ok" &&
     Boolean(source.displayManifest) &&
@@ -88,7 +88,7 @@ export function buildGitHubSkillCatalogDisplay({
   sources: GitHubSkillCatalogSource[];
   items: GitHubSkillCatalogItem[];
 }): GitHubSkillCatalogDisplay | null {
-  const renderableSources = sources.filter(isRenderableSource);
+  const renderableSources = sources.filter(hasRenderableDisplayManifest);
   if (renderableSources.length === 0) return null;
 
   // A valid skills.sh.json is not enough. Name a repo only when this catalog

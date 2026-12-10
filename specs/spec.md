@@ -245,6 +245,10 @@ Local fixture data lives in `convex/devSeed.ts` and `fixtures/public-corpus/`.
 
 ## UI (SPA)
 
+Footer ecosystem links use the same stationary, wrapping layout at every width.
+Each link remains visible when focused or clicked; narrow screens must not move
+links through a clipped marquee. Destinations and the desktop layout stay unchanged.
+
 - Home: search + filters + trending/featured + “Highlighted” badge.
 - Skill detail: README render, files list, version history, tags, stats, badges.
 - Upload/edit: file picker + version + tag + changelog.
@@ -261,11 +265,23 @@ unsupported, including raw search values retained by the router. A selected
 skill takes precedence over a selected plugin; both take precedence over `view`.
 View selection does not rewrite the URL.
 
+Recent pushes offers a public link only when the detail page's canonical publisher
+handle and slug select the release's exact public skill. A match before a redirect
+is not sufficient. This includes legacy personal publishers resolved
+through their handle user. Do not substitute a same-slug successor, or a personal
+page for an unavailable explicit publisher. Unresolvable slug history omits the
+link for that row, not the rest of the feed. Push attribution remains separate.
+
 The skill README request belongs to the current stored version. Equivalent live
 skill snapshots and publishing loading/result state must not restart it. Reuse
 SSR text (including an empty string) or errors for the matching version; reject
 late responses after leaving that version. GitHub-backed skills keep displaying
 their cached source content.
+
+Skill README heading fragments reveal their section even when the preview is
+collapsed. Clicked links, repeated clicks, and direct fragment URLs expand the
+README and focus the heading before scrolling below the header. IDs are page-prefixed;
+other Markdown surfaces and reserved detail-tab hashes retain their behavior.
 
 Public skill-detail metadata is registered in `publicSkillPage:getBySlug` so
 reads do not initialize publishing or schema compilation. The legacy

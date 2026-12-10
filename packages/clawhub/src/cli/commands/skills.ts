@@ -1209,36 +1209,51 @@ type ApiExploreSort = "createdAt" | "updated" | "downloads" | "stars" | "install
 
 export async function cmdExplore(
   opts: GlobalOpts,
-  options: { limit?: number; sort?: string; json?: boolean } = {},
+  options: { limit?: number; owner?: string; cursor?: string; sort?: string; json?: boolean } = {},
 ) {
+  const owner = normalizeOwnerHandle(options.owner);
+  if (options.owner !== undefined && !owner) fail("--owner requires a publisher handle");
+  if (options.cursor !== undefined && !owner) fail("--cursor requires --owner");
+  if (owner && options.sort !== undefined) fail("--sort is not supported with --owner");
+
   const registry = await getRegistry(opts, { cache: true });
   const token = await getOptionalAuthToken(registry);
-  const spinner = createCrabLoader("Fetching latest skills");
+  const spinner = createCrabLoader("Fetching public skills");
   return await withLoaderErrorHandling(spinner, async () => {
     const url = registryUrl(ApiRoutes.skills, registry);
     const boundedLimit = clampLimit(options.limit ?? 25);
-    const { apiSort } = resolveExploreSort(options.sort);
     url.searchParams.set("limit", String(boundedLimit));
-    if (apiSort !== "updated") url.searchParams.set("sort", apiSort);
+    if (owner) {
+      url.searchParams.set("owner", owner);
+      if (options.cursor) url.searchParams.set("cursor", options.cursor);
+    } else {
+      const { apiSort } = resolveExploreSort(options.sort);
+      if (apiSort !== "updated") url.searchParams.set("sort", apiSort);
+    }
     const result = await apiRequest(
       registry,
       { method: "GET", url: url.toString(), token },
       ApiV1SkillListResponseSchema,
     );
 
+    // Older registries ignore the owner filter and return a valid global page.
+    if (owner && result.owner !== owner) {
+      fail(`The registry did not confirm the owner filter for @${owner}. No results shown.`);
+    }
+
     spinner.stop();
     if (options.json) {
       console.log(JSON.stringify(result, null, 2));
       return;
     }
-    if (result.items.length === 0) {
+    if (result.items.length === 0 && !(owner && result.nextCursor)) {
       console.log("No skills found.");
-      return;
     }
 
     for (const item of result.items) {
       console.log(formatExploreLine(item));
     }
+    if (owner && result.nextCursor) console.log(`Next cursor: ${result.nextCursor}`);
   });
 }
 

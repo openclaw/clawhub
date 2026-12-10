@@ -43,6 +43,21 @@ Production, Axiom `clawhub` dataset, uncached executions over 30 minutes: `skill
 
 Local, same Mac Studio. Evaluating the bundled module once, before and after: `packages` 383 ms to 12 ms, `skills` 321 ms to 6 ms, `promotions` 495 ms to 1 ms. Against two local Convex backends, base and candidate, with a new name on every request so no query result was cached: unscoped package lookup 0.60 to 0.72 s before and 0.19 to 0.24 s after; skill lookup 0.51 to 0.59 s before and 0.19 to 0.28 s after. Both are misses that fall back to the canonical router, so they still include loading it. A Template hit on the narrow path was not measured locally because no Template was seeded.
 
+## Skill and plugin discovery startup, 2026-11-30
+
+OpenClaw uses the canonical skills trending snapshot for an unfiltered page, the skills list for a category, and search for a keyword. The plugin marketplace requests `/api/v1/plugins/overview?previewCursors=true`. These GETs and plugin taxonomy reads must resolve their own handlers after ordinary route admission, not initialize the combined publication, moderation, and export router. The category queries in plugin overview use the existing read-only discovery module. Keep the existing public-version selections for skills, English eligibility and cursors for plugins, quota consumption, and cache headers. The optimization does not cache a result or change a query budget.
+
+A local cold-start comparison used esbuild's split ESM browser bundle of `convex/http.ts`, a fresh Node 22.23.4 process per request, and five runs per route and revision (alternating which revision ran first). The timer covered router import, quota middleware, the selected handler and reading the complete response body. Query, mutation and action RPCs returned fixture data in process: these are **not** native Convex or production latency measurements. Baseline was `0136f2193`. The response bytes matched by SHA-256, and RPC counts matched on every run.
+
+| Request                                                         | Baseline median | Candidate median |
+| --------------------------------------------------------------- | --------------: | ---------------: |
+| Plugin overview, preview cursors, eight fixture cards per shelf |        567.4 ms |          19.9 ms |
+| Skills category, research, 20 cards                             |        535.6 ms |          22.6 ms |
+| Trending skills, 20 cards                                       |        532.2 ms |          19.4 ms |
+| Skill keyword search, 20 results                                |        526.6 ms |          21.7 ms |
+
+The Template overview already has its own handler and is unchanged. A separate `convex-test` HTTP run of `limit=4&include=categoryEntries`, with 152 public Templates, two publishers, and a test ingress IP, returned 69,247 bytes and the completeness marker. After warm-up, five reads had medians of 16.8 ms on baseline and 16.5 ms on candidate. The first reads (220.4 and 109.0 ms) include test-module loading and are not comparable. This is an in-memory control, not a Template speedup. Neither set of measurements estimates Gateway or browser readiness.
+
 ## Measurement, 2026-11-04
 
 All runs originate on the same Mac Studio with anonymous requests, no client data cache, the same explicit no-cache request header and no artificial delay. Time begins before catalog requests and ends after the complete JSON payload is available. These measure catalog data readiness, not process startup or browser navigation/paint. No cache-busting query is used: server query caching is part of real behavior.

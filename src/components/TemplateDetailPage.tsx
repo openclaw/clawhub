@@ -37,6 +37,7 @@ import type { LlmAnalysis } from "./securityAuditModel";
 import { formatOpenClawPrompt } from "./skillDetailUtils";
 import { InstallCommandCard } from "./SkillInstallSurface";
 import { TemplatePersonality, TemplateReleaseInventory } from "./TemplateReleaseInventory";
+import { WorkflowPublicationFact } from "./WorkflowPublicationFact";
 import "./template-catalog-detail.css";
 import "./template-detail.css";
 
@@ -167,23 +168,27 @@ export function TemplateDetailPage({
     manifest?.workspace?.files?.find((file) => file.path === "SOUL.md")?.source;
   // The manifest body is the implicit SOUL unless a workspace mapping overrides it.
   const soulPath = explicitSoul && explicitSoul !== "CLAW.md#body" ? explicitSoul : null;
-  const [explicitSoulText, setExplicitSoulText] = useState<string | null>(null);
+  const [soulResult, setSoulResult] = useState<{
+    contents: string | null;
+    failed?: boolean;
+  }>();
+  const [soulAttempt, setSoulAttempt] = useState(0);
   useEffect(() => {
     if (!soulPath || !pkg.latestVersion || !supportedManifest) return undefined;
     let active = true;
     void fetchPackageFile(pkg.name, soulPath, pkg.latestVersion).then(
       (text) => {
-        if (active) setExplicitSoulText(text);
+        if (active) setSoulResult({ contents: text });
       },
       () => {
-        if (active) setExplicitSoulText(null);
+        if (active) setSoulResult({ contents: null, failed: true });
       },
     );
     return () => {
       active = false;
     };
-  }, [soulPath, pkg.name, pkg.latestVersion, supportedManifest]);
-  const soul = supportedManifest ? (soulPath ? explicitSoulText : markdown) : null;
+  }, [soulPath, pkg.name, pkg.latestVersion, supportedManifest, soulAttempt]);
+  const soul = supportedManifest ? (soulPath ? soulResult?.contents : markdown) : null;
   const releaseDate = (value: number) => (
     <time dateTime={new Date(value).toISOString()}>
       {new Intl.DateTimeFormat("en-US", {
@@ -244,6 +249,10 @@ export function TemplateDetailPage({
                   {formatCompactStat(pkg.stats.downloads)}
                 </CatalogDetailFact>
               )}
+              <WorkflowPublicationFact
+                version={pkg.latestVersion}
+                publication={pkg.latestVersionPublication}
+              />
               {categories.length > 0 && (
                 <CatalogDetailFact label="Categories">
                   {categories.map((category) => (
@@ -289,7 +298,35 @@ export function TemplateDetailPage({
           manifest={supportedManifest ? manifest : null}
           dependencies={display || supportedManifest ? (inventory ?? []) : []}
           workspace={display || supportedManifest ? workspaceContents : null}
-          personality={soul?.trim() ? <TemplatePersonality markdown={soul} /> : null}
+          personality={
+            soul?.trim() ? (
+              <TemplatePersonality markdown={soul} />
+            ) : supportedManifest && soulPath && (!soulResult || soulResult.failed) ? (
+              <section className="template-catalog-personality" aria-label="Personality">
+                <div className="template-catalog-label">
+                  <h2>Personality</h2>
+                </div>
+                <p role={soulResult?.failed ? "alert" : "status"}>
+                  {soulResult?.failed ? (
+                    <>
+                      Could not load Template personality.{" "}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSoulResult(undefined);
+                          setSoulAttempt((n) => n + 1);
+                        }}
+                      >
+                        Try again
+                      </button>
+                    </>
+                  ) : (
+                    "Loading Template personality…"
+                  )}
+                </p>
+              </section>
+            ) : null
+          }
         />
       </CatalogDetailLayout>
     </main>

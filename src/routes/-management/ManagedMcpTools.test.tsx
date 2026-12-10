@@ -602,4 +602,69 @@ describe("ManagedMcpTools", () => {
     await waitFor(() => expect(screen.queryByText(/Submission receipt/)).toBeNull());
     expect(screen.queryByRole("link")).toBeNull();
   });
+  it("protects an icon-only draft after rejection empties the picker, until the original is restored", async () => {
+    getDefinition.mockResolvedValue(definition);
+    render(<ManagedMcpTools packageName="@openclaw/deepwiki" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit MCP integration" }));
+    const picker = (await screen.findByLabelText(
+      "Replace icon (PNG, optional)",
+    )) as HTMLInputElement;
+    const acceptedPreview = "data:image/png;base64," + btoa("replacement");
+    fireEvent.change(picker, {
+      target: { files: [new File(["replacement"], "icon.png", { type: "image/png" })] },
+    });
+    const preview = await screen.findByAltText("Icon for this version");
+    await waitFor(() => expect(preview.getAttribute("src")).toBe(acceptedPreview));
+    // Same rights as before: only the accepted image bytes differ from the opening draft.
+    fireEvent.change(screen.getByLabelText("Icon license or rights"), {
+      target: { value: definition.icon.license },
+    });
+    fireEvent.change(screen.getByLabelText("Icon attribution"), {
+      target: { value: definition.icon.attribution },
+    });
+    fireEvent.change(picker, {
+      target: { files: [new File(["text"], "wrong.txt", { type: "text/plain" })] },
+    });
+    expect(picker.value).toBe("");
+    expect(preview.getAttribute("src")).toBe(acceptedPreview);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(preview.getAttribute("src")).toBe(acceptedPreview);
+    fireEvent.click(screen.getByRole("button", { name: "Use original icon" }));
+    expect(screen.getByAltText("Icon for this version").getAttribute("src")).toBe(
+      "data:image/png;base64," + definition.icon.pngBase64,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(publish).not.toHaveBeenCalled();
+  });
+
+  it("keeps the latest picker rejection linked when the retained preview reports a late error", async () => {
+    getDefinition.mockResolvedValue(definition);
+    render(<ManagedMcpTools packageName="@openclaw/deepwiki" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit MCP integration" }));
+    const picker = await screen.findByLabelText("Replace icon (PNG, optional)");
+    const original = screen.getByAltText("Icon for this version");
+    fireEvent.change(picker, {
+      target: { files: [new File(["text"], "wrong.txt", { type: "text/plain" })] },
+    });
+    const rejection = screen.getByRole("alert");
+    fireEvent.error(original);
+    expect(rejection.textContent).toContain("no larger than 512KB");
+    expect(document.getElementById(picker.getAttribute("aria-describedby") ?? "")).toBe(rejection);
+    fireEvent.change(picker, {
+      target: { files: [new File(["retry"], "icon.png", { type: "image/png" })] },
+    });
+    const retry = await screen.findByAltText("Icon for this version");
+    await waitFor(() =>
+      expect(retry.getAttribute("src")).toBe("data:image/png;base64," + btoa("retry")),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(picker.hasAttribute("aria-describedby")).toBe(false);
+    fireEvent.error(retry);
+    const failure = screen.getByRole("alert");
+    expect(failure.textContent).toContain("image could not be displayed");
+    expect(document.getElementById(picker.getAttribute("aria-describedby") ?? "")).toBe(failure);
+    expect(publish).not.toHaveBeenCalled();
+  });
 });

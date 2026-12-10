@@ -45,6 +45,13 @@ migration.
 - Legacy URL-backed images remain readable until an org replaces or removes
   them.
 
+### Organization profile drafts
+
+Leaving settings with unsaved organization profile changes requires a choice to
+keep editing or discard them. Navigation between settings tabs keeps the draft
+and does not prompt. Reloading or closing the page uses the browser's unsaved
+changes warning; drafts are not persisted across a confirmed departure.
+
 ### Scope of change
 
 - Skills: yes

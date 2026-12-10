@@ -316,6 +316,7 @@ describe("built CLI artifact", () => {
 
     const modules = [
       "ark",
+      "arkConfig",
       "openclawContract",
       "packageShared",
       "packageUploadLimits",
@@ -516,6 +517,33 @@ describe("built CLI artifact", () => {
     ]);
     expect(legacyResult.status).toBe(0);
     expect(legacyResult.stdout).toContain("shared-fixture  v?");
+  });
+
+  it("sends an owner and cursor but refuses global results from an older registry", async () => {
+    const legacy = await startLocalRegistry([makeApiSkill({ slug: "unfiltered" })]);
+    const result = await runNodeAsync([
+      binPath,
+      "--registry",
+      legacy.registry,
+      "--no-input",
+      "explore",
+      "--owner",
+      "@OpenClaw",
+      "--cursor",
+      "p+2",
+      "--json",
+    ]);
+
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("owner");
+    const url = new URL(legacy.requests[0]!.path, legacy.registry);
+    expect(url.pathname).toBe("/api/v1/skills");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      limit: "25",
+      owner: "openclaw",
+      cursor: "p+2",
+    });
   });
 
   it("resolves the package version from a flattened CLI artifact", async () => {

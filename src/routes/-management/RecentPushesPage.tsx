@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Button } from "../../components/ui/button";
-import { resolveOwnerParam, type RecentVersionEntry } from "./managementShared";
+import type { RecentVersionEntry } from "./managementShared";
 
 // Use one clock so a timestamp can be shared across moderator time zones.
 const pushTimestampFormat = new Intl.DateTimeFormat("en-US", {
@@ -74,16 +74,13 @@ export function RecentPushesPage({
                   </Link>
                 </Button>
               ) : null}
-              {entry.skill ? (
+              {entry.skill && entry.publicOwnerHandle ? (
                 <Button asChild>
                   <Link
                     to="/$owner/skills/$slug"
-                    aria-label={`View public page: ${entry.skill.displayName} (${entry.skill.slug}), v${entry.version.version} push`}
+                    aria-label={`View public page: ${entry.skill.displayName} (${entry.publicOwnerHandle}/${entry.skill.slug}), v${entry.version.version} push`}
                     params={{
-                      owner: resolveOwnerParam(
-                        entry.owner?.handle ?? null,
-                        entry.owner?._id ?? entry.skill.ownerUserId,
-                      ),
+                      owner: entry.publicOwnerHandle,
                       slug: entry.skill.slug,
                     }}
                   >

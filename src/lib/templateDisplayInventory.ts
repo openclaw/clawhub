@@ -1,3 +1,4 @@
+import "clawhub-schema/arkConfig";
 import { type } from "arktype";
 import { TemplateManifestSummarySchema } from "clawhub-schema";
 import { isSafeTemplatePackagePath } from "clawhub-schema/templatePaths";

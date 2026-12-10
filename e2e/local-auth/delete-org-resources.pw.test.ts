@@ -6,7 +6,7 @@ import {
   trackRuntimeErrors,
   waitForHydration,
 } from "../helpers/runtimeErrors";
-import { escapeRegExp, signInAsLocalPersona } from "./helpers";
+import { buildPublisherProfileHref, escapeRegExp, signInAsLocalPersona } from "./helpers";
 
 test.skip(
   process.env.VITE_ENABLE_DEV_AUTH !== "1",
@@ -154,7 +154,7 @@ test("org owners can delete an org and hide its skills and plugins", async ({ pa
   errors.length = 0;
 
   const profileSkillLink = page.locator(`a[href$="/${skillSlug}"]`).first();
-  await gotoUntilVisible(page, `/user/${handle}`, profileSkillLink);
+  await gotoUntilVisible(page, `${buildPublisherProfileHref(handle)}#skills`, profileSkillLink);
   await expectPublisherProfileSkillLink(page, { headingName: displayName, skillSlug });
 
   await gotoUntilVisible(

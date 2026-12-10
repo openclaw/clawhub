@@ -132,7 +132,6 @@ function Terminal({ tab }: { tab: TerminalTab }) {
           text={copyTextFor(tab)}
           ariaLabel={`Copy ${tab.label} commands`}
           className="home-v2-byos-copy"
-          showLabel={false}
         />
       </div>
     </div>
@@ -152,7 +151,6 @@ function PromptCard({ tab }: { tab: PromptTab }) {
           text={tab.prompt}
           ariaLabel={`Copy ${tab.label} prompt`}
           className="home-v2-byos-copy"
-          showLabel={false}
         />
       </div>
     </div>

@@ -334,6 +334,7 @@ function PluginRecommendedPrompts({
   tryLinks?: PluginDetailLoaderData["promptTryLinks"];
 }) {
   const hintId = useId();
+  const showFallbackHint = href && !tryLinks?.length;
   const Row = href ? "a" : "div";
   return (
     <section className="plugin-recommended-prompts" aria-label="Example prompts">
@@ -342,24 +343,19 @@ function PluginRecommendedPrompts({
           key={prompt}
           className="plugin-prompt-row"
           href={href ? (tryLinks?.find((link) => link.prompt === prompt)?.href ?? href) : undefined}
-          aria-describedby={href ? hintId : undefined}
+          aria-describedby={showFallbackHint ? hintId : undefined}
         >
-          <span>
-            <strong>
-              <span aria-hidden="true">{icon}</span>
-              {title}
-            </strong>{" "}
-            {prompt}
+          <span className="plugin-prompt-icon" aria-hidden="true">
+            {icon}
+          </span>
+          <span className="plugin-prompt-text">
+            <strong>{title}</strong> {prompt}
           </span>
           {href ? <ArrowRight size={16} aria-hidden="true" /> : null}
         </Row>
       ))}
-      {href ? (
-        <small id={hintId}>
-          {tryLinks?.length
-            ? "Opens this example in OpenClaw. Approve installation if needed, then review the draft."
-            : "Opens the plugin in OpenClaw. Choose a prompt there to try it."}
-        </small>
+      {showFallbackHint ? (
+        <small id={hintId}>Opens the plugin in OpenClaw. Choose a prompt there to try it.</small>
       ) : null}
     </section>
   );
@@ -998,8 +994,13 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
     : `@${skillInstallOwner.replace(/^@+/, "")}/${pkg.name}`;
   // Keep unscoped targets distinct from bundled plugin IDs such as `discord`.
   // The explicit source below also supports released clients that default to npm.
+  // Beta-only listings have a resolved release but no latest tag to install.
   const cliInstallTarget =
-    isPlugin && !installTarget.includes("/") ? `${installTarget}@latest` : installTarget;
+    isPlugin && !pkg.latestVersion && latestRelease?.version
+      ? `${installTarget}@${latestRelease.version}`
+      : isPlugin && !installTarget.includes("/")
+        ? `${installTarget}@latest`
+        : installTarget;
   const installCommand = `openclaw ${isPlugin ? "plugins" : "skills"} install ${isPlugin ? "clawhub:" : ""}${cliInstallTarget}`;
   const canInstallInDesktop = isPlugin && Boolean(pkg.latestVersion) && !isDownloadBlocked;
   const fallbackInstallCard = !canInstallInDesktop && !isDownloadBlocked && (

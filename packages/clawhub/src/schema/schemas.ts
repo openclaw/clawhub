@@ -1,3 +1,4 @@
+import "./arkConfig.js";
 import { type inferred, type } from "arktype";
 import {
   ApiV1SkillBulkRescanStatusResponseSchema,
@@ -206,6 +207,7 @@ export const ApiV1SearchResponseSchema = type({
 });
 
 export const ApiV1SkillListResponseSchema = type({
+  owner: "string?",
   items: type({
     // Custom registries may still serve the earlier, slug-only list shape.
     ownerHandle: "string?",

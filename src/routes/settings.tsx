@@ -1,5 +1,5 @@
 import { useAuthActions } from "@convex-dev/auth/react";
-import { Link, createFileRoute, useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, createFileRoute, useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
 import { useAction, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import {
@@ -240,8 +240,10 @@ export function Settings() {
   const [sourceToDelete, setSourceToDelete] = useState<GitHubSkillSource | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleteOrgDialogOpen, setDeleteOrgDialogOpen] = useState(false);
+  const [isDeletingOrg, setIsDeletingOrg] = useState(false);
   const [createOrgDialogOpen, setCreateOrgDialogOpen] = useState(false);
   const [revokeTokenId, setRevokeTokenId] = useState<Id<"apiTokens"> | null>(null);
+  const [isRevokingToken, setIsRevokingToken] = useState(false);
   const [inviteDialogOpen, setInviteDialogOpen] = useState(false);
   const [inviteHandle, setInviteHandle] = useState("");
   const [inviteRole, setInviteRole] = useState<PublisherInviteRole>("publisher");
@@ -307,6 +309,11 @@ export function Settings() {
       linkedGitHubHandleNeedsRefresh ||
       selectedOrgImageFile !== null
     : false;
+  const orgDraftBlocker = useBlocker({
+    shouldBlockFn: ({ next }) => hasOrgProfileChanges && next.pathname !== "/settings",
+    enableBeforeUnload: hasOrgProfileChanges,
+    withResolver: true,
+  });
   const hasProfileChanges = me
     ? displayName !== (me.displayName ?? "") || bio !== (me.bio ?? "")
     : false;
@@ -352,6 +359,15 @@ export function Settings() {
   );
 
   useEffect(() => {
+    if (requestedOwnerHandle) setSelectedOrgHandle((current) => current || requestedOwnerHandle);
+  }, [requestedOwnerHandle]);
+
+  useEffect(() => {
+    // A membership update must not retarget an open deletion confirmation.
+    setDeleteOrgDialogOpen(false);
+  }, [selectedOrg?.publisher._id]);
+
+  useEffect(() => {
     if (requestedRepo) setGithubRepo(requestedRepo);
   }, [requestedRepo]);
 
@@ -366,6 +382,14 @@ export function Settings() {
       setSelectedSourcePublisherId("");
       return;
     }
+    if (
+      selectedSourcePublisherId &&
+      officialGitHubSourcePublishers.some(
+        (entry) => entry.publisher._id === selectedSourcePublisherId,
+      )
+    ) {
+      return;
+    }
     const requestedPublisher = requestedOwnerHandle
       ? officialGitHubSourcePublishers.find(
           (entry) => entry.publisher.handle === requestedOwnerHandle,
@@ -373,14 +397,6 @@ export function Settings() {
       : null;
     if (requestedPublisher) {
       setSelectedSourcePublisherId(requestedPublisher.publisher._id);
-      return;
-    }
-    if (
-      selectedSourcePublisherId &&
-      officialGitHubSourcePublishers.some(
-        (entry) => entry.publisher._id === selectedSourcePublisherId,
-      )
-    ) {
       return;
     }
     setSelectedSourcePublisherId(officialGitHubSourcePublishers[0]?.publisher._id ?? "");
@@ -463,6 +479,19 @@ export function Settings() {
     } catch (error) {
       setIsDeletingAccount(false);
       toast.error(getUserFacingConvexError(error, "Account could not be deleted."));
+    }
+  }
+
+  async function onRevokeToken() {
+    if (!revokeTokenId || isRevokingToken) return;
+    setIsRevokingToken(true);
+    try {
+      await revokeToken({ tokenId: revokeTokenId });
+      setRevokeTokenId(null);
+    } catch (error) {
+      toast.error(getUserFacingConvexError(error, "Token could not be revoked. Try again."));
+    } finally {
+      setIsRevokingToken(false);
     }
   }
 
@@ -564,17 +593,24 @@ export function Settings() {
   }
 
   async function onDeleteOrg() {
-    if (!selectedOrg) return;
+    if (!selectedOrg || isDeletingOrg) return;
     const deletingHandle = selectedOrg.publisher.handle;
-    await deleteOrg({ publisherId: selectedOrg.publisher._id });
-    setDeleteOrgDialogOpen(false);
-    const nextOrg = orgs.find((entry) => entry.publisher.handle !== deletingHandle);
-    setSelectedOrgHandle(nextOrg?.publisher.handle ?? "");
-    toast.success(`Deleted @${deletingHandle}`);
+    setIsDeletingOrg(true);
+    try {
+      await deleteOrg({ publisherId: selectedOrg.publisher._id });
+      setDeleteOrgDialogOpen(false);
+      const nextOrg = orgs.find((entry) => entry.publisher.handle !== deletingHandle);
+      setSelectedOrgHandle(nextOrg?.publisher.handle ?? "");
+      toast.success(`Deleted @${deletingHandle}`);
+    } catch (error) {
+      toast.error(getUserFacingConvexError(error, "Organization could not be deleted. Try again."));
+    } finally {
+      setIsDeletingOrg(false);
+    }
   }
 
   async function onCreateInvite() {
-    if (!selectedOrg) return;
+    if (!selectedOrg || isCreatingInvite) return;
     const handle = inviteHandle.trim();
     if (!handle) {
       setInviteError("Enter a user handle.");
@@ -751,6 +787,7 @@ export function Settings() {
             <Field label="Handle" htmlFor={`settings-org-handle${idSuffix}`}>
               <Input
                 id={`settings-org-handle${idSuffix}`}
+                disabled={isCreatingOrg}
                 value={orgHandle}
                 onChange={(event) => {
                   setOrgHandle(event.target.value);
@@ -762,6 +799,7 @@ export function Settings() {
             <Field label="Display name" htmlFor={`settings-org-display-name${idSuffix}`}>
               <Input
                 id={`settings-org-display-name${idSuffix}`}
+                disabled={isCreatingOrg}
                 value={orgDisplayName}
                 onChange={(event) => {
                   setOrgDisplayName(event.target.value);
@@ -796,6 +834,34 @@ export function Settings() {
 
   return (
     <main className="border-b border-[color:var(--line)] bg-[color:var(--bg)]">
+      <Dialog
+        open={orgDraftBlocker.status === "blocked"}
+        onOpenChange={(open) => {
+          if (!open) orgDraftBlocker.reset?.();
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Discard unsaved organization changes?</DialogTitle>
+            <DialogDescription>
+              Leaving settings will discard your changes to @{selectedOrg?.publisher.handle}. Your
+              saved organization profile will not change.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => orgDraftBlocker.reset?.()}>
+              Keep editing
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={isUploadingOrgImage}
+              onClick={() => orgDraftBlocker.proceed?.()}
+            >
+              Discard changes
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <div
         className="mx-auto flex w-full flex-col gap-6 px-4 py-8 sm:px-6 sm:py-10 lg:px-6"
         style={
@@ -1270,6 +1336,7 @@ export function Settings() {
                             <Dialog
                               open={inviteDialogOpen}
                               onOpenChange={(open) => {
+                                if (isCreatingInvite) return;
                                 setInviteDialogOpen(open);
                                 if (open) {
                                   setInviteError(null);
@@ -1298,6 +1365,7 @@ export function Settings() {
                                   <Field label="User handle" htmlFor="settings-invite-handle">
                                     <Input
                                       id="settings-invite-handle"
+                                      disabled={isCreatingInvite}
                                       value={inviteHandle}
                                       onChange={(event) => {
                                         setInviteHandle(event.target.value);
@@ -1308,6 +1376,7 @@ export function Settings() {
                                   </Field>
                                   <Field label="Role" htmlFor="settings-invite-role">
                                     <Select
+                                      disabled={isCreatingInvite}
                                       value={inviteRole}
                                       onValueChange={(value) => {
                                         setInviteRole(value as PublisherInviteRole);
@@ -1338,6 +1407,7 @@ export function Settings() {
                                 <DialogFooter>
                                   <Button
                                     variant="ghost"
+                                    disabled={isCreatingInvite}
                                     onClick={() => setInviteDialogOpen(false)}
                                   >
                                     Cancel
@@ -1450,7 +1520,9 @@ export function Settings() {
                               </div>
                               <Dialog
                                 open={deleteOrgDialogOpen}
-                                onOpenChange={setDeleteOrgDialogOpen}
+                                onOpenChange={(open) => {
+                                  if (!isDeletingOrg) setDeleteOrgDialogOpen(open);
+                                }}
                               >
                                 <DialogTrigger asChild>
                                   <Button variant="destructive" type="button" className="sm:w-auto">
@@ -1458,7 +1530,7 @@ export function Settings() {
                                     Delete organization
                                   </Button>
                                 </DialogTrigger>
-                                <DialogContent>
+                                <DialogContent showCloseButton={!isDeletingOrg}>
                                   <DialogHeader>
                                     <DialogTitle>Delete organization</DialogTitle>
                                     <DialogDescription>
@@ -1473,16 +1545,20 @@ export function Settings() {
                                   <DialogFooter>
                                     <Button
                                       variant="ghost"
+                                      disabled={isDeletingOrg}
                                       onClick={() => setDeleteOrgDialogOpen(false)}
                                     >
                                       Cancel
                                     </Button>
                                     <Button
                                       variant="destructive"
-                                      disabled={deletionInventory === undefined}
+                                      disabled={deletionInventory === undefined || isDeletingOrg}
+                                      loading={isDeletingOrg}
                                       onClick={() => void onDeleteOrg()}
                                     >
-                                      Permanently delete organization
+                                      {isDeletingOrg
+                                        ? "Deleting..."
+                                        : "Permanently delete organization"}
                                     </Button>
                                   </DialogFooter>
                                 </DialogContent>
@@ -1694,10 +1770,10 @@ export function Settings() {
                 <Dialog
                   open={Boolean(revokeTokenId)}
                   onOpenChange={(open) => {
-                    if (!open) setRevokeTokenId(null);
+                    if (!open && !isRevokingToken) setRevokeTokenId(null);
                   }}
                 >
-                  <DialogContent>
+                  <DialogContent showCloseButton={!isRevokingToken}>
                     <DialogHeader>
                       <DialogTitle>Revoke token</DialogTitle>
                       <DialogDescription>
@@ -1706,21 +1782,21 @@ export function Settings() {
                       </DialogDescription>
                     </DialogHeader>
                     <DialogFooter>
-                      <Button variant="ghost" onClick={() => setRevokeTokenId(null)}>
+                      <Button
+                        variant="ghost"
+                        disabled={isRevokingToken}
+                        onClick={() => setRevokeTokenId(null)}
+                      >
                         Cancel
                       </Button>
                       <Button
                         variant="destructive"
                         disabled={!revokeTokenId}
-                        onClick={() => {
-                          if (!revokeTokenId) return;
-                          void revokeToken({ tokenId: revokeTokenId }).then(() =>
-                            setRevokeTokenId(null),
-                          );
-                        }}
+                        loading={isRevokingToken}
+                        onClick={() => void onRevokeToken()}
                       >
                         <Trash2 size={16} />
-                        Revoke token
+                        {isRevokingToken ? "Revoking..." : "Revoke token"}
                       </Button>
                     </DialogFooter>
                   </DialogContent>
@@ -2038,7 +2114,10 @@ function InvitationsBlock({
             respondingInvite?.inviteId === invite._id ? respondingInvite.action : null;
           const isResponding = responseAction !== null;
           return (
-            <div key={invite._id} className="flex items-center justify-between gap-3 py-3">
+            <div
+              key={invite._id}
+              className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between"
+            >
               <div className="flex min-w-0 items-center gap-3">
                 <Avatar className="h-9 w-9 rounded-[var(--radius-sm)]">
                   {invite.publisher.image ? (
@@ -2052,20 +2131,20 @@ function InvitationsBlock({
                 </Avatar>
                 <div className="flex min-w-0 flex-col gap-1">
                   <div className="flex min-w-0 items-center gap-2">
-                    <span className="truncate pr-1 text-sm font-semibold text-[color:var(--ink)]">
+                    <span className="min-w-0 break-words pr-1 text-sm font-semibold text-[color:var(--ink)] sm:truncate">
                       {invite.publisher.displayName || `@${invite.publisher.handle}`}
                     </span>
                     <Badge className="shrink-0 self-center px-2.5 py-0.5 text-fs-xs">
                       {invite.role}
                     </Badge>
                   </div>
-                  <div className="truncate text-xs text-[color:var(--ink-soft)]">
+                  <div className="break-words text-xs text-[color:var(--ink-soft)] sm:truncate">
                     @{invite.publisher.handle} · invited by @{inviterLabel} · expires{" "}
                     {formatShortDate(invite.expiresAt)}
                   </div>
                 </div>
               </div>
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex shrink-0 items-center justify-end gap-2">
                 <Button
                   variant="ghost"
                   type="button"

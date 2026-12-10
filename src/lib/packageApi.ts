@@ -12,6 +12,7 @@ import type {
   PackageVerificationSummary,
   TemplateDependencyInventory,
   TemplateManifestSummary,
+  WorkflowPublication,
 } from "clawhub-schema";
 import { ApiRoutes } from "clawhub-schema/routes";
 import { ConvexHttpClient } from "convex/browser";
@@ -75,6 +76,7 @@ export type PackageVersionDetail = {
     templateManifestSummary?: TemplateManifestSummary | null;
     templateInventory?: TemplateDependencyInventory;
     verification?: PackageVerificationSummary | null;
+    publication?: WorkflowPublication;
     artifact?: NonNullable<PublicPackageDocLike["artifact"]> | null;
     /** @deprecated Compatibility hash for exact /download ZIP bytes. Use artifact.sha256. */
     sha256hash?: string | null;

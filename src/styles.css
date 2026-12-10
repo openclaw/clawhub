@@ -988,6 +988,7 @@ code {
 
 .mobile-nav-sheet {
   width: min(86vw, 320px);
+  overflow-y: auto;
 }
 
 .mobile-nav-section {
@@ -2438,6 +2439,13 @@ code {
   max-width: 100%;
 }
 
+.stars-list-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+
 .stars-card-shell {
   position: relative;
   min-width: 0;
@@ -2704,8 +2712,13 @@ code {
 .marketplace-icon.marketplace-icon-image-backed:hover {
   background: #fff;
   border-color: rgb(0 0 0 / 14%);
-  border-radius: var(--oc-radius-control);
   box-shadow: none;
+}
+
+/* Shape is set for the resting state only. Repeating it under :hover raises its
+   specificity above contextual shape rules, so round avatars turn square on hover. */
+.marketplace-icon.marketplace-icon-image-backed {
+  border-radius: var(--oc-radius-control);
 }
 
 .marketplace-icon-muted,
@@ -10106,6 +10119,33 @@ a.skills-sh-security-audit-row:focus-visible {
   }
 }
 
+.app-shell:has(.management-shell) {
+  /* The desktop scrollbar gutter can leave less room than the 320px page minimum. */
+  min-width: min(100%, var(--page-min));
+}
+
+@media (max-width: 760px) {
+  .app-shell:has(.management-shell) .navbar-calm .navbar-top {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .app-shell:has(.management-shell) .navbar-calm-start {
+    /* Keep the full wordmark clear of the actions when text is enlarged. */
+    flex: 0 0 auto;
+    min-width: max-content;
+  }
+
+  .app-shell:has(.management-shell) .navbar-calm-actions {
+    margin-inline-start: auto;
+  }
+
+  .management-sidebar-link {
+    /* Allow the extra 40px header row, its gap, and the keyboard focus outline. */
+    scroll-margin-top: calc(var(--site-header-height) + 40px + 8px + 4px);
+  }
+}
+
 .management-shell {
   display: grid;
   grid-template-columns: 244px minmax(0, 1fr);
@@ -10386,6 +10426,12 @@ a.skills-sh-security-audit-row:focus-visible {
   white-space: nowrap;
 }
 
+@media (max-width: 720px) {
+  .pa-autoban-status {
+    white-space: normal;
+  }
+}
+
 .pa-autoban-status.is-on {
   color: var(--status-success-fg);
 }
@@ -10530,9 +10576,31 @@ a.skills-sh-security-audit-row:focus-visible {
   color: var(--ink);
 }
 
+/* Native focus scrolling reveals the button, but not an outline outside it. */
+.pa-tab:focus-visible {
+  outline-offset: -2px;
+}
+
 .pa-tab.is-active {
   color: var(--ink);
   border-bottom-color: var(--accent);
+}
+
+@media (forced-colors: active) {
+  .pa-tab:focus-visible {
+    outline: 2px dashed Highlight;
+    outline-offset: -5px;
+  }
+
+  .pa-tab[aria-selected="true"] {
+    border-bottom-color: ButtonText;
+  }
+
+  /* Forced colors can paint transparent borders. Keep an underline only on the selection. */
+  .pa-tab[aria-selected="false"] {
+    border-bottom-width: 0;
+    padding-bottom: 10px;
+  }
 }
 
 .pa-tab-count {
@@ -11214,13 +11282,38 @@ a.skills-sh-security-audit-row:focus-visible {
 }
 
 @media (max-width: 720px) {
+  /* A reserved scrollbar gutter can leave less than the shell's 320px minimum. */
+  .app-shell:has(.pa) {
+    min-width: 0;
+  }
+
+  /* Keep the usual 10px side insets unless the wordmark and controls need that space. */
+  .app-shell:has(.pa) .navbar-top {
+    width: fit-content;
+    min-width: calc(100% - 20px);
+    margin-inline: auto;
+    padding-inline: 0;
+  }
+
   .management-main {
     padding: 10px;
   }
 
+  .management-main:has(> .pa) > .management-breadcrumb {
+    flex-wrap: wrap;
+  }
+
   .pa-run {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     width: 100%;
+  }
+
+  .pa-run-meta {
+    flex-wrap: wrap;
+  }
+
+  .pa-run [data-slot="button"] {
+    white-space: normal;
   }
 
   .pa-run-meta,
@@ -11237,6 +11330,10 @@ a.skills-sh-security-audit-row:focus-visible {
 
   .pa-run-signals .pa-rescan {
     grid-column: auto;
+  }
+
+  .pa-rescan--signal-running {
+    padding-inline: min(var(--space-4), 3vw);
   }
 
   .pa-score,
@@ -15530,6 +15627,7 @@ a.search-empty-action {
 }
 
 .footer-v2-eco-mark {
+  scroll-margin-top: calc(var(--site-header-height) + 16px);
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -15825,41 +15923,6 @@ a.search-empty-action {
     border-top: 0;
   }
 
-  .footer-v2-eco-marks {
-    flex-wrap: nowrap;
-    gap: 24px;
-    width: max-content;
-    max-width: none;
-    overflow: visible;
-    padding-bottom: 4px;
-    animation: footer-v2-eco-marquee 34s linear infinite;
-    scrollbar-width: none;
-    will-change: transform;
-  }
-
-  .footer-v2-eco-marquee {
-    overflow: hidden;
-    mask-image: linear-gradient(
-      to right,
-      transparent,
-      #000 18px,
-      #000 calc(100% - 18px),
-      transparent
-    );
-  }
-
-  .footer-v2-eco-sequence,
-  .footer-v2-eco-sequence-clone {
-    display: flex;
-    flex: 0 0 auto;
-    align-items: center;
-    gap: 24px;
-  }
-
-  .footer-v2-eco-mark {
-    flex: 0 0 auto;
-  }
-
   .footer-v2-bottom {
     flex-direction: column;
     align-items: flex-start;
@@ -15899,33 +15962,6 @@ a.search-empty-action {
 
   .footer-col-links[data-open="true"] {
     display: flex;
-  }
-}
-
-@keyframes footer-v2-eco-marquee {
-  to {
-    transform: translateX(calc(-50% - 12px));
-  }
-}
-
-@media (max-width: 760px) and (prefers-reduced-motion: reduce) {
-  .footer-v2-eco-marquee {
-    overflow-x: auto;
-    mask-image: none;
-    scrollbar-width: none;
-  }
-
-  .footer-v2-eco-marquee::-webkit-scrollbar {
-    display: none;
-  }
-
-  .footer-v2-eco-marks {
-    animation: none;
-    will-change: auto;
-  }
-
-  .footer-v2-eco-sequence-clone {
-    display: none;
   }
 }
 
@@ -17525,7 +17561,7 @@ a.home-v2-apps-see-all:focus-visible svg {
   max-width: 720px;
   /* Reserve the taller (terminal) height so switching tabs never resizes the
      section — otherwise the % background reflows and the artwork jumps. */
-  min-height: 184px;
+  min-height: 230px;
   margin: 0 auto;
 }
 
@@ -17594,10 +17630,9 @@ a.home-v2-apps-see-all:focus-visible svg {
 }
 
 .home-v2-byos-copy.skill-install-copy-button {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  width: auto;
+  display: flex;
+  width: max-content;
+  margin: 0 12px 12px auto;
 }
 
 .home-v2-byos-prompt-spark {
@@ -17606,7 +17641,7 @@ a.home-v2-apps-see-all:focus-visible svg {
 
 .home-v2-byos-prompt-text {
   margin: 0;
-  padding: 18px 56px 18px 18px;
+  padding: 18px;
   font-size: 14.5px;
   line-height: 1.6;
   color: var(--hv2-text-secondary);
