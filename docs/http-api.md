@@ -21,6 +21,16 @@ Web slug shortcuts resolve across registry families, but API clients should use
 the canonical URLs returned by read endpoints instead of reconstructing route
 precedence.
 
+### Hosted plugin feed
+
+`GET /v1/feeds/plugins` returns an anonymous, cacheable snapshot of official plugins.
+Two optional fields on each plugin entry support filtering and ranking locally:
+
+- `categories` is the same ordered array of canonical category slugs as in `GET /api/v1/plugins` (for example, `["documents-files", "productivity"]`).
+- `downloads` is the non-negative integer from the list API’s `stats.downloads`, sampled when the feed is built. Sort it numerically in descending order for popularity; the feed itself remains ordered by entry ID. Zero is a measured count; a missing count is unknown.
+
+Older snapshots can omit both fields. The feed normally refreshes every six hours, not on each download. Check `generatedAt` for the snapshot’s age: missed publications, cached copies, or unprocessed download events can make a count older.
+
 ## Rate limits
 
 Enforcement model:
