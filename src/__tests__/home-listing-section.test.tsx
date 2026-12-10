@@ -262,7 +262,7 @@ describe("HomeListingSection", () => {
       "Official",
       "New",
     ]);
-    expect(screen.getByRole("button", { name: "Search catalog" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Filter featured plugins" })).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "Category" }).textContent).toContain(
       "All categories",
     );
@@ -278,12 +278,28 @@ describe("HomeListingSection", () => {
     ).toBe(featuredPlugin.icon);
     expect(document.querySelector(".home-v2-listing-row-stats svg")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Search catalog" }));
-    const searchInput = screen.getByRole("searchbox", { name: "Search plugins" });
+    fireEvent.click(screen.getByRole("button", { name: "Filter featured plugins" }));
+    const searchInput = screen.getByRole("searchbox", { name: "Filter featured plugins" });
     await waitFor(() => expect(document.activeElement).toBe(searchInput));
     expect(searchPanel?.hasAttribute("hidden")).toBe(false);
     expect(searchPanel?.contains(searchInput)).toBe(true);
     expect(screen.getByRole("button", { name: "Close search" })).toBeTruthy();
+  });
+
+  it("offers full plugin search as soon as a query is typed without widening Featured", async () => {
+    fetchPluginCatalogMock.mockResolvedValue({ items: [], nextCursor: null });
+    render(<HomeListingSection initialListing={initialPluginListing()} />);
+    fireEvent.keyDown(window, { key: "/" });
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Togglelogic" } });
+
+    expect(screen.getByRole("link", { name: "Search all plugins" })).toBeTruthy();
+    await screen.findByText("No featured plugins match “Togglelogic”");
+    expect(fetchPluginCatalogMock).toHaveBeenCalledWith(
+      expect.objectContaining({ q: "Togglelogic", featured: true }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(screen.queryByRole("link", { name: "Search all plugins" })).toBeNull();
+    expect(screen.getByText("Demo Plugin")).toBeTruthy();
   });
 
   it("defaults to Plugins without loader data and selects Featured first when switching to Skills", async () => {
@@ -437,8 +453,8 @@ describe("HomeListingSection", () => {
       })),
     );
     renderSkillsListing();
-    fireEvent.click(screen.getByRole("button", { name: "Search catalog" }));
-    const input = screen.getByRole("searchbox", { name: "Search skills" });
+    fireEvent.click(screen.getByRole("button", { name: "Filter new skills" }));
+    const input = screen.getByRole("searchbox", { name: "Filter new skills" });
     fireEvent.change(input, { target: { value: "l" } });
     fireEvent.change(input, { target: { value: "local" } });
     expect(convexActionMock).not.toHaveBeenCalled();
@@ -485,8 +501,8 @@ describe("HomeListingSection", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Featured" }));
     fireEvent.click(screen.getByRole("combobox", { name: "Category" }));
     fireEvent.click(screen.getByRole("radio", { name: "Development" }));
-    fireEvent.click(screen.getByRole("button", { name: "Search catalog" }));
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search skills" }), {
+    fireEvent.click(screen.getByRole("button", { name: "Filter featured skills" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Filter featured skills" }), {
       target: { value: "development" },
     });
 
@@ -496,6 +512,7 @@ describe("HomeListingSection", () => {
       });
       expect(screen.getByText("Featured Development Skill")).toBeTruthy();
     });
+    expect(screen.getByRole("link", { name: "Search all skills" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Featured" }).getAttribute("aria-selected")).toBe(
       "true",
     );
@@ -506,8 +523,8 @@ describe("HomeListingSection", () => {
     const { unmount } = render(<HomeListingSection initialListing={initialPluginListing()} />);
     fireEvent.click(screen.getByRole("button", { name: "Skills" }));
     fireEvent.click(screen.getByRole("tab", { name: "Official" }));
-    fireEvent.click(screen.getByRole("button", { name: "Search catalog" }));
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search skills" }), {
+    fireEvent.click(screen.getByRole("button", { name: "Filter official skills" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Filter official skills" }), {
       target: { value: "official" },
     });
 
@@ -523,8 +540,8 @@ describe("HomeListingSection", () => {
     render(<HomeListingSection initialListing={initialPluginListing()} />);
     fireEvent.click(screen.getByRole("button", { name: "Skills" }));
     fireEvent.click(screen.getByRole("tab", { name: "New" }));
-    fireEvent.click(screen.getByRole("button", { name: "Search catalog" }));
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search skills" }), {
+    fireEvent.click(screen.getByRole("button", { name: "Filter new skills" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Filter new skills" }), {
       target: { value: "recent" },
     });
 
@@ -558,8 +575,8 @@ describe("HomeListingSection", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Official" }));
     fireEvent.click(screen.getByRole("combobox", { name: "Category" }));
     fireEvent.click(screen.getByRole("radio", { name: "Channels" }));
-    fireEvent.click(screen.getByRole("button", { name: "Search catalog" }));
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search plugins" }), {
+    fireEvent.click(screen.getByRole("button", { name: "Filter official plugins" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Filter official plugins" }), {
       target: { value: "channel" },
     });
 
@@ -613,8 +630,8 @@ describe("HomeListingSection", () => {
       ),
     ).toEqual(ranked.map((item) => item.displayName));
 
-    fireEvent.click(screen.getByRole("button", { name: "Search catalog" }));
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search plugins" }), {
+    fireEvent.click(screen.getByRole("button", { name: "Filter trending plugins" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Filter trending plugins" }), {
       target: { value: "calendar" },
     });
     await waitFor(() =>
@@ -751,8 +768,8 @@ describe("HomeListingSection", () => {
   it("passes New plugin eligibility into catalog search", async () => {
     render(<HomeListingSection initialListing={initialPluginListing()} />);
     fireEvent.click(screen.getByRole("tab", { name: "New" }));
-    fireEvent.click(screen.getByRole("button", { name: "Search catalog" }));
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search plugins" }), {
+    fireEvent.click(screen.getByRole("button", { name: "Filter new plugins" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Filter new plugins" }), {
       target: { value: "calendar" },
     });
 
@@ -788,8 +805,8 @@ describe("HomeListingSection", () => {
     );
 
     render(<HomeListingSection initialListing={{ ...initialPluginListing(), hasMore: true }} />);
-    fireEvent.click(screen.getByRole("button", { name: "Search catalog" }));
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search plugins" }), {
+    fireEvent.click(screen.getByRole("button", { name: "Filter featured plugins" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Filter featured plugins" }), {
       target: { value: "demo" },
     });
 

@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { Binoculars, CloudOff, Download, Loader2, Moon, Plus, X } from "lucide-react";
+import { ArrowRight, Binoculars, CloudOff, Download, Loader2, Moon, Plus, X } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../convex/_generated/api";
 import { convexHttp } from "../convex/client";
@@ -51,12 +51,12 @@ const EMPTY_CATEGORY_SLUGS: string[] = [];
 
 function HomeListingEmptyPanel({
   variant,
-  query,
+  searchTitle,
   onClear,
   kind = "skills",
 }: {
   variant: "error" | "empty" | "filter" | "search" | "trendingEmpty" | "trendingUnavailable";
-  query?: string;
+  searchTitle?: string;
   onClear?: () => void;
   kind?: ListingKind;
 }) {
@@ -74,7 +74,7 @@ function HomeListingEmptyPanel({
         : variant === "error"
           ? "Listings took a coffee break"
           : variant === "search"
-            ? `No results for “${query}”`
+            ? searchTitle
             : "Quiet shelf";
   const body =
     variant === "trendingUnavailable"
@@ -84,7 +84,7 @@ function HomeListingEmptyPanel({
         : variant === "error"
           ? "We couldn't load this slice of the catalog. Give it another try in a moment."
           : variant === "search"
-            ? "Try another query or clear the search."
+            ? "Try a different filter or search the full catalog."
             : variant === "filter"
               ? "Nothing matches this category on the selected tab."
               : "Nothing on this tab right now. Peek at another tab.";
@@ -297,6 +297,8 @@ export function HomeListingSection({
 
   const trimmedSearch = searchQuery.trim();
   const isSearchMode = trimmedSearch.length > 0;
+  const filterScope = `${tab} ${kind}`;
+  const filterLabel = `Filter ${filterScope}`;
   const categorySlugs = useMemo(
     () => (categorySlug ? [categorySlug] : EMPTY_CATEGORY_SLUGS),
     [categorySlug],
@@ -653,7 +655,7 @@ export function HomeListingSection({
             <BrowseSearchTrigger
               open={searchDisclosure.open}
               onOpen={searchDisclosure.openSearch}
-              label="Search catalog"
+              label={filterLabel}
             />
             {tab === "trending" ? null : (
               <BrowseCategorySelect
@@ -670,8 +672,8 @@ export function HomeListingSection({
         <BrowseSearchPanel open={searchDisclosure.open}>
           <BrowseSearchInput
             inputRef={searchInputRef}
-            label={kind === "skills" ? "Search skills" : "Search plugins"}
-            placeholder={kind === "skills" ? "Search skills..." : "Search plugins..."}
+            label={filterLabel}
+            placeholder={`${filterLabel}…`}
             value={searchQuery}
             onChange={(next) => {
               if (next.trim() !== trimmedSearch) {
@@ -689,6 +691,14 @@ export function HomeListingSection({
             onClear={searchDisclosure.closeSearch}
             closeLabel="Close search"
           />
+          {isSearchMode ? (
+            <div className="home-v2-listing-filter-context">
+              <span>Filtering {filterScope}</span>
+              <Link to={kind === "plugins" ? "/plugins" : "/skills"} search={{ q: trimmedSearch }}>
+                Search all {kind} <ArrowRight size={14} aria-hidden="true" />
+              </Link>
+            </div>
+          ) : null}
         </BrowseSearchPanel>
       </div>
 
@@ -716,7 +726,7 @@ export function HomeListingSection({
                     : "trendingEmpty"
                   : "empty"
           }
-          query={isSearchMode ? trimmedSearch : undefined}
+          searchTitle={`No ${filterScope} match “${trimmedSearch}”`}
           onClear={
             isSearchMode
               ? searchDisclosure.closeSearch

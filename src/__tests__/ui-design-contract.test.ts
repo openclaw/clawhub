@@ -333,7 +333,6 @@ describe("restored UI design contract", () => {
     expect(listingSource).not.toContain("HomeListingCategorySelect");
     expect(listingSource).toContain("BrowseSearchTrigger");
     expect(listingSource).toContain("BrowseCategorySelect");
-    expect(listingSource).toContain('label="Search catalog"');
     expect(listingSource).not.toContain("BrowseSort");
     expect(listingSource.indexOf('className="home-v2-listing-kind')).toBeLessThan(
       listingSource.indexOf('className="home-v2-listing-sort"'),
