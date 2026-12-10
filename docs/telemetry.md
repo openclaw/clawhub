@@ -89,7 +89,7 @@ user, device, session, or conversation identifier is sent with it. Updates, othe
 paths, and requests from other clients carry no label. ClawHub ignores a missing or unrecognized
 label and serves the download as usual.
 
-For each labelled download, ClawHub keeps daily aggregate counts per label and per plugin. To avoid
+For each labelled download, ClawHub keeps aggregate counts per label and per plugin. To avoid
 counting the same setup repeatedly, it applies the same deduplication as download counts: a
 SHA-256 hash of your user ID when the request is authenticated, or of your IP address when it is
 not, bucketed by UTC day. Those hashes are deleted after 14 days. The raw IP address is not stored,

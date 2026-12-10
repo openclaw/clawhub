@@ -12,10 +12,13 @@ import { insertStatEvent } from "./skillStatEvents";
 const DAY_MS = 86_400_000;
 const DEDUPE_RETENTION_MS = 14 * DAY_MS;
 const PRUNE_BATCH_SIZE = RETENTION_STANDARD_BATCH_SIZE;
-const DEDUPE_TABLES = [
+const HOUR_MS = 3_600_000;
+// Rows that expire by UTC day: every identity-hash dedupe table, then the hourly counts.
+const DAY_PRUNED_TABLES = [
   "downloadMetricDedupes",
   "packageInstallMetricDedupes",
   "packageInstallSourceMetricDedupes",
+  "installSourceHourlyStats",
 ] as const;
 const INSTALL_SOURCE_REPORT_MAX_DAYS = 31;
 const INSTALL_SOURCE_REPORT_PACKAGE_ROWS = 2_000;
@@ -92,76 +95,141 @@ export const recordDownloadMetricInternal = internalMutation({
 
 /**
  * Counts where an OpenClaw plugin install started, apart from the download and install counters.
- * Per source and UTC day, an identity adds one to the source total however many packages it
- * downloads, and one to each package it downloads.
+ * Per source and UTC day, an identity adds one to the source's `identities` however many packages
+ * it downloads, and one `downloads` for each package. Only the dedupe row holds an identity hash;
+ * every aggregate row holds counts.
  */
 export const recordInstallSourceMetricInternal = internalMutation({
   args: {
     source: installSource,
     packageId: v.id("packages"),
+    packageName: v.string(),
     identityKind: identityKindValidator,
     identityHash: v.string(),
     dayStart: v.number(),
+    occurredAt: v.number(),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
     if (areDownloadMetricsPaused()) return null;
-    const dedupes = (packageId?: Id<"packages">) =>
+    const { source, packageId, dayStart } = args;
+    const dedupes = (forPackage?: Id<"packages">) =>
       ctx.db
         .query("packageInstallSourceMetricDedupes")
         .withIndex("by_source_identity_day_package", (q) => {
           const identityToday = q
-            .eq("source", args.source)
+            .eq("source", source)
             .eq("identityKind", args.identityKind)
             .eq("identityHash", args.identityHash)
-            .eq("dayStart", args.dayStart);
-          return packageId ? identityToday.eq("packageId", packageId) : identityToday;
+            .eq("dayStart", dayStart);
+          return forPackage ? identityToday.eq("packageId", forPackage) : identityToday;
         });
-    if (await dedupes(args.packageId).unique()) return null;
-    // Any earlier package today means the source total already includes this identity.
-    const knownIdentity = await dedupes().first();
+    if (await dedupes(packageId).unique()) return null;
+    // Any earlier package today means the source already counted this identity.
+    const identities = (await dedupes().first()) ? 0 : 1;
 
-    const now = Date.now();
-    await ctx.db.insert("packageInstallSourceMetricDedupes", { ...args, createdAt: now });
+    const updatedAt = Date.now();
+    await ctx.db.insert("packageInstallSourceMetricDedupes", {
+      source,
+      packageId,
+      identityKind: args.identityKind,
+      identityHash: args.identityHash,
+      dayStart,
+      createdAt: updatedAt,
+    });
 
-    const packageStats = await ctx.db
+    const packageDay = await ctx.db
       .query("packageInstallSourceDailyStats")
       .withIndex("by_source_day_package", (q) =>
-        q.eq("source", args.source).eq("dayStart", args.dayStart).eq("packageId", args.packageId),
+        q.eq("source", source).eq("dayStart", dayStart).eq("packageId", packageId),
       )
       .unique();
-    if (packageStats) {
-      await ctx.db.patch(packageStats._id, {
-        downloads: packageStats.downloads + 1,
-        updatedAt: now,
-      });
+    if (packageDay) {
+      await ctx.db.patch(packageDay._id, { downloads: packageDay.downloads + 1, updatedAt });
     } else {
       await ctx.db.insert("packageInstallSourceDailyStats", {
-        source: args.source,
-        dayStart: args.dayStart,
-        packageId: args.packageId,
+        source,
+        dayStart,
+        packageId,
         downloads: 1,
-        updatedAt: now,
+        updatedAt,
       });
     }
 
-    if (knownIdentity) return null;
-    const sourceStats = await ctx.db
-      .query("installSourceDailyStats")
-      .withIndex("by_source_day", (q) => q.eq("source", args.source).eq("dayStart", args.dayStart))
+    const packageTotal = await ctx.db
+      .query("packageInstallSourceTotals")
+      .withIndex("by_source_package", (q) => q.eq("source", source).eq("packageId", packageId))
       .unique();
-    if (sourceStats) {
-      await ctx.db.patch(sourceStats._id, {
-        identities: sourceStats.identities + 1,
-        updatedAt: now,
+    if (packageTotal) {
+      await ctx.db.patch(packageTotal._id, {
+        packageName: args.packageName,
+        downloads: packageTotal.downloads + 1,
+        updatedAt,
+      });
+    } else {
+      await ctx.db.insert("packageInstallSourceTotals", {
+        source,
+        packageId,
+        packageName: args.packageName,
+        downloads: 1,
+        updatedAt,
+      });
+    }
+
+    const hourStart = Math.floor(args.occurredAt / HOUR_MS) * HOUR_MS;
+    const sourceHour = await ctx.db
+      .query("installSourceHourlyStats")
+      .withIndex("by_source_hour", (q) => q.eq("source", source).eq("hourStart", hourStart))
+      .unique();
+    if (sourceHour) {
+      await ctx.db.patch(sourceHour._id, {
+        identities: sourceHour.identities + identities,
+        downloads: sourceHour.downloads + 1,
+        updatedAt,
+      });
+    } else {
+      await ctx.db.insert("installSourceHourlyStats", {
+        source,
+        dayStart,
+        hourStart,
+        identities,
+        downloads: 1,
+        updatedAt,
+      });
+    }
+
+    const sourceDay = await ctx.db
+      .query("installSourceDailyStats")
+      .withIndex("by_source_day", (q) => q.eq("source", source).eq("dayStart", dayStart))
+      .unique();
+    if (sourceDay) {
+      await ctx.db.patch(sourceDay._id, {
+        identities: sourceDay.identities + identities,
+        downloads: sourceDay.downloads + 1,
+        updatedAt,
       });
     } else {
       await ctx.db.insert("installSourceDailyStats", {
-        source: args.source,
-        dayStart: args.dayStart,
-        identities: 1,
-        updatedAt: now,
+        source,
+        dayStart,
+        identities,
+        downloads: 1,
+        updatedAt,
       });
+    }
+
+    const sourceTotal = await ctx.db
+      .query("installSourceTotals")
+      .withIndex("by_source", (q) => q.eq("source", source))
+      .unique();
+    if (sourceTotal) {
+      await ctx.db.patch(sourceTotal._id, {
+        identities: sourceTotal.identities + identities,
+        downloads: sourceTotal.downloads + 1,
+        updatedAt,
+      });
+    } else {
+      await ctx.db.insert("installSourceTotals", { source, identities, downloads: 1, updatedAt });
     }
     return null;
   },
@@ -206,14 +274,22 @@ export const getInstallSourceReportInternal = internalQuery({
         .slice(0, INSTALL_SOURCE_REPORT_TOP_PACKAGES);
       const packages = [];
       for (const [packageId, downloads] of top) {
-        const pkg = await ctx.db.get(packageId);
-        packages.push({ packageId, name: pkg?.name ?? null, downloads });
+        // Lifetime rows carry the name, so no package document is read here.
+        const total = await ctx.db
+          .query("packageInstallSourceTotals")
+          .withIndex("by_source_package", (q) => q.eq("source", source).eq("packageId", packageId))
+          .unique();
+        packages.push({ packageId, name: total?.packageName ?? null, downloads });
       }
       sources.push({
         source,
         identities: days.reduce((total, day) => total + day.identities, 0),
-        downloads: packageRows.reduce((total, row) => total + row.downloads, 0),
-        days: days.map(({ dayStart, identities }) => ({ dayStart, identities })),
+        downloads: days.reduce((total, day) => total + day.downloads, 0),
+        days: days.map(({ dayStart, identities, downloads }) => ({
+          dayStart,
+          identities,
+          downloads,
+        })),
         packages,
         // A full page means per-package totals may be incomplete; narrow the window.
         packagesTruncated: packageRows.length === INSTALL_SOURCE_REPORT_PACKAGE_ROWS,
@@ -253,8 +329,8 @@ export const pruneDownloadMetricDedupesInternal = internalMutation({
   handler: async (ctx) => {
     const cutoffDayStart = getDayStart(Date.now() - DEDUPE_RETENTION_MS);
     let deleted = 0;
-    // Every dedupe table shares one batch and one retention window for identity hashes.
-    for (const table of DEDUPE_TABLES) {
+    // One batch and one retention window, so no identity hash outlives another table's.
+    for (const table of DAY_PRUNED_TABLES) {
       if (deleted === PRUNE_BATCH_SIZE) break;
       const stale = await ctx.db
         .query(table)

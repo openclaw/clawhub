@@ -4281,7 +4281,7 @@ export async function packagesGetRouterV1Handler(ctx: ActionCtx, request: Reques
     } catch {
       // Best-effort metric path; never fail package downloads.
     }
-    await recordInstallSourceMetric(ctx, request, publicPackage!._id, viewerUserId ?? null);
+    await recordInstallSourceMetric(ctx, request, publicPackage!, viewerUserId ?? null);
     return new Response(streamPackageZip(zip), {
       status: 200,
       headers: mergeHeaders(

@@ -5,7 +5,7 @@ import { register as registerRateLimiter } from "@convex-dev/rate-limiter/test";
 import { convexTest } from "convex-test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPackageSeedDefaults } from "../src/__tests__/helpers/packageSeed";
-import { internal } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 
@@ -17,6 +17,7 @@ vi.mock("./lib/verifiedClientIp", () => ({
 
 const modules = import.meta.glob("./**/*.ts");
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 const day = Date.UTC(2026, 11, 10);
 const bytes = new TextEncoder().encode("exact uploaded tarball bytes");
 const sha256 = "2a7ec85db396a77bdeb7507bf0823d7599cc437bdd892d27b46a4aa40b26d6b9";
@@ -111,6 +112,31 @@ async function sourceReport(t: TestRuntime, source: string, startDay = day, endD
   return found;
 }
 
+async function summaryAs(t: TestRuntime, role: "admin" | "moderator" | "user", at: number) {
+  const userId = await t.run(
+    async (ctx) => await ctx.db.insert("users", { handle: `staff-${role}-${at}`, role }),
+  );
+  return await t
+    .withIdentity({ subject: `${userId}|session` })
+    .query(api.downloadAnalytics.getInstallSourceSummary, {
+      hourStart: Math.floor(at / HOUR_MS) * HOUR_MS,
+    });
+}
+
+async function sourceSummary(t: TestRuntime, source: string, at: number) {
+  const found = (await summaryAs(t, "admin", at)).sources.find((row) => row.source === source);
+  if (!found) throw new Error(`Missing ${source} in the install source summary`);
+  return found;
+}
+
+const AGGREGATE_TABLES = [
+  "installSourceHourlyStats",
+  "installSourceDailyStats",
+  "installSourceTotals",
+  "packageInstallSourceDailyStats",
+  "packageInstallSourceTotals",
+] as const;
+
 const existingCounters = (t: TestRuntime) =>
   t.run(async (ctx) => ({
     downloadEvents: (await ctx.db.query("packageStatEvents").collect()).map(
@@ -140,7 +166,7 @@ describe("install source counts through real package downloads", () => {
       source: "openclaw-welcome",
       identities: 1,
       downloads: 3,
-      days: [{ dayStart: day, identities: 1 }],
+      days: [{ dayStart: day, identities: 1, downloads: 3 }],
       packages: plugins.map((plugin) => ({
         packageId: ids[plugin],
         name: `@fixture/${plugin}`,
@@ -214,11 +240,13 @@ describe("install source counts through real package downloads", () => {
       expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
       expect((await existingCounters(t)).downloadEvents).toHaveLength(1);
       expect(
-        await t.run(async (ctx) => [
-          ...(await ctx.db.query("packageInstallSourceMetricDedupes").collect()),
-          ...(await ctx.db.query("installSourceDailyStats").collect()),
-          ...(await ctx.db.query("packageInstallSourceDailyStats").collect()),
-        ]),
+        await t.run(async (ctx) => {
+          const rows = await ctx.db.query("packageInstallSourceMetricDedupes").collect();
+          const counts = [];
+          for (const table of AGGREGATE_TABLES)
+            counts.push(...(await ctx.db.query(table).collect()));
+          return [...rows, ...counts];
+        }),
       ).toEqual([]);
     },
   );
@@ -264,6 +292,136 @@ describe("install source counts through real package downloads", () => {
     ).toEqual([]);
     // Aggregates hold no identity and outlive the dedupe window.
     expect(await sourceReport(t, "openclaw-chat")).toMatchObject({ identities: 1, downloads: 1 });
+  });
+
+  it("gives staff 24-hour and lifetime figures per source and per plugin", async () => {
+    const at = day + 9 * HOUR_MS + 20 * 60_000;
+    vi.useFakeTimers({ now: at, toFake: ["Date"] });
+    const t = runtime();
+    const ids = await seedPlugins(t);
+    for (const plugin of plugins) await download(t, plugin, "openclaw-welcome");
+    await download(t, "gmail", "openclaw-cli");
+    client.ip = "203.0.113.2";
+    await download(t, "gmail", "openclaw-welcome");
+
+    const summary = await summaryAs(t, "admin", at);
+    expect(summary).toMatchObject({
+      windowStartAt: day + 10 * HOUR_MS - DAY_MS,
+      windowEndAt: day + 10 * HOUR_MS,
+      countingPaused: false,
+    });
+    expect(summary.sources.map((row) => row.source)).toEqual([
+      "openclaw-control-ui",
+      "openclaw-chat",
+      "openclaw-cli",
+      "openclaw-welcome",
+    ]);
+    expect(summary.sources[0]).toEqual({
+      source: "openclaw-control-ui",
+      identitiesLast24h: 0,
+      downloadsLast24h: 0,
+      identitiesAllTime: 0,
+      downloadsAllTime: 0,
+      lastCountedAt: null,
+      packages: [],
+      packagesTruncated: false,
+    });
+    expect(summary.sources[3]).toEqual({
+      source: "openclaw-welcome",
+      identitiesLast24h: 2,
+      downloadsLast24h: 4,
+      identitiesAllTime: 2,
+      downloadsAllTime: 4,
+      // convex-test advances the fake clock slightly between writes.
+      lastCountedAt: expect.closeTo(at, -2),
+      packages: [
+        { packageId: ids.gmail, packageName: "@fixture/gmail", downloadsAllTime: 2 },
+        { packageId: ids.notion, packageName: "@fixture/notion", downloadsAllTime: 1 },
+        { packageId: ids.calendar, packageName: "@fixture/calendar", downloadsAllTime: 1 },
+      ],
+      packagesTruncated: false,
+    });
+    expect(summary.sources[2]).toMatchObject({
+      identitiesAllTime: 1,
+      downloadsAllTime: 1,
+      packages: [{ packageName: "@fixture/gmail", downloadsAllTime: 1 }],
+    });
+  });
+
+  it("keeps lifetime figures after the 24-hour window passes and dedupe rows are pruned", async () => {
+    const at = day + 9 * HOUR_MS;
+    vi.useFakeTimers({ now: at, toFake: ["Date"] });
+    const t = runtime();
+    await seedPlugins(t);
+    for (const plugin of plugins) await download(t, plugin, "openclaw-welcome");
+
+    // 23 hours later the installs are still inside the window; one hour after that they are not.
+    expect(await sourceSummary(t, "openclaw-welcome", at + 23 * HOUR_MS)).toMatchObject({
+      identitiesLast24h: 1,
+      downloadsLast24h: 3,
+    });
+    expect(await sourceSummary(t, "openclaw-welcome", at + 24 * HOUR_MS)).toMatchObject({
+      identitiesLast24h: 0,
+      downloadsLast24h: 0,
+      identitiesAllTime: 1,
+      downloadsAllTime: 3,
+    });
+
+    vi.setSystemTime(at + 15 * DAY_MS);
+    await t.mutation(internal.downloadMetrics.pruneDownloadMetricDedupesInternal, {});
+    const remaining = await t.run(async (ctx) => ({
+      dedupes: (await ctx.db.query("packageInstallSourceMetricDedupes").collect()).length,
+      hours: (await ctx.db.query("installSourceHourlyStats").collect()).length,
+    }));
+    expect(remaining).toEqual({ dedupes: 0, hours: 0 });
+    expect(await sourceSummary(t, "openclaw-welcome", at + 15 * DAY_MS)).toMatchObject({
+      identitiesLast24h: 0,
+      downloadsLast24h: 0,
+      identitiesAllTime: 1,
+      downloadsAllTime: 3,
+      lastCountedAt: expect.closeTo(at, -2),
+    });
+    expect((await sourceSummary(t, "openclaw-welcome", at + 15 * DAY_MS)).packages).toHaveLength(3);
+  });
+
+  it("stores only counts in every aggregate row", async () => {
+    vi.useFakeTimers({ now: day + 9 * HOUR_MS, toFake: ["Date"] });
+    const t = runtime();
+    await seedPlugins(t);
+    await download(t, "gmail", "openclaw-welcome");
+    const fields = await t.run(async (ctx) => {
+      const seen = new Set<string>();
+      for (const table of AGGREGATE_TABLES) {
+        const rows = await ctx.db.query(table).collect();
+        expect(rows.length).toBeGreaterThan(0);
+        for (const row of rows) for (const field of Object.keys(row)) seen.add(field);
+      }
+      return [...seen].sort();
+    });
+    expect(fields).toEqual([
+      "_creationTime",
+      "_id",
+      "dayStart",
+      "downloads",
+      "hourStart",
+      "identities",
+      "packageId",
+      "packageName",
+      "source",
+      "updatedAt",
+    ]);
+  });
+
+  it.each(["moderator", "user"] as const)("refuses the staff summary to a %s", async (role) => {
+    const t = runtime();
+    await expect(summaryAs(t, role, day)).rejects.toThrow();
+  });
+
+  it("refuses the staff summary without a signed-in user", async () => {
+    const t = runtime();
+    await expect(
+      t.query(api.downloadAnalytics.getInstallSourceSummary, { hourStart: day }),
+    ).rejects.toThrow();
   });
 
   it("counts nothing while download metrics are paused", async () => {
