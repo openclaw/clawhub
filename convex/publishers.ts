@@ -30,6 +30,7 @@ import {
   type GitHubSkillCatalogDisplay,
   type GitHubSkillCatalogItem,
   type GitHubSkillCatalogSource,
+  hasRenderableDisplayManifest,
 } from "./lib/publisherCatalogDisplay";
 import {
   canAccessPublisherOwnerScope,
@@ -2898,20 +2899,37 @@ export const getPublishedDisplayManifest = query({
       .query("githubSkillSources")
       .withIndex("by_owner_publisher", (q) => q.eq("ownerPublisherId", visiblePublisher._id))
       .collect();
-    if (sources.length === 0) return null;
+    if (!sources.some(hasRenderableDisplayManifest)) return null;
 
-    const rows = withoutPrivatePackages(await getPublisherPublishedRows(ctx, visiblePublisher._id));
-    if (!args.kind && rows.packages.length > 0) return null;
+    // A mixed catalog cannot use a skill manifest. A private or unreleased
+    // package does not disqualify it, and the Skills tab needs no package reads.
+    if (!args.kind) {
+      const packages = ctx.db
+        .query("packages")
+        .withIndex("by_owner_publisher_active_updated", (q) =>
+          q.eq("ownerPublisherId", visiblePublisher._id).eq("softDeletedAt", undefined),
+        );
+      for await (const pkg of packages) {
+        if (isPublicPublisherCatalogPackage(pkg)) return null;
+      }
+    }
+
+    // A manifest includes every public skill, even when it is not named by any
+    // group. Taking a fixed prefix would silently truncate the Other skills section.
+    const skills = await ctx.db
+      .query("skills")
+      .withIndex("by_owner_publisher_active_updated", (q) =>
+        q.eq("ownerPublisherId", visiblePublisher._id).eq("softDeletedAt", undefined),
+      )
+      .collect();
 
     const sourceById = new Map(sources.map((source) => [String(source._id), source]));
     const items = getPublisherCatalogItems(
       visiblePublisher,
-      rows,
+      { skills: skills.filter(isPublicPublishedSkill), packages: [] },
       await isOfficialPublisher(ctx, visiblePublisher),
       normalizePublisherCatalogSort(args.sort),
-    )
-      .filter((item) => !args.kind || item.kind === args.kind)
-      .map((item) => toGitHubSkillCatalogItem(item, sourceById));
+    ).map((item) => toGitHubSkillCatalogItem(item, sourceById));
 
     return buildGitHubSkillCatalogDisplay({
       sources: sources.map(toGitHubSkillCatalogSource),

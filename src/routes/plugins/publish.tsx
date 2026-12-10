@@ -214,9 +214,10 @@ export function PublishPluginRoute() {
   const search = useSearch({ from: "/plugins/publish" });
   const navigate = useNavigate();
   const { isAuthenticated, isLoading: isAuthLoading, me } = useAuthStatus();
-  const publishers = useQuery(api.publishers.listMine, me ? {} : "skip") as
-    | Array<PublisherOwnerMembership>
-    | undefined;
+  const publishers = useQuery(
+    api.publishers.listMine,
+    me ? { includePublishedItems: false } : "skip",
+  ) as PublisherOwnerMembership[] | undefined;
   const existing = useQuery(
     api.packages.getManageContext,
     me && search.name ? { name: search.name } : "skip",
