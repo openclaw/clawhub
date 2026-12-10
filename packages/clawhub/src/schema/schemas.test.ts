@@ -15,6 +15,14 @@ import {
 } from "./schemas";
 
 describe("packages/clawhub skill metadata schema", () => {
+  it("accepts an optional string owner marker on a skill list response", () => {
+    const page = { items: [], nextCursor: null };
+    const parse = (input: unknown) => parseArk(ApiV1SkillListResponseSchema, input, "Skill list");
+    expect(parse(page)).toEqual(page);
+    expect(parse({ ...page, owner: "acme" }).owner).toBe("acme");
+    expect(() => parse({ ...page, owner: 123 })).toThrow(/owner/);
+  });
+
   it("parses owner-qualified skill list items without a public version", () => {
     const response = parseArk(
       ApiV1SkillListResponseSchema,

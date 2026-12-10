@@ -1,4 +1,5 @@
-import { paginationOptsValidator } from "convex/server";
+import { stream } from "convex-helpers/server/stream";
+import { paginationOptsValidator, type PaginationOptions } from "convex/server";
 import { ConvexError, v } from "convex/values";
 import { buildPluginDetailHref } from "../src/lib/pluginRoutes";
 import { buildTemplateDetailHref } from "../src/lib/templateRoutes";
@@ -19,7 +20,11 @@ import { assertPackageRuntimeIdAvailable } from "./lib/packageRuntimeIdentity";
 import { upsertPackageSearchDigest } from "./lib/packageSearchDigest";
 import { extractPackageDigestFields } from "./lib/packageSearchDigestProjection";
 import { isPackageBlockedFromPublic } from "./lib/packageSecurity";
-import { toPublicPublisher } from "./lib/public";
+import { toPublicPublisher, toPublicSkill } from "./lib/public";
+import {
+  isHostedSkillPendingPublicReview,
+  resolvePublicBrowseVersionForSkill,
+} from "./lib/publicBrowse";
 import {
   formatReservedPublicOwnerHandleMessage,
   isReservedOpenClawExtensionHandle,
@@ -58,6 +63,7 @@ import { isPublicSkillDoc } from "./lib/skillSafety";
 import { syncSkillSearchDigestForSkill } from "./lib/skillSearchDigest";
 import { readCanonicalStat, readPublicDownloads } from "./lib/skillStats";
 import { adjustUserSkillStatsForSkillChange } from "./lib/userSkillStats";
+import schema from "./schema";
 
 const MAX_PUBLIC_PUBLISHER_LIST_LIMIT = 500;
 const LEGACY_PUBLISHER_DOWNLOAD_FALLBACK_LIMIT = MAX_PUBLIC_PUBLISHER_LIST_LIMIT;
@@ -163,6 +169,25 @@ type PublisherListSummary = {
 
 function isPublicPublishedSkill(skill: Doc<"skills">) {
   return isPublicSkillDoc(skill);
+}
+
+async function publicPublishedSkill(ctx: Pick<QueryCtx, "db">, skill: Doc<"skills">) {
+  if (!isPublicPublishedSkill(skill)) return null;
+  if (!isHostedSkillPendingPublicReview(skill)) return skill;
+  // A pending hosted update only appears if the existing browse policy can
+  // resolve an approved release. Never present the pending release or its tags.
+  const version = await resolvePublicBrowseVersionForSkill(ctx, skill);
+  if (!version) return null;
+  return {
+    ...skill,
+    latestVersionId: version._id,
+    tags: Object.fromEntries(Object.entries(skill.tags).filter(([, id]) => id === version._id)),
+  };
+}
+
+async function publicPublishedSkills(ctx: Pick<QueryCtx, "db">, skills: Doc<"skills">[]) {
+  const rows = await Promise.all(skills.map((skill) => publicPublishedSkill(ctx, skill)));
+  return rows.filter((row) => row !== null);
 }
 
 function isPublicPublisherCatalogPackage(
@@ -569,8 +594,8 @@ function decodeIndexedPublisherEndCursor(endCursor: string | null | undefined) {
   return endCursor.startsWith("indexed:") ? endCursor.slice("indexed:".length) : endCursor;
 }
 
-function paginatePublisherItems(
-  items: PublisherCatalogItem[],
+function paginatePublisherItems<T>(
+  items: T[],
   paginationOpts: { cursor: string | null; numItems: number },
   mode: Exclude<PublisherPageCursorMode, "indexed">,
 ) {
@@ -2706,6 +2731,113 @@ export const listStarredPage = query({
   },
 });
 
+// Each pending update may require two near-limit version manifests in addition to the skill rows.
+const PUBLISHER_SKILL_FALLBACKS_PER_TRANSACTION = 5;
+const PUBLISHER_SKILL_SCAN_BYTES = 2 * 1024 * 1024;
+
+type PublisherSkillPosition = { updatedAt: number; creationTime: number; id: string };
+
+function skillPosition(skill: Doc<"skills">): PublisherSkillPosition {
+  return { updatedAt: skill.updatedAt, creationTime: skill._creationTime, id: skill._id };
+}
+
+/** The profile and HTTP API read the same owner index and apply the same public filter. */
+async function readPublicPublisherSkillPage(
+  ctx: QueryCtx,
+  publisherId: Id<"publishers">,
+  index: "by_owner_publisher_active_updated" | "by_owner_publisher_active_downloads",
+  opts: PaginationOptions,
+  apiAfter?: PublisherSkillPosition | null,
+) {
+  const indexed = stream(ctx.db, schema)
+    .query("skills")
+    .withIndex(index, (q) => q.eq("ownerPublisherId", publisherId).eq("softDeletedAt", undefined))
+    .order("desc");
+  // Keep native reactive pagination (including split/end cursors) for the site.
+  // The HTTP pager instead resumes at a public, updated-sort index position.
+  const pageQuery =
+    apiAfter === undefined
+      ? indexed.inner()
+      : apiAfter === null
+        ? indexed
+        : indexed.narrow({
+            lowerBound: [],
+            lowerBoundInclusive: true,
+            upperBound: [
+              publisherId,
+              undefined,
+              apiAfter.updatedAt,
+              apiAfter.creationTime,
+              apiAfter.id,
+            ],
+            upperBoundInclusive: false,
+          });
+  // Let Convex issue the native continuation/split cursors. A client-supplied
+  // endCursor overrides numItems, so also bound the rows and bytes read.
+  const result = await pageQuery.paginate(
+    apiAfter === undefined
+      ? {
+          ...opts,
+          numItems: Math.min(opts.numItems, PUBLISHER_SKILL_FALLBACKS_PER_TRANSACTION),
+          maximumRowsRead: Math.min(
+            opts.maximumRowsRead ?? Infinity,
+            PUBLISHER_SKILL_FALLBACKS_PER_TRANSACTION,
+          ),
+          maximumBytesRead: Math.min(opts.maximumBytesRead ?? Infinity, PUBLISHER_SKILL_SCAN_BYTES),
+        }
+      : opts,
+  );
+  // The HTTP index scan is byte-bounded, but resolving one pending update can
+  // read two additional near-limit version manifests. Keep at most five such
+  // resolutions per transaction without shrinking ordinary public/hidden scans.
+  let pending = 0;
+  const cutoff =
+    apiAfter === undefined
+      ? -1
+      : result.page.findIndex(
+          (skill) =>
+            isPublicSkillDoc(skill) &&
+            isHostedSkillPendingPublicReview(skill) &&
+            ++pending > PUBLISHER_SKILL_FALLBACKS_PER_TRANSACTION,
+        );
+  const rows = cutoff === -1 ? result.page : result.page.slice(0, cutoff);
+  const last = rows.at(-1);
+  return {
+    result: { ...result, page: await publicPublishedSkills(ctx, rows) },
+    scanAfter: (cutoff !== -1 || !result.isDone) && last ? skillPosition(last) : null,
+  };
+}
+
+export const listPublicSkillBatchInternal = internalQuery({
+  args: {
+    handle: v.string(),
+    after: v.union(
+      v.null(),
+      v.object({ updatedAt: v.number(), creationTime: v.number(), id: v.string() }),
+    ),
+    numItems: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const visible = await getPublicPublisherVisibility(
+      ctx,
+      await getPublisherByHandle(ctx, args.handle),
+    );
+    if (!visible) return { skills: [], scanAfter: null };
+    const { result, scanAfter } = await readPublicPublisherSkillPage(
+      ctx,
+      visible.publisher._id,
+      "by_owner_publisher_active_updated",
+      {
+        cursor: null,
+        numItems: clampInt(args.numItems, 32, 128),
+        maximumBytesRead: PUBLISHER_SKILL_SCAN_BYTES,
+      },
+      args.after,
+    );
+    return { skills: result.page.map((skill) => toPublicSkill(skill)!), scanAfter };
+  },
+});
+
 export const listPublishedPage = query({
   args: {
     handle: v.string(),
@@ -2776,48 +2908,41 @@ export const listPublishedPage = query({
             )
             .collect()
         ).filter(isPublicPublishedSkill);
-        const items =
+        const catalogItem = (skill: Doc<"skills">) =>
+          toPublisherSkillCatalogItem(visiblePublisher, skill, publisherOfficial);
+        const compareItems = comparePublisherCatalogItems(sort);
+        const ordered =
           cursorMode === "preindex"
             ? skills
-                .map((skill) =>
-                  toPublisherSkillCatalogItem(visiblePublisher, skill, publisherOfficial),
-                )
-                .sort(comparePublisherCatalogItems(sort))
-            : skills
-                .sort(
-                  comparePublisherIndexOrder(sort, (skill) =>
-                    readCanonicalStat(skill, "downloads"),
-                  ),
-                )
-                .map((skill) =>
-                  toPublisherSkillCatalogItem(visiblePublisher, skill, publisherOfficial),
-                );
-        return paginatePublisherItems(
-          items,
+                .map((skill) => ({ skill, item: catalogItem(skill) }))
+                .sort((a, b) => compareItems(a.item, b.item))
+                .map(({ skill }) => skill)
+            : skills.sort(
+                comparePublisherIndexOrder(sort, (skill) => readCanonicalStat(skill, "downloads")),
+              );
+        // Legacy offsets refer to the original catalog order. Slice that order
+        // before checking versions so the rest of the publisher costs no manifest reads.
+        const page = paginatePublisherItems(
+          ordered,
           {
             cursor: cursorState.cursor,
-            numItems: paginationOpts.numItems,
+            numItems: Math.min(paginationOpts.numItems, PUBLISHER_SKILL_FALLBACKS_PER_TRANSACTION),
           },
           cursorMode,
         );
+        return { ...page, page: (await publicPublishedSkills(ctx, page.page)).map(catalogItem) };
       }
 
-      const result = await ctx.db
-        .query("skills")
-        .withIndex(index, (q) =>
-          q.eq("ownerPublisherId", visiblePublisher._id).eq("softDeletedAt", undefined),
-        )
-        .order("desc")
-        .paginate({
-          ...paginationOpts,
-          cursor: cursorState.cursor,
-          endCursor: decodeIndexedPublisherEndCursor(paginationOpts.endCursor),
-        });
+      const { result } = await readPublicPublisherSkillPage(ctx, visiblePublisher._id, index, {
+        ...paginationOpts,
+        cursor: cursorState.cursor,
+        endCursor: decodeIndexedPublisherEndCursor(paginationOpts.endCursor),
+      });
       return {
         ...encodeIndexedPublisherPage(result),
-        page: result.page
-          .filter(isPublicPublishedSkill)
-          .map((skill) => toPublisherSkillCatalogItem(visiblePublisher, skill, publisherOfficial)),
+        page: result.page.map((skill) =>
+          toPublisherSkillCatalogItem(visiblePublisher, skill, publisherOfficial),
+        ),
       };
     }
 

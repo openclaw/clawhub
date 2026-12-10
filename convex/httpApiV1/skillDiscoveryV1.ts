@@ -1,6 +1,6 @@
 import { isSkillCategorySlug, resolveStoredSkillCategories } from "clawhub-schema/catalogMetadata";
 import { ApiRoutes } from "clawhub-schema/routes";
-import { api } from "../_generated/api";
+import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { httpAction, type ActionCtx } from "../_generated/server";
 import { serializeCanonicalSkillSearchResults } from "../lib/canonicalSkillSearchResponse";
@@ -8,10 +8,13 @@ import { recordCatalogSearchObservation } from "../lib/catalogSearchObservations
 import { json, text, mergeHeaders, anonymousCatalogCacheHeaders } from "../lib/httpHeaders";
 import { applyRateLimit } from "../lib/httpRateLimit";
 import {
+  getOwnerHandleParam,
   parseBooleanQueryParam,
   resolveBooleanQueryParam,
   toOptionalNumber,
 } from "../lib/httpUtils";
+import type { PublicSkill } from "../lib/public";
+import { normalizePublisherHandle, PUBLISHER_HANDLE_PATTERN } from "../lib/publishers";
 import { getRuntimeRolloutCapabilities } from "../lib/rolloutCapabilities";
 import { resolvePublicSkillVersions } from "../lib/skillHttpVersions";
 import { normalizeSkillSlug } from "../lib/skillSlugValidator";
@@ -34,13 +37,7 @@ type ListSkillsResult = {
       updatedAt: number;
       latestVersionId?: Id<"skillVersions">;
     };
-    latestVersion: {
-      _id: Id<"skillVersions">;
-      version: string;
-      createdAt: number;
-      changelog: string;
-      parsed?: PublicSkillVersionParsed;
-    } | null;
+    latestVersion: { _id: Id<"skillVersions"> } | null;
   }>;
   nextCursor: string | null;
 };
@@ -154,6 +151,58 @@ function toPublicListSort(sort: Exclude<SkillListSort, "trending">): PublicListS
   throw new Error("Unhandled skill list sort");
 }
 
+type OwnerSkillPosition = { updatedAt: number; creationTime: number; id: string };
+
+function parseOwnerSkillCursor(owner: string, cursor: string): OwnerSkillPosition | null {
+  try {
+    const key: unknown = JSON.parse(cursor);
+    if (
+      !Array.isArray(key) ||
+      key.length !== 4 ||
+      key[0] !== owner ||
+      !Number.isFinite(key[1]) ||
+      !Number.isFinite(key[2]) ||
+      typeof key[3] !== "string"
+    )
+      return null;
+    return { updatedAt: key[1], creationTime: key[2], id: key[3] };
+  } catch {
+    return null;
+  }
+}
+
+async function listOwnerSkills(
+  ctx: ActionCtx,
+  owner: string,
+  limit: number,
+  after: OwnerSkillPosition | null,
+): Promise<ListSkillsResult> {
+  const skills: PublicSkill[] = [];
+  do {
+    const batch = await ctx.runQuery(internal.publishers.listPublicSkillBatchInternal, {
+      handle: owner,
+      after,
+      numItems: limit + 1 - skills.length,
+    });
+    skills.push(...batch.skills);
+    after = batch.scanAfter;
+  } while (after && skills.length <= limit);
+  // Only another public result warrants a continuation. Never expose a raw
+  // scan cursor: even an empty page with one would disclose hidden inventory.
+  const last = skills[limit - 1];
+  return {
+    items: skills.slice(0, limit).map((skill) => ({
+      skill,
+      ownerHandle: owner,
+      latestVersion: skill.latestVersionId ? { _id: skill.latestVersionId } : null,
+    })),
+    nextCursor:
+      skills.length > limit
+        ? JSON.stringify([owner, last.updatedAt, last._creationTime, last._id])
+        : null,
+  };
+}
+
 export async function listSkillsV1Handler(ctx: ActionCtx, request: Request) {
   const rate = await applyRateLimit(ctx, request, "read");
   if (!rate.ok) return rate.response;
@@ -188,8 +237,25 @@ export async function listSkillsV1Handler(ctx: ActionCtx, request: Request) {
     url.searchParams.get("nonSuspicious"),
   );
 
+  const ownerParams = [
+    ...url.searchParams.getAll("owner"),
+    ...url.searchParams.getAll("ownerHandle"),
+  ];
+  const owner = normalizePublisherHandle(getOwnerHandleParam(url));
   let result: ListSkillsResult;
-  if (sort === "trending") {
+  if (ownerParams.length) {
+    if (
+      !owner ||
+      !PUBLISHER_HANDLE_PATTERN.test(owner) ||
+      ownerParams.some((value) => normalizePublisherHandle(value) !== owner)
+    )
+      return text("Invalid owner handle", 400, rate.headers);
+    if (sort !== "updated" || categorySlug || prefix || nonSuspiciousOnly)
+      return text("Owner listing supports only updated sort, limit and cursor", 400, rate.headers);
+    const after = rawCursor ? parseOwnerSkillCursor(owner, rawCursor) : null;
+    if (rawCursor && !after) return text("Invalid owner listing cursor", 400, rate.headers);
+    result = await listOwnerSkills(ctx, owner, Math.min(200, Math.max(1, limit ?? 25)), after);
+  } else if (sort === "trending") {
     result = (await ctx.runQuery(api.skills.listPublicTrendingPage, {
       limit,
       nonSuspiciousOnly: nonSuspiciousOnly || undefined,
@@ -275,9 +341,9 @@ export async function listSkillsV1Handler(ctx: ActionCtx, request: Request) {
         })
       : rate.headers;
   return json(
-    { items, nextCursor: result.nextCursor ?? null },
+    { ...(owner ? { owner } : {}), items, nextCursor: result.nextCursor ?? null },
     200,
-    anonymousCatalogCacheHeaders(request, responseHeaders),
+    owner ? responseHeaders : anonymousCatalogCacheHeaders(request, responseHeaders),
   );
 }
 

@@ -45,6 +45,11 @@ export function getTransientConvexErrorKind(error: unknown): TransientConvexErro
   return null;
 }
 
+export function getOwnerHandleParam(url: URL) {
+  const value = url.searchParams.get("ownerHandle") ?? url.searchParams.get("owner");
+  return value?.trim().replace(/^@+/, "") || undefined;
+}
+
 export function toOptionalNumber(value: string | null) {
   if (!value) return undefined;
   const parsed = Number.parseInt(value, 10);

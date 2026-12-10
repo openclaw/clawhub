@@ -253,6 +253,7 @@ Query params:
 - `cursor` (optional): pagination cursor for any non-`trending` sort
 - `sort` (optional): `updated` (default), `recommended` (alias: `default`), `createdAt` (alias: `newest`), `downloads`, `stars` (alias: `rating`), `name`, legacy install aliases `installsCurrent`/`installs`/`installsAllTime` map to `downloads`, `trending`
 - `category` (optional): filter by a canonical skill category; invalid slugs or combining `category` with `prefix` return `400`. Keep the category and sort fixed when following `nextCursor`. Bounded category reads may return a short or empty page with a continuation.
+- `owner` (optional; alias: `ownerHandle`): list one publisher’s public profile skills, most recently updated first. Handles are case-insensitive and may start with `@`. Supports `limit`, `cursor`, and `sort=updated`; other sorts, `category`, `prefix`, or `nonSuspiciousOnly=true` return `400`. Keep the same owner when continuing.
 - `prefix` (optional): literal skill-slug prefix; results use ascending slug order and require `sort=name` when `sort` is supplied
 - `nonSuspiciousOnly` (optional): `true` to hide suspicious (`flagged.suspicious`) skills
 - `nonSuspicious` (optional): legacy alias for `nonSuspiciousOnly`
@@ -261,6 +262,7 @@ Invalid `sort` values return `400`.
 
 Notes:
 
+- Example: `GET /api/v1/skills?owner=openclaw&limit=10`. The response includes the normalized `owner` alongside `items` and `nextCursor`. An unknown, unavailable, or public-skill-less publisher gets the same empty result for the requested handle. Authentication does not expand visibility. Older servers ignore this filter: clients must check the response’s `owner` before treating it as a publisher inventory.
 - `recommended` uses engagement and recency signals.
 - `trending` ranks by installs in the last 7 days (telemetry-based).
 - `createdAt` is stable for new-skill crawls; `updated` changes when existing skills are republished.

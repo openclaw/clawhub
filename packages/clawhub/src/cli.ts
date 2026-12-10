@@ -307,20 +307,31 @@ registerCommand(program, ["unpin"])
   .action(withGlobalOpts((opts, slug) => cmdUnpin(opts, slug)));
 
 registerCommand(program, ["explore"])
-  .description("Browse latest updated skills from the registry")
+  .description("Browse public skills from the registry")
   .option(
     "--limit <n>",
     "Number of skills to show (max 200)",
     (value) => Number.parseInt(value, 10),
     25,
   )
-  .option("--sort <order>", "Sort by newest, rating, downloads, or trending", "newest")
+  .option("--owner <handle>", "List one publisher's public skills")
+  .option("--cursor <cursor>", "Continue a previous --owner page")
+  .option(
+    "--sort <order>",
+    "Sort the global list by newest (default), updated, rating, downloads, installs, or trending",
+  )
   .option("--json", "Output JSON")
   .action(
     withGlobalOpts(async (opts, options) => {
       const limit =
         typeof options.limit === "number" && Number.isFinite(options.limit) ? options.limit : 25;
-      await cmdExplore(opts, { limit, sort: options.sort, json: options.json });
+      await cmdExplore(opts, {
+        limit,
+        owner: options.owner,
+        cursor: options.cursor,
+        sort: options.sort,
+        json: options.json,
+      });
     }),
   );
 
