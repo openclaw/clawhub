@@ -80,6 +80,52 @@ async function fixture(family: "code-plugin" | "bundle-plugin" = "code-plugin") 
 }
 
 describe("plugin detail snapshot", () => {
+  it.each(["github-actions", "user", "legacy"] as const)(
+    "only reports the recorded workflow publisher for a %s release",
+    async (kind) => {
+      const { t, latestReleaseId } = await fixture();
+      const workflow = {
+        kind: "github-actions" as const,
+        repository: "fixture/tooling",
+        workflow: "publish.yml",
+        runId: "12345",
+      };
+      await t.run(async (ctx) => {
+        const release = (await ctx.db.get(latestReleaseId))!;
+        await ctx.db.patch(latestReleaseId, {
+          publishActor:
+            kind === "github-actions"
+              ? { ...workflow, sha: "b".repeat(40), runAttempt: "2" }
+              : kind === "user"
+                ? { kind, userId: release.createdBy }
+                : undefined,
+          // Uploaded source metadata is not evidence of who authenticated the publish.
+          source: { repo: "fixture/claimed-source", publication: workflow },
+          verification: { ...release.verification!, hasProvenance: false },
+        });
+      });
+
+      const metadata = await t.fetch(path);
+      const exact = await t.fetch(`${path}/versions/12.0.0`);
+      const detail = await t.fetch(`${path}/detail`);
+      const older = await t.fetch(`${path}/detail?version=1.0.0`);
+      for (const response of [metadata, exact, detail, older]) expect(response.status).toBe(200);
+      const expected = kind === "github-actions" ? workflow : undefined;
+      const page = await t.action(api.publicPluginDetail.getPage, { name: "@fixture/plugin" });
+      expect((await metadata.json()).package.latestVersionPublication).toEqual(expected);
+      for (const release of [
+        (await exact.json()).version,
+        (await detail.json()).version,
+        page?.version,
+      ]) {
+        expect(release.publication).toEqual(expected);
+        expect(release).not.toHaveProperty("publishActor");
+        expect(release.verification).toMatchObject({ tier: "source-linked", hasProvenance: false });
+      }
+      expect((await older.json()).version).not.toHaveProperty("publication");
+    },
+  );
+
   it("returns the same package, selected release and README through the public page read", async () => {
     const { t } = await fixture();
     const response = await t.fetch(`${path}/detail`);

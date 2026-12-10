@@ -2031,6 +2031,53 @@ describe("plugin detail route", () => {
   });
 
   it.each([
+    { publisher: "trusted workflow", trusted: true, hasProvenance: false },
+    { publisher: "manual", trusted: false, hasProvenance: true },
+    { publisher: "legacy", trusted: false, hasProvenance: false },
+  ])("shows release publisher metadata for a $publisher release", ({ trusted, hasProvenance }) => {
+    loaderDataMock.detail.package!.latestVersion = "1.0.0";
+    loaderDataMock.version = {
+      package: null,
+      version: {
+        version: "1.0.0",
+        createdAt: 1,
+        changelog: "Initial release",
+        files: [],
+        verification: {
+          tier: hasProvenance ? "provenance-verified" : "source-linked",
+          scope: "artifact-only",
+          sourceRepo: "demo-owner/demo-plugin",
+          hasProvenance,
+        },
+        ...(trusted && {
+          publication: {
+            kind: "github-actions" as const,
+            repository: "publisher/release-tools",
+            workflow: "release.yml",
+            runId: "12345",
+          },
+        }),
+      },
+    };
+
+    render(<DetailPage />);
+
+    const metadata = within(screen.getByRole("group", { name: "Plugin metadata" }));
+    expect(metadata.getByText("1.0.0")).toBeTruthy();
+    const label = metadata.queryByText("Published via trusted GitHub Actions");
+    const run = metadata.queryByRole("link", { name: /release\.yml.*run/i });
+    if (trusted) {
+      expect(label).toBeTruthy();
+      expect(run?.getAttribute("href")).toBe(
+        "https://github.com/publisher/release-tools/actions/runs/12345",
+      );
+    } else {
+      expect(label).toBeNull();
+      expect(run).toBeNull();
+    }
+  });
+
+  it.each([
     ["clean", "Clean"],
     ["suspicious", "Review"],
   ] as const)(

@@ -21,6 +21,25 @@ The candidate SHA may differ from the child and tooling SHA. This split-ref
 route lets reviewed tooling publish packages built from a frozen release
 candidate without pretending that the candidate executed the workflow.
 
+## Public workflow publisher
+
+The public package API may identify the workflow that **published a particular
+release**. `version.publication` describes the selected release;
+`package.latestVersionPublication` describes only `package.latestVersion`.
+Both are optional. Project only `kind`, `repository`, `workflow`, and `runId`
+from the release's stored `github-actions` publish actor, which the server
+constructs from the OIDC-authenticated publish credential. These fields identify
+the publishing workflow, not necessarily the repository that supplied the
+artifact. Never infer them from the package manifest, uploaded source metadata,
+current trusted-publisher configuration, or a previous release. Manual publishes
+(including manual recovery) and legacy releases without an actor omit the signal.
+
+The package page may link to that GitHub Actions run as publisher evidence.
+This is not an attestation about the uploaded bytes, an endorsement of their
+safety, or evidence of a reproducible build. It must not change
+`verification.tier`, `hasProvenance`, or search ranking. The projection is
+computed on read; historical actors need no migration.
+
 ## Parent Authorization Receipt
 
 The parent uploads the receipt only after it has discovered the dispatched
