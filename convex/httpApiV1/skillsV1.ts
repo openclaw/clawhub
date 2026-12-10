@@ -51,7 +51,7 @@ import {
 import { toHex } from "../lib/hash";
 import { mergeHeaders } from "../lib/httpHeaders";
 import { applyRateLimit } from "../lib/httpRateLimit";
-import { parseBooleanQueryParam } from "../lib/httpUtils";
+import { getOwnerHandleParam, parseBooleanQueryParam } from "../lib/httpUtils";
 import {
   buildSkillInstallResolution,
   type InstallResolverSkill,
@@ -1361,11 +1361,6 @@ async function describeOwnerVisibleSkillState(
   }
 
   return null;
-}
-
-function getOwnerHandleParam(url: URL) {
-  const value = url.searchParams.get("ownerHandle") ?? url.searchParams.get("owner");
-  return value?.trim().replace(/^@+/, "") || undefined;
 }
 
 function skillOwnerHandleExample(slug: string, suffix = "") {

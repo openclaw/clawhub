@@ -1162,6 +1162,10 @@
       "SkillListResponse": {
         "type": "object",
         "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Normalized requested publisher handle, present only for owner-filtered listings."
+          },
           "items": {
             "type": "array",
             "items": {
@@ -3530,6 +3534,12 @@
       "get": {
         "summary": "List skills",
         "parameters": [
+          {
+            "name": "owner",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Case-insensitive publisher handle (alias: ownerHandle). Public profile skills only, even with owner credentials. Supports limit, cursor and updated order only."
+          },
           {
             "name": "limit",
             "in": "query",

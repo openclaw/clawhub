@@ -1,4 +1,5 @@
-import { paginationOptsValidator } from "convex/server";
+import { stream } from "convex-helpers/server/stream";
+import { paginationOptsValidator, type PaginationOptions } from "convex/server";
 import { ConvexError, v } from "convex/values";
 import { buildPluginDetailHref } from "../src/lib/pluginRoutes";
 import { buildTemplateDetailHref } from "../src/lib/templateRoutes";
@@ -19,7 +20,11 @@ import { assertPackageRuntimeIdAvailable } from "./lib/packageRuntimeIdentity";
 import { upsertPackageSearchDigest } from "./lib/packageSearchDigest";
 import { extractPackageDigestFields } from "./lib/packageSearchDigestProjection";
 import { isPackageBlockedFromPublic } from "./lib/packageSecurity";
-import { toPublicPublisher } from "./lib/public";
+import { toPublicPublisher, toPublicSkill } from "./lib/public";
+import {
+  isHostedSkillPendingPublicReview,
+  resolvePublicBrowseVersionForSkill,
+} from "./lib/publicBrowse";
 import {
   formatReservedPublicOwnerHandleMessage,
   isReservedOpenClawExtensionHandle,
@@ -57,6 +62,7 @@ import { isPublicSkillDoc } from "./lib/skillSafety";
 import { syncSkillSearchDigestForSkill } from "./lib/skillSearchDigest";
 import { readCanonicalStat, readPublicDownloads } from "./lib/skillStats";
 import { adjustUserSkillStatsForSkillChange } from "./lib/userSkillStats";
+import schema from "./schema";
 
 const MAX_PUBLIC_PUBLISHER_LIST_LIMIT = 500;
 const LEGACY_PUBLISHER_DOWNLOAD_FALLBACK_LIMIT = MAX_PUBLIC_PUBLISHER_LIST_LIMIT;
@@ -160,8 +166,23 @@ type PublisherListSummary = {
   visibility?: PublicPublisherVisibility;
 };
 
-function isPublicPublishedSkill(skill: Doc<"skills">) {
-  return isPublicSkillDoc(skill);
+async function publicPublishedSkill(ctx: Pick<QueryCtx, "db">, skill: Doc<"skills">) {
+  if (!isPublicSkillDoc(skill)) return null;
+  if (!isHostedSkillPendingPublicReview(skill)) return skill;
+  // A pending hosted update only appears if the existing browse policy can
+  // resolve an approved release. Never present the pending release or its tags.
+  const version = await resolvePublicBrowseVersionForSkill(ctx, skill);
+  if (!version) return null;
+  return {
+    ...skill,
+    latestVersionId: version._id,
+    tags: Object.fromEntries(Object.entries(skill.tags).filter(([, id]) => id === version._id)),
+  };
+}
+
+async function publicPublishedSkills(ctx: Pick<QueryCtx, "db">, skills: Doc<"skills">[]) {
+  const rows = await Promise.all(skills.map((skill) => publicPublishedSkill(ctx, skill)));
+  return rows.filter((row) => row !== null);
 }
 
 function isPublicPublisherCatalogPackage(
@@ -377,7 +398,7 @@ async function getPublisherPublishedRows(
       .collect(),
   ]);
   return {
-    skills: skills.filter(isPublicPublishedSkill),
+    skills: await publicPublishedSkills(ctx, skills),
     packages: options?.includeUnpublishedPackages
       ? packages
       : packages.filter((pkg) => !hasNoPublishedPackageVersions(pkg)),
@@ -405,7 +426,7 @@ async function getPublisherPublishedPreviewRows(
       .take(PUBLISHER_LIST_PREVIEW_SCAN_LIMIT),
   ]);
   return {
-    skills: skills.filter(isPublicPublishedSkill),
+    skills: await publicPublishedSkills(ctx, skills),
     packages: packages
       .filter(isPublicPublisherCatalogPackage)
       .slice(0, PUBLISHER_LIST_PREVIEW_LIMIT),
@@ -2658,8 +2679,9 @@ export const listStarredPage = query({
     const items = (
       await Promise.all(
         starRows.map(async (star): Promise<PublisherCatalogItem | null> => {
-          const skill = await ctx.db.get(star.skillId);
-          if (!skill || !isPublicPublishedSkill(skill)) return null;
+          const row = await ctx.db.get(star.skillId);
+          const skill = row && (await publicPublishedSkill(ctx, row));
+          if (!skill) return null;
           const ownerPublisher = skill.ownerPublisherId
             ? await ctx.db.get(skill.ownerPublisherId)
             : null;
@@ -2702,6 +2724,81 @@ export const listStarredPage = query({
       continueCursor: nextOffset < items.length ? String(nextOffset) : "",
       isDone: nextOffset >= items.length,
     };
+  },
+});
+
+type PublisherSkillPosition = { updatedAt: number; creationTime: number; id: string };
+
+function skillPosition(skill: Doc<"skills">): PublisherSkillPosition {
+  return { updatedAt: skill.updatedAt, creationTime: skill._creationTime, id: skill._id };
+}
+
+/** The profile and HTTP API read the same owner index and apply the same public filter. */
+async function readPublicPublisherSkillPage(
+  ctx: QueryCtx,
+  publisherId: Id<"publishers">,
+  index: "by_owner_publisher_active_updated" | "by_owner_publisher_active_downloads",
+  opts: PaginationOptions,
+  apiAfter?: PublisherSkillPosition | null,
+) {
+  const indexed = stream(ctx.db, schema)
+    .query("skills")
+    .withIndex(index, (q) => q.eq("ownerPublisherId", publisherId).eq("softDeletedAt", undefined))
+    .order("desc");
+  // Keep native reactive pagination (including split/end cursors) for the site.
+  // The HTTP pager instead resumes at a public, updated-sort index position.
+  const pageQuery =
+    apiAfter === undefined
+      ? indexed.inner()
+      : apiAfter === null
+        ? indexed
+        : indexed.narrow({
+            lowerBound: [],
+            lowerBoundInclusive: true,
+            upperBound: [
+              publisherId,
+              undefined,
+              apiAfter.updatedAt,
+              apiAfter.creationTime,
+              apiAfter.id,
+            ],
+            upperBoundInclusive: false,
+          });
+  const result = await pageQuery.paginate(opts);
+  const last = result.page.at(-1);
+  return {
+    result: { ...result, page: await publicPublishedSkills(ctx, result.page) },
+    scanAfter: !result.isDone && last ? skillPosition(last) : null,
+  };
+}
+
+export const listPublicSkillBatchInternal = internalQuery({
+  args: {
+    handle: v.string(),
+    after: v.union(
+      v.null(),
+      v.object({ updatedAt: v.number(), creationTime: v.number(), id: v.string() }),
+    ),
+    numItems: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const visible = await getPublicPublisherVisibility(
+      ctx,
+      await getPublisherByHandle(ctx, args.handle),
+    );
+    if (!visible) return { skills: [], scanAfter: null };
+    const { result, scanAfter } = await readPublicPublisherSkillPage(
+      ctx,
+      visible.publisher._id,
+      "by_owner_publisher_active_updated",
+      {
+        cursor: null,
+        numItems: clampInt(args.numItems, 32, 128),
+        maximumBytesRead: 2 * 1024 * 1024,
+      },
+      args.after,
+    );
+    return { skills: result.page.map((skill) => toPublicSkill(skill)!), scanAfter };
   },
 });
 
@@ -2767,14 +2864,15 @@ export const listPublishedPage = query({
       }
 
       if (cursorMode !== "indexed") {
-        const skills = (
+        const skills = await publicPublishedSkills(
+          ctx,
           await ctx.db
             .query("skills")
             .withIndex("by_owner_publisher_active_updated", (q) =>
               q.eq("ownerPublisherId", visiblePublisher._id).eq("softDeletedAt", undefined),
             )
-            .collect()
-        ).filter(isPublicPublishedSkill);
+            .collect(),
+        );
         const items =
           cursorMode === "preindex"
             ? skills
@@ -2801,22 +2899,16 @@ export const listPublishedPage = query({
         );
       }
 
-      const result = await ctx.db
-        .query("skills")
-        .withIndex(index, (q) =>
-          q.eq("ownerPublisherId", visiblePublisher._id).eq("softDeletedAt", undefined),
-        )
-        .order("desc")
-        .paginate({
-          ...paginationOpts,
-          cursor: cursorState.cursor,
-          endCursor: decodeIndexedPublisherEndCursor(paginationOpts.endCursor),
-        });
+      const { result } = await readPublicPublisherSkillPage(ctx, visiblePublisher._id, index, {
+        ...paginationOpts,
+        cursor: cursorState.cursor,
+        endCursor: decodeIndexedPublisherEndCursor(paginationOpts.endCursor),
+      });
       return {
         ...encodeIndexedPublisherPage(result),
-        page: result.page
-          .filter(isPublicPublishedSkill)
-          .map((skill) => toPublisherSkillCatalogItem(visiblePublisher, skill, publisherOfficial)),
+        page: result.page.map((skill) =>
+          toPublisherSkillCatalogItem(visiblePublisher, skill, publisherOfficial),
+        ),
       };
     }
 
