@@ -155,7 +155,10 @@
 - Skill category browse paginates an indexed curated projection before community results; it does
   not cap the curated corpus or hydrate curated entries outside the requested page.
 - Category and topic filters use per-value digest rows that preserve the selected browse sort.
-- Publisher profiles group authored items by their first topic when multiple groups exist.
+- Publisher profiles do not group authored items by topic. Topics are free-text search keywords
+  whose order carries no meaning, so a profile lists each catalog tab as one list. The only
+  profile sections are the ones a publisher arranges for GitHub-backed skills in `skills.sh.json`
+  (see `specs/github-backed-skills.md`).
 - Existing plugin category digest rows are repaired through a dry-run-first, cursor-batched admin
   action. This intentionally uses the existing maintenance runner pattern instead of
   `@convex-dev/migrations` because it only rebuilds derived search rows from unchanged package

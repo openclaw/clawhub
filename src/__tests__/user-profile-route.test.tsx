@@ -6,7 +6,6 @@ import type { AnchorHTMLAttributes, ComponentType } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildPublisherGroupTabOptions,
-  groupPublisherCatalogItemsByTopic,
   parsePluginCatalogRoute,
   resolveDefaultCatalogTab,
   shouldShowPublisherCatalogLoadMore,
@@ -766,7 +765,7 @@ describe("user profile route", () => {
     expect(loadMore).toHaveBeenCalledWith(12);
   });
 
-  it("groups published items by topic and labels empty topics as uncategorized", async () => {
+  it("lists published items together whatever topics they carry", async () => {
     paginatedQueryMock.mockReturnValue({
       loadMore: vi.fn(),
       results: [
@@ -804,28 +803,65 @@ describe("user profile route", () => {
 
     render(<Component />);
 
-    const groupTabs = screen.getByRole("radiogroup", { name: "Catalog groups" });
-    expect(within(groupTabs).getByRole("radio", { name: /all 136/i })).toBeTruthy();
-    expect(within(groupTabs).getByRole("radio", { name: /gpu development 1/i })).toBeTruthy();
-    expect(within(groupTabs).getByRole("radio", { name: /travel 1/i })).toBeTruthy();
-    expect(within(groupTabs).getByRole("radio", { name: /uncategorized 1/i })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "GPU development" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Travel" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Uncategorized" })).toBeTruthy();
+    expect(screen.queryByRole("radiogroup", { name: "Catalog groups" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "GPU development" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Travel" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Uncategorized" })).toBeNull();
     expect(screen.getByText("GPU Helper")).toBeTruthy();
     expect(screen.getByText("Travel Helper")).toBeTruthy();
     expect(screen.getByText("Orphan Helper")).toBeTruthy();
-
-    fireEvent.click(within(groupTabs).getByRole("radio", { name: /travel 1/i }));
-
-    expect(screen.getByRole("heading", { name: "Travel" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "GPU development" })).toBeNull();
-    expect(screen.getByText("Travel Helper")).toBeTruthy();
-    expect(screen.queryByText("GPU Helper")).toBeNull();
-    expect(screen.queryByText("Orphan Helper")).toBeNull();
   });
 
-  it("shows publisher total in grouped All tab while catalog is paginated", async () => {
+  it("keeps the sections a publisher arranged in skills.sh.json", async () => {
+    const section = (key: string, title: string, displayName: string) => ({
+      key,
+      title,
+      description: `${title} skills.`,
+      sourceRepo: "NVIDIA/skills",
+      items: [
+        {
+          ...createPublishedItemDefaults(),
+          _id: `skills:${key}`,
+          kind: "skill" as const,
+          displayName,
+          href: `/nvidia/${key}`,
+        },
+      ],
+    });
+    queryMock.mockImplementation((_query, args: Record<string, unknown> | "skip") => {
+      if (args === "skip") return undefined;
+      if ("publisherHandle" in args) return { publisher, members: [] };
+      if ("kind" in args) {
+        return {
+          mode: "grouped",
+          sourceRepos: ["NVIDIA/skills"],
+          sections: [
+            section("agentic", "Agentic AI", "AIQ Deploy"),
+            section("robotics", "Robotics", "Isaac Helper"),
+          ],
+        };
+      }
+      return publisher;
+    });
+    const route = await loadRoute();
+    const Component = route.__config.component as ComponentType;
+
+    render(<Component />);
+
+    const groupTabs = screen.getByRole("radiogroup", { name: "Catalog groups" });
+    expect(within(groupTabs).getByRole("radio", { name: /all 136/i })).toBeTruthy();
+    expect(within(groupTabs).getByRole("radio", { name: /agentic ai 1/i })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Agentic AI" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Robotics" })).toBeTruthy();
+
+    fireEvent.click(within(groupTabs).getByRole("radio", { name: /robotics 1/i }));
+
+    expect(screen.queryByRole("heading", { name: "Agentic AI" })).toBeNull();
+    expect(screen.getByText("Isaac Helper")).toBeTruthy();
+    expect(screen.queryByText("AIQ Deploy")).toBeNull();
+  });
+
+  it("lists a paginated plugin catalog without topic groups", async () => {
     const openclawPublisher = {
       ...publisher,
       handle: "openclaw",
@@ -881,10 +917,11 @@ describe("user profile route", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /plugins 59/i }));
 
-    const groupTabs = screen.getByRole("radiogroup", { name: "Catalog groups" });
-    expect(within(groupTabs).getByRole("radio", { name: /all 59/i })).toBeTruthy();
-    expect(within(groupTabs).getByRole("radio", { name: /codex 1/i })).toBeTruthy();
-    expect(within(groupTabs).getByRole("radio", { name: /feishu 10/i })).toBeTruthy();
+    expect(screen.queryByRole("radiogroup", { name: "Catalog groups" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Feishu" })).toBeNull();
+    expect(screen.getByText("Codex")).toBeTruthy();
+    expect(screen.getByText("Plugin 9")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Load more" })).toBeTruthy();
   });
 });
 
@@ -913,28 +950,19 @@ describe("publisher profile helpers", () => {
   });
 
   it("uses publisher total for grouped All tab when provided", () => {
-    const groups = groupPublisherCatalogItemsByTopic([
-      {
-        ...createPublishedItemDefaults(),
-        _id: "packages:a",
-        kind: "plugin",
-        displayName: "A",
-        topics: ["Codex"],
-        href: "/openclaw/plugins/a",
-        installs: 0,
-        isOfficial: false,
-      },
-      {
-        ...createPublishedItemDefaults(),
-        _id: "packages:b",
-        kind: "plugin",
-        displayName: "B",
-        topics: ["Diagnostics"],
-        href: "/openclaw/plugins/b",
-        installs: 0,
-        isOfficial: false,
-      },
-    ]);
+    const groups = ["Agentic AI", "Robotics"].map((title) => ({
+      key: title,
+      title,
+      items: [
+        {
+          ...createPublishedItemDefaults(),
+          _id: `skills:${title}`,
+          kind: "skill" as const,
+          displayName: title,
+          href: `/nvidia/${title}`,
+        },
+      ],
+    }));
 
     expect(
       buildPublisherGroupTabOptions(groups).find((option) => option.value === "all")?.count,
@@ -963,32 +991,6 @@ describe("publisher profile helpers", () => {
       ownerHandle: "expediagroup",
       name: "@expediagroup/travel-gateway",
     });
-  });
-
-  it("renames empty topic groups to uncategorized and sorts them last", () => {
-    const groups = groupPublisherCatalogItemsByTopic([
-      {
-        ...createPublishedItemDefaults(),
-        _id: "skills:orphan",
-        kind: "skill",
-        displayName: "Orphan",
-        href: "/x/orphan",
-        installs: 0,
-        isOfficial: false,
-      },
-      {
-        ...createPublishedItemDefaults(),
-        _id: "skills:prompt",
-        kind: "skill",
-        displayName: "Prompt",
-        topics: ["Prompt"],
-        href: "/x/prompt",
-        installs: 0,
-        isOfficial: false,
-      },
-    ]);
-
-    expect(groups.map((group) => group.title)).toEqual(["Prompt", "Uncategorized"]);
   });
 
   it("keeps catalog load more available unless the manifest is active", () => {
