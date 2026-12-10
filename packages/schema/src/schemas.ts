@@ -58,6 +58,7 @@ export const ApiV1SkillCategoriesResponseSchema = type({
 });
 
 export const ApiV1SkillListResponseSchema = type({
+  owner: "string?",
   items: type({
     ownerHandle: "string",
     slug: "string",
