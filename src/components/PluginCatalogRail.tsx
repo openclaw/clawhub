@@ -11,6 +11,7 @@ import { buildPluginSecurityAuditHref } from "../lib/pluginRoutes";
 import { GitHubIcon } from "./BrandIcons";
 import { CatalogDetailFact, useCatalogDateFormatter } from "./CatalogDetailLayout";
 import { DetailSecuritySummary, DetailSecuritySummaryLabel } from "./DetailSecuritySummary";
+import { WorkflowPublicationFact } from "./WorkflowPublicationFact";
 
 function repositoryLink(raw: string | undefined) {
   if (!raw) return null;
@@ -110,6 +111,7 @@ export function PluginCatalogRail({
       {pkg.stats ? (
         <CatalogDetailFact label="Downloads">{compactCount(pkg.stats.downloads)}</CatalogDetailFact>
       ) : null}
+      <WorkflowPublicationFact version={release?.version} publication={release?.publication} />
       {categories.length ? (
         <CatalogDetailFact label="Categories">
           <span className="plugin-catalog-chips" aria-label="Categories">

@@ -37,6 +37,7 @@ import type { LlmAnalysis } from "./securityAuditModel";
 import { formatOpenClawPrompt } from "./skillDetailUtils";
 import { InstallCommandCard } from "./SkillInstallSurface";
 import { TemplatePersonality, TemplateReleaseInventory } from "./TemplateReleaseInventory";
+import { WorkflowPublicationFact } from "./WorkflowPublicationFact";
 import "./template-catalog-detail.css";
 import "./template-detail.css";
 
@@ -248,6 +249,10 @@ export function TemplateDetailPage({
                   {formatCompactStat(pkg.stats.downloads)}
                 </CatalogDetailFact>
               )}
+              <WorkflowPublicationFact
+                version={pkg.latestVersion}
+                publication={pkg.latestVersionPublication}
+              />
               {categories.length > 0 && (
                 <CatalogDetailFact label="Categories">
                   {categories.map((category) => (
