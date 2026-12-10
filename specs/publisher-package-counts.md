@@ -44,8 +44,8 @@ Topic filters apply to loaded profile rows, not a complete catalog. Keep Load mo
 
 ## Membership-only UI reads
 
-The dashboard, Add page, skill publishing, skill detail, skill security audit, and publisher profile request `publishers.listMine` with `includePublishedItems: false`. They need publisher identity, membership roles, and counters, not the published inventory. Their existing authentication guards and owner-selection rules stay unchanged.
+The dashboard, Add page, skill and plugin publishing, skill detail, skill security audit, and publisher profile request `publishers.listMine` with `includePublishedItems: false`. They need publisher identity, membership roles, and counters, not the published inventory. Their existing authentication guards and owner-selection rules stay unchanged.
 
 Complete stored counters let these summary reads avoid loading skill and package rows. Publishers with incomplete legacy counters still use the existing catalog fallback. The API default continues to include the full inventory for callers that need it.
 
-Plugin publishing has not adopted the summary option. The publisher profile's separate display-manifest query also remains an inventory read; neither is covered by this optimization.
+The profile's skill display manifest reads no packages, and no skill rows unless a source has a renderable manifest. A mixed-kind request stops at the first public, published package. A renderable manifest still needs the full public skill set: group entries can match by slug, name, or path, and every unclaimed skill belongs in Other skills. Do not cap either the source list or the skill list without a way to continue through all groups in order.

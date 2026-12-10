@@ -4267,7 +4267,7 @@ describe("publishers membership controls", () => {
     });
   });
 
-  it("returns GitHub-backed display manifest groups for publisher catalogs", async () => {
+  it("returns complete GitHub-backed skill groups without reading packages", async () => {
     const publisher = makeOrgPublisherIdentity("nvidia", "NVIDIA");
     const githubSource = {
       _id: "githubSkillSources:nvidia",
@@ -4280,7 +4280,7 @@ describe("publishers membership controls", () => {
           {
             title: "Agentic AI",
             description: "Agentic AI skills.",
-            skills: ["aiq-deploy", "missing-entry"],
+            skills: ["aiq-deploy", "missing-entry", "hidden"],
           },
           {
             title: "Vision AI",
@@ -4332,7 +4332,14 @@ describe("publishers membership controls", () => {
         stats: { downloads: 1, stars: 0, installsCurrent: 0, installsAllTime: 0 },
         updatedAt: 2,
       },
+      {
+        _id: "skills:hidden",
+        slug: "hidden",
+        githubSourceId: githubSource._id,
+        moderationStatus: "hidden",
+      },
     ];
+    let packages: Array<{ channel: string; stats: { versions: number } }> | undefined;
     const ctx = {
       db: {
         get: vi.fn(async (id: string) => (id === "publishers:nvidia" ? publisher : null)),
@@ -4345,10 +4352,18 @@ describe("publishers membership controls", () => {
               };
             }
             if (table === "skills" && indexName === "by_owner_publisher_active_updated") {
+              expect(fields).toEqual({
+                ownerPublisherId: publisher._id,
+                softDeletedAt: undefined,
+              });
               return indexedRows(skillRows);
             }
-            if (table === "packages" && indexName === "by_owner_publisher_active_updated") {
-              return indexedRows([]);
+            if (
+              packages &&
+              table === "packages" &&
+              indexName === "by_owner_publisher_active_updated"
+            ) {
+              return indexedRows(packages);
             }
             if (table === "githubSkillSources" && indexName === "by_owner_publisher") {
               return indexedRows([githubSource]);
@@ -4388,9 +4403,22 @@ describe("publishers membership controls", () => {
         },
       ],
     });
+
+    // The mixed request has the same display until a *public, published* package exists.
+    packages = [
+      { channel: "private", stats: { versions: 1 } },
+      { channel: "community", stats: { versions: 0 } },
+    ];
+    expect(await getPublishedDisplayManifestHandler(ctx as never, { handle: "nvidia" })).toEqual(
+      result,
+    );
+    packages.push({ channel: "community", stats: { versions: 1 } });
+    ctx.db.query.mockClear();
+    expect(await getPublishedDisplayManifestHandler(ctx as never, { handle: "nvidia" })).toBeNull();
+    expect(ctx.db.query).not.toHaveBeenCalledWith("skills");
   });
 
-  it("falls back to the normal catalog when no valid display manifest exists", async () => {
+  it("falls back without reading any catalog items when no renderable manifest exists", async () => {
     const publisher = makeOrgPublisherIdentity("nvidia", "NVIDIA");
     const ctx = {
       db: {
@@ -4402,26 +4430,6 @@ describe("publishers membership controls", () => {
               return {
                 unique: vi.fn(async () => (fields.handle === "nvidia" ? publisher : null)),
               };
-            }
-            if (table === "skills" && indexName === "by_owner_publisher_active_updated") {
-              return indexedRows([
-                {
-                  _id: "skills:aiq-deploy",
-                  ownerPublisherId: "publishers:nvidia",
-                  softDeletedAt: undefined,
-                  slug: "aiq-deploy",
-                  displayName: "AIQ Deploy",
-                  summary: "Deploy AgentIQ workflows.",
-                  icon: null,
-                  installKind: "github",
-                  githubSourceId: "githubSkillSources:nvidia",
-                  stats: { downloads: 10, stars: 2, installsCurrent: 1, installsAllTime: 3 },
-                  updatedAt: 8,
-                },
-              ]);
-            }
-            if (table === "packages" && indexName === "by_owner_publisher_active_updated") {
-              return indexedRows([]);
             }
             if (table === "githubSkillSources" && indexName === "by_owner_publisher") {
               return indexedRows([
