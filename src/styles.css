@@ -14542,6 +14542,27 @@ a.search-empty-action {
   margin-bottom: 28px;
 }
 
+.home-v2-listing-filter-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 16px;
+  margin-top: 6px;
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.home-v2-listing-filter-context a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .home-v2-listing-toolbar {
   display: flex;
   align-items: center;
@@ -15301,6 +15322,7 @@ a.search-empty-action {
 .home-v2-listing-empty-title {
   margin: 0;
   max-width: 28ch;
+  overflow-wrap: anywhere;
   font-size: 18px;
   font-weight: 650;
   letter-spacing: -0.02em;
