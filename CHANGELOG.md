@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Plugins: summarize a bundle plugin from its manifest description when `package.json` has none, instead of the first line of its README.
+
 ## 0.28.0 - 2026-12-09
 
 - Skill lookup: an unscoped slug with more than 25 stored rows stays ambiguous instead of resolving to the only skill in the oldest page. An owner-qualified lookup, including admin cleanup of a banned legacy owner, still returns that owner's row.
