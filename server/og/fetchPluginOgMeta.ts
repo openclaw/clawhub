@@ -1,18 +1,17 @@
 import { withOgFetchTimeout } from "./ogFetchTimeout";
+import { resolveRegistryIconUrl } from "./ogRequest";
 
 export type PluginOgMeta = {
   name: string | null;
   displayName: string | null;
   summary: string | null;
+  icon: string | null;
   owner: string | null;
   ownerImage: string | null;
   latestVersion: string | null;
   stats: {
     downloads: number;
   };
-  verification: {
-    scanStatus: string | null;
-  } | null;
 };
 
 export async function fetchPluginOgMeta(
@@ -32,9 +31,9 @@ export async function fetchPluginOgMeta(
           name?: string;
           displayName?: string;
           summary?: string | null;
+          icon?: string | null;
           latestVersion?: string | null;
           stats?: unknown;
-          verification?: { scanStatus?: string | null } | null;
         } | null;
         owner?: { handle?: string | null; image?: string | null } | null;
       };
@@ -45,15 +44,13 @@ export async function fetchPluginOgMeta(
       name: payload.package?.name ?? null,
       displayName: payload.package?.displayName ?? null,
       summary: payload.package?.summary ?? null,
+      icon: resolveRegistryIconUrl(payload.package?.icon, apiBase),
       owner: payload.owner?.handle ?? null,
       ownerImage: payload.owner?.image ?? null,
       latestVersion: payload.package?.latestVersion ?? null,
       stats: {
         downloads: readNumber(stats.downloads),
       },
-      verification: payload.package?.verification
-        ? { scanStatus: payload.package.verification.scanStatus ?? null }
-        : null,
     };
   } catch {
     return null;

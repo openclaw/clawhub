@@ -20,7 +20,7 @@ export function buildPluginOgSvg(params: PluginOgSvgParams) {
     avatarShape: "rounded",
     avatarFit: "contain",
     surfaceLabel: "Plugin",
-    eyebrow: params.ownerLabel,
+    eyebrow: "ClawHub",
     title: params.title,
     description: params.description,
     installCommand: params.installCommand,
