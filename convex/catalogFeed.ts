@@ -18,6 +18,7 @@ import {
   serializeExperimentalTemplateFeed,
   parseExperimentalTemplateFeed,
 } from "clawhub-schema";
+import { resolveStoredPluginCategories } from "clawhub-schema/pluginCategories";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
@@ -124,7 +125,12 @@ const catalogFeedEntryFields = {
   }),
 };
 const catalogFeedEntryValidator = v.union(
-  v.object({ type: v.literal("plugin"), ...catalogFeedEntryFields }),
+  v.object({
+    type: v.literal("plugin"),
+    ...catalogFeedEntryFields,
+    categories: v.optional(v.array(v.string())),
+    downloads: v.optional(v.number()),
+  }),
   v.object({ type: v.literal("skill"), ...catalogFeedEntryFields }),
 );
 const templateFeedEntryValidator = v.object({
@@ -229,6 +235,10 @@ async function buildEntry(
     } satisfies ExperimentalTemplateFeedEntry;
   }
 
+  // The count is read once per publication, so it is as old as the snapshot. Recording a
+  // download must never republish the feed. A row whose count the serializer would reject
+  // goes out without one instead of failing the whole publication.
+  const downloads = pkg.stats.downloads;
   return {
     type: "plugin",
     id,
@@ -239,6 +249,9 @@ async function buildEntry(
     state: "available",
     featured: Boolean(highlighted),
     ...(highlighted ? { featuredAt: highlighted.at } : {}),
+    // Same resolver as the list API's `categories`, so both surfaces agree.
+    categories: resolveStoredPluginCategories(pkg),
+    ...(Number.isSafeInteger(downloads) && downloads >= 0 ? { downloads } : {}),
     publisher: {
       id: publisherId,
       trust: "official",
