@@ -17,6 +17,7 @@ describe("fetchPluginOgMeta", () => {
           name: "@openclaw/codex",
           displayName: "Codex",
           summary: "OpenClaw Codex harness.",
+          icon: "/api/v1/skill-icons/abc123",
           latestVersion: "1.0.0",
           stats: { downloads: 99, installs: 1200 },
           verification: { scanStatus: "clean" },
@@ -36,5 +37,6 @@ describe("fetchPluginOgMeta", () => {
       },
     );
     expect(meta?.stats.downloads).toBe(99);
+    expect(meta?.icon).toBe("https://clawhub.ai/api/v1/skill-icons/abc123");
   });
 });
