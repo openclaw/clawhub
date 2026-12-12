@@ -9,7 +9,7 @@
         "@convex-dev/auth": "0.0.99",
         "@convex-dev/migrations": "0.3.9",
         "@convex-dev/rate-limiter": "0.4.3",
-        "@convex-dev/workpool": "0.5.1",
+        "@convex-dev/workpool": "0.4.15",
         "@fontsource-variable/instrument-sans": "5.3.1",
         "@fontsource/bricolage-grotesque": "5.3.1",
         "@fontsource/ibm-plex-mono": "5.3.2",
@@ -39,9 +39,9 @@
         "class-variance-authority": "0.7.1",
         "clawhub-schema": "workspace:0.0.2",
         "clsx": "2.1.1",
-        "convex": "1.51.1",
+        "convex": "1.49.0",
         "convex-helpers": "0.1.139",
-        "fflate": "0.8.4",
+        "fflate": "0.8.3",
         "franc-min": "6.2.0",
         "h3": "2.0.8",
         "ignore": "7.0.17",
@@ -124,7 +124,7 @@
         "arktype": "3.0.6",
         "commander": "15.1.0",
         "croner": "11.1.0",
-        "fflate": "0.8.4",
+        "fflate": "0.8.3",
         "ignore": "7.0.17",
         "json5": "2.2.3",
         "mime": "4.1.2",
@@ -151,7 +151,7 @@
         "@clack/prompts": "1.9.0",
         "arktype": "3.0.6",
         "commander": "15.1.0",
-        "fflate": "0.8.4",
+        "fflate": "0.8.3",
         "ignore": "7.0.17",
         "json5": "2.2.3",
         "mime": "4.1.2",
@@ -260,7 +260,7 @@
 
     "@convex-dev/rate-limiter": ["@convex-dev/rate-limiter@0.4.3", "", { "dependencies": { "@convex-dev/batch-worker": "0.3.5" }, "peerDependencies": { "convex": "^1.43.0", "react": "^18.2.0 || ^19.0.0" }, "optionalPeers": ["react"] }, "sha512-IXIEGbZBANC5B23pGmIui7p49kSiltNWyJ7wX7nFmkR396X/Oj9ebgScgxSJMAW7DkhpUtt1NAnQHhjB0v6a/A=="],
 
-    "@convex-dev/workpool": ["@convex-dev/workpool@0.5.1", "", { "dependencies": { "@convex-dev/batch-worker": "^0.3.6" }, "peerDependencies": { "convex": "^1.47.0", "convex-helpers": "^0.1.94" } }, "sha512-qpvLpBnbJBvxHWgcTrf39KLeaPgC5RiPO9JeNOpuTWjvxS2uZ0JFOtbZ7+75KqPYGkk0rLiVi15z1kA2ZPqi9g=="],
+    "@convex-dev/workpool": ["@convex-dev/workpool@0.4.15", "", { "dependencies": { "@convex-dev/batch-worker": "^0.3.6" }, "peerDependencies": { "convex": "^1.43.0", "convex-helpers": "^0.1.94" } }, "sha512-eweNWj3nHnUpwT40S5qwtA/d9LbuVMXlBP6GqM5tE4+eAOkzWbudiiCz9bi1bBpFSjtnbdRfQ+PoBG/STqgj8A=="],
 
     "@edge-runtime/primitives": ["@edge-runtime/primitives@6.0.0", "", {}, "sha512-FqoxaBT+prPBHBwE1WXS1ocnu/VLTQyZ6NMUBAdbP7N2hsFTTxMC/jMu2D/8GAlMQfxeuppcPuCUk/HO3fpIvA=="],
 
@@ -1126,7 +1126,7 @@
 
     "convert-source-map": ["convert-source-map@2.0.0", "", {}, "sha512-Kvp459HrV2FEJ1CAsi1Ku+MY3kasH19TFykTz2xWmMeq6bk2NU3XXvfJ+Q61m0xktWwt+1HSYf3JZsTms3aRJg=="],
 
-    "convex": ["convex@1.51.1", "", { "dependencies": { "esbuild": "0.27.0", "prettier": "^3.0.0", "ws": "8.21.0" }, "peerDependencies": { "@auth0/auth0-react": "^2.0.1", "@clerk/clerk-react": "^4.12.8 || ^5.0.0", "@clerk/react": "^6.4.3", "react": "^18.0.0 || ^19.0.0-0 || ^19.0.0" }, "optionalPeers": ["@auth0/auth0-react", "@clerk/clerk-react", "@clerk/react", "react"], "bin": { "convex": "bin/main.js" } }, "sha512-LAtNLHcSmLJrzIGi+NieEqeDrRv5APTeNFaNsp7PVY98LM4e5VDZer8JRoGe0mXCcg2oAVOUTsP4QjivKkOiow=="],
+    "convex": ["convex@1.49.0", "", { "dependencies": { "esbuild": "0.27.0", "prettier": "^3.0.0", "ws": "8.21.0" }, "peerDependencies": { "@auth0/auth0-react": "^2.0.1", "@clerk/clerk-react": "^4.12.8 || ^5.0.0", "@clerk/react": "^6.4.3", "react": "^18.0.0 || ^19.0.0-0 || ^19.0.0" }, "optionalPeers": ["@auth0/auth0-react", "@clerk/clerk-react", "@clerk/react", "react"], "bin": { "convex": "bin/main.js" } }, "sha512-mkr9oXF8/arkCI1kvYyGytWd62oVXNABh4uwLeI4UQVN6Zuudm4DlmSzNUJKF63djk6f/uUXC+6ffuVSkPLvzA=="],
 
     "convex-helpers": ["convex-helpers@0.1.139", "", { "peerDependencies": { "@standard-schema/spec": "^1.0.0", "convex": "^1.49.0", "hono": "^4.0.5", "prettier": "^3.0.0", "react": "^17.0.2 || ^18.0.0 || ^19.0.0", "typescript": "^5.5 || ^6.0.0 || ^7.0.0", "zod": "^3.25.0 || ^4.0.0" }, "optionalPeers": ["@standard-schema/spec", "hono", "prettier", "react", "typescript", "zod"], "bin": { "convex-helpers": "dist/bin.cjs" } }, "sha512-z+5nwqR5l8n8siCTFVC+Wii9RkPRHZJhePu+I0EsKrFeyqjgIr7yT+S/q9df5Bcyg6W1avEjfqtuR3Q+ygg2Jg=="],
 
@@ -1326,7 +1326,7 @@
 
     "fetchdts": ["fetchdts@0.2.0", "", {}, "sha512-PJb4ZTGT2/wK78RmVrxZITStWabhZlKBsL52VOgq+c7clEkdHdEB+0rtzrXCbZJqeYJj+IwNWYqB5/G6vouA6A=="],
 
-    "fflate": ["fflate@0.8.4", "", {}, "sha512-31zLjOeUJqsPvFbeH42HtJbWsD1yuoqmx8qkBr34rC7FbWbN8R8wdFydoXLcT2zM+LjOdXZxUQ6e7lcub5vuoQ=="],
+    "fflate": ["fflate@0.8.3", "", {}, "sha512-tbZNuJrLwGUp3zshBtdy4W+ORxZuIh8a5ilyIEQDC5rY1f3U20JMry0Ll3WBzU58EZKsEuJFXhb5gwv8CsPvgA=="],
 
     "franc-min": ["franc-min@6.2.0", "", { "dependencies": { "trigram-utils": "^2.0.0" } }, "sha512-1uDIEUSlUZgvJa2AKYR/dmJC66v/PvGQ9mWfI9nOr/kPpMFyvswK0gPXOwpYJYiYD008PpHLkGfG58SPjQJFxw=="],
 
