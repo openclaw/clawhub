@@ -506,6 +506,65 @@ function renderTemplate(
 }
 
 describe("Template detail composition and interactions", () => {
+  it.each(["maker/templates", "git+https://github.com/maker/templates.git"])(
+    "shows the source repository and preserves the GitHub issue chooser: %s",
+    (sourceRepo) => {
+      const detail = packageDetail();
+      detail.package!.verification = { tier: "source-linked", scope: "artifact-only", sourceRepo };
+      render(
+        <TemplateDetailPage detail={detail} contents={templateContents} fallbackOwner="maker" />,
+      );
+      const metadata = screen.getByRole("group", { name: "Template metadata" });
+      const repository = within(metadata).getByRole("link", { name: "maker/templates" });
+      const feedback = within(metadata).getByRole("link", { name: "GitHub Issues" });
+      expect(repository.getAttribute("href")).toBe("https://github.com/maker/templates");
+      expect(feedback.getAttribute("href")).toBe("https://github.com/maker/templates/issues");
+      for (const link of [repository, feedback]) {
+        expect(link.getAttribute("target")).toBe("_blank");
+        expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+        expect(link.hasAttribute("data-analytics-public-detail")).toBe(true);
+      }
+    },
+  );
+
+  it("links non-GitHub repositories without inventing a feedback destination", () => {
+    const detail = packageDetail();
+    detail.package!.verification = {
+      tier: "source-linked",
+      scope: "artifact-only",
+      sourceRepo: "https://gitlab.com/maker/templates",
+    };
+    render(
+      <TemplateDetailPage detail={detail} contents={templateContents} fallbackOwner="maker" />,
+    );
+    const metadata = screen.getByRole("group", { name: "Template metadata" });
+    expect(
+      within(metadata)
+        .getByRole("link", { name: "gitlab.com/maker/templates" })
+        .getAttribute("href"),
+    ).toBe("https://gitlab.com/maker/templates");
+    expect(within(metadata).queryByText("Feedback", { exact: true })).toBeNull();
+  });
+
+  it.each([undefined, "javascript:alert(1)", "https://user:password@github.com/maker/templates"])(
+    "omits repository and feedback rows for unavailable or unsafe metadata: %s",
+    (sourceRepo) => {
+      const detail = packageDetail();
+      if (sourceRepo)
+        detail.package!.verification = {
+          tier: "source-linked",
+          scope: "artifact-only",
+          sourceRepo,
+        };
+      render(
+        <TemplateDetailPage detail={detail} contents={templateContents} fallbackOwner="maker" />,
+      );
+      const metadata = screen.getByRole("group", { name: "Template metadata" });
+      expect(within(metadata).queryByText("Repository", { exact: true })).toBeNull();
+      expect(within(metadata).queryByText("Feedback", { exact: true })).toBeNull();
+    },
+  );
+
   beforeEach(() => {
     vi.resetAllMocks();
     mocks.fetchPackageVersion.mockResolvedValue(null);
