@@ -3,6 +3,7 @@ import {
   getTemplateCategoryLabel,
   resolveDeclaredTemplateCategory,
 } from "clawhub-schema/catalogMetadata";
+import { ArrowUpRight } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { hasOfficialBadge } from "../lib/badges";
 import { formatCompactStat } from "../lib/numberFormat";
@@ -13,6 +14,7 @@ import {
   getPackageDownloadPath,
   type PackageDetailResponse,
 } from "../lib/packageApi";
+import { getRepositoryLinks } from "../lib/repositoryLinks";
 import {
   parseTemplateDocument,
   templateWorkspaceContents,
@@ -57,6 +59,7 @@ export function TemplateDetailPage({
   pendingNotice?: ReactNode;
 }) {
   const pkg = detail.package!;
+  const repository = getRepositoryLinks(pkg.verification?.sourceRepo);
   const [documentResult, setDocumentResult] = useState<{
     contents: string | null;
     failed?: boolean;
@@ -253,6 +256,34 @@ export function TemplateDetailPage({
                 version={pkg.latestVersion}
                 publication={pkg.latestVersionPublication}
               />
+              {repository && (
+                <CatalogDetailFact label="Repository" wide>
+                  <a
+                    className="inline-flex max-w-full items-center gap-1 hover:underline"
+                    href={repository.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-analytics-public-detail=""
+                  >
+                    <span className="min-w-0 break-all">{repository.label}</span>
+                    <ArrowUpRight className="shrink-0" size={12} aria-hidden="true" />
+                  </a>
+                </CatalogDetailFact>
+              )}
+              {repository?.issuesHref && (
+                <CatalogDetailFact label="Feedback" wide>
+                  <a
+                    className="inline-flex max-w-full items-center gap-1 hover:underline"
+                    href={repository.issuesHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-analytics-public-detail=""
+                  >
+                    GitHub Issues
+                    <ArrowUpRight className="shrink-0" size={12} aria-hidden="true" />
+                  </a>
+                </CatalogDetailFact>
+              )}
               {categories.length > 0 && (
                 <CatalogDetailFact label="Categories">
                   {categories.map((category) => (

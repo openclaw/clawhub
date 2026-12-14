@@ -94,6 +94,18 @@ The Personality card renders `SOUL.md` as Markdown on first paint. If the docume
 overflows the preview, “Show more” reveals the rest of the same document; “Show
 less” restores the height limit without flattening its headings, lists, or links.
 
+## Source repository and feedback
+
+Template detail metadata exposes `verification.sourceRepo` as a Repository link when it
+normalizes to an HTTP(S) URL without embedded credentials. GitHub `owner/repo` shorthand
+and `git+https` source URLs follow the plugin detail convention. Repository query
+parameters and fragments are not forwarded. Missing or invalid source metadata adds no rows.
+
+For a recognized GitHub repository, a separate Feedback link opens its issue list.
+Use `/issues`, not a prefilled `/issues/new` URL, so the publisher’s issue chooser and
+configured issue forms remain in control. Do not infer GitHub feedback URLs for other
+hosts, or include template contents, visitor data, or private context in feedback links.
+
 ## Website catalog
 
 The desktop header, mobile menu, and Browse footer link to `/templates` alongside Skills and Plugins. It uses
