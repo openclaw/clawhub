@@ -8529,6 +8529,7 @@ async function publishPackageImpl(
     summarizePackageForSearch({
       packageName: name,
       packageJson,
+      bundleManifest,
       readmeText: readmeEntry?.text ?? null,
     });
   let categories: string[];
