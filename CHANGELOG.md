@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Refresh ArkType validation and the HTTP server dependencies for response cleanup and conditional request fixes. Thanks @dependabot.
+
 - Dependency security: update the HTML parser used to render plain-text emails.
 
 - Update the CLI archive reader to pick up upstream ZIP decoding fixes.
