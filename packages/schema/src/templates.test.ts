@@ -488,6 +488,44 @@ describe("Template manifest contract", () => {
     expect(result.ok).toBe(false);
   });
 
+  it.each([
+    "0-60/7 * * * *",
+    "1,0-60/7 * * * *",
+    "0 1-24/2 * * *",
+    "0 0 1-32/7 * *",
+    "0 0 1 JAN-13/5 *",
+    "0 0 * * MON-8/3",
+    "0 0 8-14 * +MON-8/3#2",
+  ])("preserves a stepped range whose runs stay in bounds (%s)", (cron) => {
+    const result = validateTemplateManifest({
+      ...fixture,
+      automations: [{ ...fixture.automations[0], schedule: { cron, timezone: "UTC" } }],
+    });
+
+    expect(result).toMatchObject({ ok: true, manifest: { automations: [{ schedule: { cron } }] } });
+  });
+
+  it.each([
+    "0-60/5 * * * *",
+    "0-60/0 * * * *",
+    "60-70/7 * * * *",
+    "0 0 1 JAN-13/3 *",
+    "0 0 * * MON-8/7",
+    "0 0 1 * +MON-8/3#2",
+  ])("rejects an invalid stepped range (%s)", (cron) => {
+    const result = validateTemplateManifest({
+      ...fixture,
+      automations: [{ ...fixture.automations[0], schedule: { cron, timezone: "UTC" } }],
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      issues: expect.arrayContaining([
+        expect.objectContaining({ code: "template_v1_invalid_cron_schedule" }),
+      ]),
+    });
+  });
+
   it("rejects invalid cron schedules and empty stdio commands", () => {
     const result = validateTemplateManifest({
       ...fixture,

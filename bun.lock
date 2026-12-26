@@ -125,7 +125,7 @@
         "@openclaw/plugin-inspector": "0.5.3",
         "arktype": "3.0.10",
         "commander": "15.1.0",
-        "croner": "11.1.0",
+        "croner": "11.2.0",
         "fflate": "0.8.4",
         "ignore": "7.0.18",
         "json5": "2.2.3",
@@ -175,7 +175,7 @@
       "version": "0.0.2",
       "dependencies": {
         "arktype": "3.0.10",
-        "croner": "11.1.0",
+        "croner": "11.2.0",
         "json5": "2.2.3",
         "unicode-case-folding": "2.1.0",
         "yaml": "2.9.1",
@@ -1170,7 +1170,7 @@
 
     "cose-base": ["cose-base@1.0.3", "", { "dependencies": { "layout-base": "^1.0.0" } }, "sha512-s9whTXInMSgAp/NVXVNuVxVKzGH2qck3aQlVHxDCdAEPgtMKwc4Wq6/QKhgdEdgbLSi9rBTAcPoRa6JpiG4ksg=="],
 
-    "croner": ["croner@11.1.0", "", {}, "sha512-M22AqGQpnUb35pzV2lu0VNH4M0DzUrcqzkI71K8u6OtbVmkIWH4Jkb+2jwqi1kAooaNezm5AbErJizspj6k4qw=="],
+    "croner": ["croner@11.2.0", "", {}, "sha512-+Aq6/3KuXdJLKVS7sjykUMyqgfIOogCJwcaqhB/6QU/toTrOnEWNhr5EPblhms5Wx+rlOr63N9m7al6lQR0NrQ=="],
 
     "cross-spawn": ["cross-spawn@7.1.2", "", { "dependencies": { "path-key": "^3.1.0", "shebang-command": "^2.0.0", "which": "^2.0.1" } }, "sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg=="],
 
