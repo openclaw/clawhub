@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Update the search-report Workpool so failed completion callbacks release their queue slot.
+
 - Dependency security: update the HTML parser used to render plain-text emails.
 
 - Update the CLI archive reader to pick up upstream ZIP decoding fixes.
