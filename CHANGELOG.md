@@ -4,9 +4,13 @@
 
 - Update the search-report Workpool so failed completion callbacks release their queue slot.
 
+- Dependency security: update the HTML parser used to render plain-text emails.
+
 - Update the CLI archive reader to pick up upstream ZIP decoding fixes.
 
 - Dependency security: refresh the ES Toolkit version used by Mermaid.
+
+- Update the Convex runtime, helpers, and rate limiter while preserving queued work and quota state.
 
 - Refresh validation, upload filtering, email delivery, icon, and animation dependencies.
 

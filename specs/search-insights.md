@@ -183,11 +183,13 @@ times. Large queues can briefly delay new work during conversion. The upgrade
 regression verifies that a queued report stays visible, completes, and is
 reused, while the existing quota window stays consumed.
 
-For deployments still running a version earlier than 0.4.15, first deploy
-0.4.15 and complete the upstream `migrations:backfillPendingStartIds` migration
-on `searchReports` under a reviewed migration plan. That backfill adds queue
-pointers to work enqueued before 0.4.15. See the
-[Workpool 0.5 upgrade notes](https://github.com/convex/workpool/blob/v0.5.1/CHANGELOG.md#050).
+Before upgrading `searchReports` to 0.5, verify that the
+`migrations:backfillPendingStartIds` migration completed for work enqueued
+before 0.4.15, or verify that no such jobs remain queued. A deployment on
+0.4.16 can still have jobs from before 0.4.15. If the backfill is required,
+run it on the compatible 0.4 release under a reviewed migration plan.
+Deploy 0.4.15 first if the deployment is still on an older release. See the
+[Workpool upgrade notes](https://github.com/convex/workpool/blob/v0.5.1/CHANGELOG.md#0415).
 
 Once conversion starts, keep Workpool 0.5 and its queue schema in any backend
 recovery deployment. Older components cannot read the converted timestamps
