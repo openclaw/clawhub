@@ -489,6 +489,59 @@ function pushNonEmptyArray(
   }
 }
 
+const CRON_FIELD_BOUNDS: readonly {
+  min: number;
+  max: number;
+  names?: readonly string[];
+}[] = [
+  { min: 0, max: 59 },
+  { min: 0, max: 23 },
+  { min: 1, max: 31 },
+  {
+    min: 1,
+    max: 12,
+    names: ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"],
+  },
+  { min: 0, max: 7, names: ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"] },
+];
+
+function normalizeTemplateCronForValidation(fields: readonly string[]): string {
+  return fields
+    .map((field, index) => {
+      const { min, max, names } = CRON_FIELD_BOUNDS[index];
+      return field
+        .split(",")
+        .map((part) => {
+          const match = /^(\+?)(\d+|[a-z]{3})-(\d+)\/(\d+)(#[^,]+|L)?$/i.exec(part);
+          if (!match) return part;
+
+          const [, prefix, startText, endText, stepText, suffix = ""] = match;
+          const end = Number(endText);
+          const step = Number(stepText);
+          if (
+            !Number.isSafeInteger(end) ||
+            !Number.isSafeInteger(step) ||
+            end <= max ||
+            step === 0
+          ) {
+            return part;
+          }
+
+          const start = /^\d+$/.test(startText)
+            ? Number(startText)
+            : (names?.indexOf(startText.toUpperCase()) ?? -1) + min;
+          if (start < min || start > max) return part;
+
+          // Older Croner accepted out-of-range endpoints that the step never reached.
+          // Validate the equivalent range while retaining the original manifest text.
+          const last = start + Math.floor((end - start) / step) * step;
+          return last <= max ? prefix + startText + "-" + max + "/" + stepText + suffix : part;
+        })
+        .join(",");
+    })
+    .join(" ");
+}
+
 export function validateTemplateManifest(
   value: unknown,
 ):
@@ -864,8 +917,9 @@ export function validateTemplateManifest(
     pushNonEmpty(issues, `$.automations.${index}.schedule.timezone`, job.schedule.timezone);
     pushNonEmpty(issues, `$.automations.${index}.message`, job.message);
     try {
-      if (job.schedule.cron.trim().split(/\s+/).length !== 5) throw new Error("fields");
-      const cron = new Cron(job.schedule.cron.trim(), {
+      const fields = job.schedule.cron.trim().split(/\s+/);
+      if (fields.length !== CRON_FIELD_BOUNDS.length) throw new Error("fields");
+      const cron = new Cron(normalizeTemplateCronForValidation(fields), {
         timezone: job.schedule.timezone.trim(),
         catch: false,
         paused: true,

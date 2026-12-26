@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Update Croner while preserving existing Template schedules whose stepped runs stay within the field's valid range. Thanks @dependabot.
+
 - Dependency security: update the HTML parser used to render plain-text emails.
 
 - Update the CLI archive reader to pick up upstream ZIP decoding fixes.
