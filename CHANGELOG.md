@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Update Playwright to 1.66.1 and align async return paths with the stricter type-aware linter.
+
 - Dependency security: update the HTML parser used to render plain-text emails.
 
 - Update the CLI archive reader to pick up upstream ZIP decoding fixes.
