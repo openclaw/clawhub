@@ -359,6 +359,10 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
   03:00 `America/Los_Angeles`. Canonical Trending still admits skills.sh rows
   only from a completed Trending run younger than 50 hours. Without another
   successful sync, those rows age out before the following Sunday.
+- Verified activation applies that same freshness rule at snapshot generation.
+  An expired Trending import yields a native-only Trending snapshot while
+  independently eligible external catalog listings can become public. The
+  activation still verifies both completed imports and the full catalog.
 - Scheduled and default manual runs use `refresh`. They require the public gate
   to be open at the start and recheck it before requesting verified publication.
   A manually selected `import-only` run requires a closed gate and disabled scan
