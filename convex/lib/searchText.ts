@@ -6,6 +6,9 @@ const CJK_RE = /[\u4e00-\u9fff\u3400-\u4dbf\u3041-\u3096\u30a1-\u30fa\u30fc\u300
 // than standing on their own, so the per-character fallback must not emit them alone.
 const CJK_EXTENDER_RE = /[\u30fc\u3005]/;
 
+// Keep Cyrillic names searchable in both the fast path and mixed CJK input.
+const WORD_RE = /[a-z0-9\p{Script=Cyrillic}]+/gu;
+
 const hasSegmenter = typeof Intl !== "undefined" && "Segmenter" in Intl;
 
 type CJKLanguage = "zh" | "ja" | "ko";
@@ -87,9 +90,9 @@ function segmentCJK(text: string): string[] {
 }
 
 /**
- * Tokenize text for search, supporting both English and CJK languages
+ * Tokenize English, Cyrillic and CJK text for search
  *
- * For English: uses word boundaries (whitespace, punctuation)
+ * For English and Cyrillic: uses word boundaries (whitespace, punctuation)
  * For CJK: uses Intl.Segmenter for proper word segmentation
  */
 export function tokenize(value: string): string[] {
@@ -98,7 +101,7 @@ export function tokenize(value: string): string[] {
   const normalized = normalize(value);
 
   if (!CJK_RE.test(normalized)) {
-    return normalized.match(/[a-z0-9]+/g) ?? [];
+    return normalized.match(WORD_RE) ?? [];
   }
 
   const tokens: string[] = [];
@@ -114,8 +117,8 @@ export function tokenize(value: string): string[] {
       const cjkTokens = segmentCJK(part);
       tokens.push(...cjkTokens);
     } else {
-      const asciiTokens = part.match(/[a-z0-9]+/g) ?? [];
-      tokens.push(...asciiTokens);
+      const wordTokens = part.match(WORD_RE) ?? [];
+      tokens.push(...wordTokens);
     }
   }
 

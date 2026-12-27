@@ -22,6 +22,20 @@ async function withSegmenter(
 }
 
 describe("searchText", () => {
+  it("keeps Cyrillic queries and matches localized display names", () => {
+    expect(tokenize("ТЕМНОТЕКА")).toEqual(["темнотека"]);
+    expect(tokenize("Ёж, Київ / MCP-2")).toEqual(["ёж", "київ", "mcp", "2"]);
+    expect(matchesExactTokens(tokenize("темнот"), ["temnoteka", "Темнотека"])).toBe(true);
+    expect(matchesExactTokens(tokenize("другое"), ["temnoteka", "Темнотека"])).toBe(false);
+  });
+
+  it("preserves Cyrillic next to CJK text and still requires every query token", () => {
+    expect(tokenize("猫Игры")).toEqual(["猫", "игры"]);
+    expect(matchesExactTokens(tokenize("猫 Игры"), ["猫", "Игры"])).toBe(true);
+    expect(matchesExactTokens(tokenize("猫 Игры"), ["猫"])).toBe(false);
+    expect(tokenize("!? — /")).toEqual([]);
+  });
+
   it("tokenize lowercases and splits on punctuation", () => {
     expect(tokenize("Minimax Usage /minimax-usage")).toEqual([
       "minimax",
