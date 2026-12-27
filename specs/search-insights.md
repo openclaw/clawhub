@@ -178,12 +178,25 @@ search workers and ranking remain shared; report generation does not implement a
 second search algorithm, reduce the 100-query recommendation cohort, or extend the
 generic HTTP deadline.
 
-Workpool 0.4.15 accepts existing queued work without a migration and records an
-optional `pendingStartId` on work documents as they are enqueued or started. Once
-these fields are stored, the previous component schema cannot accept them: do not
-roll back to 0.4.14. The upstream `backfillPendingStartIds` migration is a prerequisite
-for a future 0.5 upgrade, not for 0.4.15; any production backfill requires a separate
-reviewed migration plan. See the [upstream upgrade notes](https://github.com/convex/workpool/blob/v0.4.15/CHANGELOG.md).
+Workpool 0.5.1 converts the 0.4.16 queue in place and preserves scheduled start
+times. Large queues can briefly delay new work during conversion. The upgrade
+regression verifies that a queued report stays visible, completes, and is
+reused, while the existing quota window stays consumed.
+
+Before upgrading `searchReports` to 0.5, verify that the
+`migrations:backfillPendingStartIds` migration completed for work enqueued
+before 0.4.15, or verify that no such jobs remain queued. A deployment on
+0.4.16 can still have jobs from before 0.4.15. If the backfill is required,
+run it on the compatible 0.4 release under a reviewed migration plan.
+Deploy 0.4.15 first if the deployment is still on an older release. See the
+[Workpool upgrade notes](https://github.com/convex/workpool/blob/v0.5.1/CHANGELOG.md#0415).
+
+Once conversion starts, keep Workpool 0.5 and its queue schema in any backend
+recovery deployment. Older components cannot read the converted timestamps
+and queue fields safely. If application changes need to be reverted, deploy
+the application fix with the upgraded Workpool pin and verify that existing
+report IDs progress to completion. Recover existing jobs by their IDs and
+status before deciding whether to enqueue replacement work.
 
 - Staff `POST /api/v1/search-insights/reports` returns a small status envelope and
   generation handle promptly, including when it reuses an already ready generation.
