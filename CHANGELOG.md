@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Update Croner while preserving existing Template schedules whose stepped runs stay within the field's valid range. Thanks @dependabot.
+
 - Refresh ArkType validation and the HTTP server dependencies for response cleanup and conditional request fixes. Thanks @dependabot.
 
 - Dependency security: update the HTML parser used to render plain-text emails.
