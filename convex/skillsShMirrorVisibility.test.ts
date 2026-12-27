@@ -3,8 +3,9 @@
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeSkillsShMirrorScan } from "../src/__tests__/helpers/skillsShDigest";
-import { internal } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
+import { SKILLS_SH_TRENDING_RUN_MAX_AGE_MS } from "./lib/canonicalTrending";
 import { getCompletedRolling24HourWindow } from "./lib/skillHourlyStats";
 import { getSkillsShMirrorGithubVersion } from "./lib/skillsShMirrorCooldown";
 import schema from "./schema";
@@ -672,9 +673,13 @@ describe("skills.sh mirror visibility operations", () => {
     expect(activatedRuns.leaderboard?.activatedTrendingRunId).toBe(trendingRunId);
   });
 
-  it("keeps the public gate closed when activation has to build the native pool", async () => {
+  it.each([
+    { label: "fresh", ageMs: 1_000, selected: 1 },
+    { label: "expired", ageMs: SKILLS_SH_TRENDING_RUN_MAX_AGE_MS, selected: 0 },
+  ])("requires a prepared native pool for $label Trending", async ({ ageMs, selected }) => {
     const t = convexTest(schema, modules);
     const now = Date.now();
+    const completedAt = now - ageMs;
     const window = getCompletedRolling24HourWindow(now);
     await t.run(async (ctx) => {
       const leaderboardRunId = await ctx.db.insert(
@@ -683,8 +688,8 @@ describe("skills.sh mirror visibility operations", () => {
           sourceView: "leaderboard",
           sourceTotal: 1,
           counts: mirrorRunCounts({ observed: 1, inserted: 1, detailsInserted: 1 }),
-          startedAt: now - 4_000,
-          completedAt: now - 3_000,
+          startedAt: completedAt - 3_000,
+          completedAt: completedAt - 2_000,
         }),
       );
       const trendingRunId = await ctx.db.insert(
@@ -693,8 +698,8 @@ describe("skills.sh mirror visibility operations", () => {
           sourceView: "trending",
           sourceTotal: 1,
           counts: mirrorRunCounts({ observed: 1, trendingJoined: 1 }),
-          startedAt: now - 2_000,
-          completedAt: now - 1_000,
+          startedAt: completedAt - 1_000,
+          completedAt,
         }),
       );
       await ctx.db.insert(
@@ -704,7 +709,7 @@ describe("skills.sh mirror visibility operations", () => {
           trendingObservedRunId: trendingRunId,
           trendingRank: 1,
           trendingLifetimeInstalls: 10,
-          trendingObservedAt: now - 1_000,
+          trendingObservedAt: completedAt,
         }),
       );
       await ctx.db.insert(
@@ -712,7 +717,7 @@ describe("skills.sh mirror visibility operations", () => {
         mirrorControl({
           latestCompletedLeaderboardRunId: leaderboardRunId,
           reason: "CLAW-603 activation fallback test",
-          updatedAt: now - 3_000,
+          updatedAt: completedAt - 2_000,
         }),
       );
       await ctx.db.insert("skillHourlyStatStates", {
@@ -762,11 +767,26 @@ describe("skills.sh mirror visibility operations", () => {
       }),
     ).resolves.toMatchObject({
       activated: true,
+      corpus: {
+        eligiblePublished: 1,
+        activationRunTrendingEligible: 1,
+        activationRunTrendingSelected: selected,
+      },
       trendingSnapshot: {
-        sourceCounts: { skillsShTrending: 1 },
+        sourceCounts: { skillsShTrending: selected },
         nativePool: { reused: true },
       },
     });
+    await expect(
+      t.query(api.skillsShMirrorPublic.getByRoute, {
+        owner: "patrick",
+        repo: "skills",
+        slug: "demo",
+      }),
+    ).resolves.toMatchObject({ kind: "external" });
+    await expect(
+      t.query(internal.canonicalTrending.getPageInternal, { cursor: null, limit: 20 }),
+    ).resolves.toMatchObject({ status: "ok", page: { totalItems: selected } });
   });
 
   it("reclaims an abandoned activation lock after its bounded lease", async () => {
