@@ -208,6 +208,32 @@ describe("public Template inventory HTTP view", () => {
       expect((await t.fetch(compat)).status).toBe(404);
     },
   );
+  it("drops the optional repository link instead of an inventory that only fits without it", async () => {
+    const { t, latest } = await fixture();
+    const strict = view + "&version=2.0.0";
+    const website = view + "&inventoryFallback=website";
+    const unlinked = await (await t.fetch(view)).text();
+    const prefix = "https://git.example.com/";
+    // The URL that makes the linked response exactly `bytes` long.
+    const urlFor = (bytes: number) => {
+      const size = bytes - new TextEncoder().encode(unlinked + ',"repositoryUrl":""').length;
+      return prefix + "a".repeat(size - prefix.length);
+    };
+    const declare = (sourceRepo: string) =>
+      t.run((ctx) => ctx.db.patch(latest.release, { sourceRepo }));
+    const atCap = urlFor(512 * 1024);
+    await declare(atCap);
+    expect(await (await t.fetch(view)).json()).toEqual({
+      ...JSON.parse(unlinked),
+      repositoryUrl: atCap,
+    });
+    await declare(urlFor(512 * 1024 + 1));
+    for (const url of [view, strict, website]) {
+      const response = await t.fetch(url);
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe(unlinked);
+    }
+  });
   it("serves identical display metadata without touching the blob after a pinned backfill, but rechecks access and binding", async () => {
     const { t, pkg, latest, owner } = await fixture();
     const before = await (await t.fetch(view)).json();

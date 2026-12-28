@@ -1163,7 +1163,8 @@ Notes:
   return a top-level `repositoryUrl`: the publisher-declared source repository of
   the selected published release, as an HTTP(S) URL without credentials, query or
   fragment. It is omitted when no safe value exists or the release is private,
-  blocked or unpublished.
+  blocked or unpublished, and by the inventory view when it would push an
+  otherwise fitting response over that view's 512 KiB limit.
 - Eligible community and official Templates are discoverable with `family=template`;
   their current publisher must be active and match the package scope. The separate
   Official feed has the narrower publisher policy described below.
