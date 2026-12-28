@@ -439,12 +439,12 @@ export const restoreSkillsShNativeReferenceInternal = internalMutation({
       digest.securityHold !== undefined ||
       getSkillsShSecurityHold(digest) ||
       digest.claimStatus !== undefined ||
-      digest.githubCommit !== undefined ||
+      digest.githubCommit ||
       digest.githubTreeSha !== undefined ||
       digest.scan !== undefined ||
       digest.publicVisible ||
       digest.installable ||
-      (digest.githubPath !== undefined && digest.githubPath !== args.path)
+      (digest.githubPath && digest.githubPath !== args.path)
     ) {
       throw new ConvexError("Mirror source or reference state changed");
     }

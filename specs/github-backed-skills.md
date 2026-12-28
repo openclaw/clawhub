@@ -133,7 +133,8 @@ independently verified native reference through
 matches the stored upstream Markdown to a unique GitHub folder. The mutation
 requires paused ingestion, the exact mirror identity and source hash, and a
 current public native target with the expected skill ID, commit, and folder
-hash. It defaults to a dry run, writes an audit record on change, and leaves
+hash. Empty path and commit strings from earlier imports count as missing.
+It defaults to a dry run, writes an audit record on change, and leaves
 the external record unpinned and ineligible for publication. The operation is
 retained for bounded repairs of older records.
 

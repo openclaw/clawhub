@@ -1306,15 +1306,15 @@ describe("skills.sh mirror scan admission", () => {
     );
   });
 
-  it("restores only the native reference for an unpinned mirror with a verified native target", async () => {
+  it.each([undefined, ""])("restores a legacy native reference (%s)", async (emptyLocator) => {
     const f = await setup();
     const hash = "d".repeat(64);
     const nativeSkillId = await seedCleanNativeAlias(f, "restored-native", hash);
     const digest = (await f.getDigest())!;
     await f.t.run((ctx) =>
       ctx.db.patch(f.digest, {
-        githubPath: undefined,
-        githubCommit: undefined,
+        githubPath: emptyLocator,
+        githubCommit: emptyLocator,
         githubTreeSha: undefined,
         versionGithubIdentity: undefined,
         versionCooldownSatisfiedAt: undefined,
@@ -1365,6 +1365,13 @@ describe("skills.sh mirror scan admission", () => {
     await f.t.run((ctx) => ctx.db.patch(f.digest, { active: false, tombstonedAt: 10 }));
     await expect(f.t.mutation(restore, args)).rejects.toThrow("source or reference state changed");
     await f.t.run((ctx) => ctx.db.patch(f.digest, { active: true, tombstonedAt: undefined }));
+    await f.t.run((ctx) => ctx.db.patch(f.digest, { githubPath: "other/html" }));
+    await expect(f.t.mutation(restore, args)).rejects.toThrow("source or reference state changed");
+    await f.t.run((ctx) =>
+      ctx.db.patch(f.digest, { githubPath: emptyLocator, githubCommit: commit }),
+    );
+    await expect(f.t.mutation(restore, args)).rejects.toThrow("source or reference state changed");
+    await f.t.run((ctx) => ctx.db.patch(f.digest, { githubCommit: emptyLocator }));
     await expect(f.t.mutation(restore, args)).resolves.toMatchObject({
       dryRun: true,
       changed: true,
@@ -1384,7 +1391,7 @@ describe("skills.sh mirror scan admission", () => {
       publicVisible: false,
       installable: false,
     });
-    expect(repaired.githubCommit).toBeUndefined();
+    expect(repaired.githubCommit).toBe(emptyLocator);
     expect(repaired.scan).toBeUndefined();
     expect(buildUnclaimedSkillsShInstallResolution(repaired)).toBeNull();
     await expect(f.t.mutation(restore, { ...args, dryRun: false })).resolves.toMatchObject({
