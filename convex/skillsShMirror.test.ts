@@ -8,6 +8,7 @@ import { makeSkillsShMirrorScan } from "../src/__tests__/helpers/skillsShDigest"
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { getSkillsShMirrorGithubVersion } from "./lib/skillsShMirrorCooldown";
+import { getSkillsShMirrorScanTarget } from "./lib/skillsShMirrorPublic";
 import { skillsShMirrorPublicationFlags } from "./lib/skillsShPublicVisibility";
 import schema from "./schema";
 
@@ -2159,6 +2160,37 @@ describe("skills.sh mirror version cooldown", () => {
     expect(Math.abs(observedAt - at) < 1_000 || row === null).toBe(true);
     return { reconciled, observedAt };
   }
+
+  it("keeps the native reference path when the same source loses its GitHub locator", async () => {
+    startClock();
+    useProductionEnvironment();
+    const t = convexTest(schema, modules);
+    await configureProduction(t);
+    const original = { ...exactGithubRow, githubTreeSha: "3".repeat(40) };
+    await sync(t, FIRST_SYNC, original);
+    await recordCleanScan(t);
+    await sync(t, FIRST_SYNC + 60_000, githubRow);
+    await sync(t, FIRST_SYNC + 120_000, { ...githubRow, githubPath: " " });
+    const retained = (await stored(t)).digest!;
+    expect(retained.githubPath).toBe(original.githubPath);
+    expect(retained.githubCommit).toBeUndefined();
+    expect(retained.githubTreeSha).toBeUndefined();
+    expect(retained.scan).toBeUndefined();
+    expect(getSkillsShMirrorScanTarget(retained)).toBeNull();
+    expect(retained).toMatchObject({ publicVisible: false, installable: false });
+
+    await sync(t, FIRST_SYNC + 180_000, { ...githubRow, githubCommit: "4".repeat(40) });
+    expect((await stored(t)).digest?.githubPath).toBeUndefined();
+    await sync(t, FIRST_SYNC + 240_000, original);
+    await sync(t, FIRST_SYNC + 300_000, { ...githubRow, sourceContentHash: "5".repeat(64) });
+    expect((await stored(t)).digest?.githubPath).toBeUndefined();
+    await sync(t, FIRST_SYNC + 360_000, original);
+    await sync(t, FIRST_SYNC + 420_000, {
+      ...githubRow,
+      canonicalRepoUrl: "https://github.com/other/skills",
+    });
+    expect((await stored(t)).digest?.githubPath).toBeUndefined();
+  });
 
   it("can publish after the scan on first observation outside production", async () => {
     startClock();

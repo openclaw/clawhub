@@ -249,6 +249,60 @@ async function pausePublication(f: Awaited<ReturnType<typeof setup>>) {
   });
 }
 
+async function seedCleanNativeAlias(
+  f: Awaited<ReturnType<typeof setup>>,
+  slug: string,
+  hash: string,
+) {
+  const source = await f.t.mutation(internal.devSeed.seedGitHubBackedSkillSourceMutation, {
+    repo: "patrick-erichsen/skills",
+    defaultBranch: "main",
+    ownerUserId: f.admin,
+    skills: [
+      {
+        slug: slug,
+        displayName: slug,
+        githubPath: "skills/html",
+        githubCurrentCommit: commit,
+        githubCurrentContentHash: hash,
+        githubScanStatus: "clean",
+      },
+    ],
+  });
+  return await f.t.run(async (ctx) => {
+    const skill = await ctx.db
+      .query("skills")
+      .withIndex("by_slug", (q) => q.eq("slug", slug))
+      .unique();
+    if (!skill) throw new Error("Missing native skill");
+    const requestId = await ctx.db.insert("skillScanRequests", {
+      actorUserId: f.admin,
+      sourceKind: "upload",
+      status: "succeeded",
+      update: false,
+      writtenBack: true,
+      sha256hash: hash,
+      files: [],
+      expiresAt: 100000,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    await ctx.db.insert("githubSkillScans", {
+      skillId: skill._id,
+      githubSourceId: source.sourceId,
+      contentHash: hash,
+      commit,
+      path: "skills/html",
+      status: "clean",
+      skillScanRequestId: requestId,
+      completedAt: 1,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    return skill._id;
+  });
+}
+
 describe("skills.sh mirror scan admission", () => {
   it("applies native repository holds to pre-upgrade discovery digests", async () => {
     const t = convexTest(schema, modules);
@@ -1252,59 +1306,104 @@ describe("skills.sh mirror scan admission", () => {
     );
   });
 
+  it("restores only the native reference for an unpinned mirror with a verified native target", async () => {
+    const f = await setup();
+    const hash = "d".repeat(64);
+    const nativeSkillId = await seedCleanNativeAlias(f, "restored-native", hash);
+    const digest = (await f.getDigest())!;
+    await f.t.run((ctx) =>
+      ctx.db.patch(f.digest, {
+        githubPath: undefined,
+        githubCommit: undefined,
+        githubTreeSha: undefined,
+        versionGithubIdentity: undefined,
+        versionCooldownSatisfiedAt: undefined,
+        publicVisible: false,
+        installable: false,
+      }),
+    );
+    const restore = internal.maintenance.restoreSkillsShNativeReferenceInternal;
+    const args = {
+      actorUserId: f.admin,
+      digestId: f.digest,
+      externalId,
+      repo: "patrick-erichsen/skills",
+      path: "skills/html",
+      sourceContentHash: digest.sourceContentHash!,
+      nativeSkillId,
+      nativeCommit: commit,
+      nativeContentHash: hash,
+      confirm: "restore-skills-sh-native-reference-local",
+      reason: "Verified the source Markdown and exact native folder",
+    };
+    await expect(f.getDetail()).resolves.toBeNull();
+    await expect(f.t.mutation(restore, args)).rejects.toThrow("paused ingestion");
+    await pausePublication(f);
+    await f.t.run(async (ctx) => {
+      const catalog = await ctx.db
+        .query("skillsShCatalogControls")
+        .withIndex("by_key", (q) => q.eq("key", "global"))
+        .unique();
+      await ctx.db.patch(catalog!._id, { mirrorPublicVisibilityEnabled: true });
+    });
+    await expect(f.t.mutation(restore, { ...args, actorUserId: f.reader })).rejects.toThrow();
+    await expect(
+      f.t.mutation(restore, { ...args, sourceContentHash: "e".repeat(64) }),
+    ).rejects.toThrow("source or reference state changed");
+    await expect(f.t.mutation(restore, { ...args, path: "skills/other" })).rejects.toThrow(
+      "source or reference state changed",
+    );
+    await expect(
+      f.t.mutation(restore, { ...args, nativeContentHash: "e".repeat(64) }),
+    ).rejects.toThrow("Native reference target changed");
+    await expect(f.t.mutation(restore, { ...args, path: "/skills/html" })).rejects.toThrow(
+      "Native reference target changed",
+    );
+    await f.t.run((ctx) => ctx.db.patch(f.digest, { securityHold: "manual-review" }));
+    await expect(f.t.mutation(restore, args)).rejects.toThrow("source or reference state changed");
+    await f.t.run((ctx) => ctx.db.patch(f.digest, { securityHold: undefined }));
+    await f.t.run((ctx) => ctx.db.patch(f.digest, { active: false, tombstonedAt: 10 }));
+    await expect(f.t.mutation(restore, args)).rejects.toThrow("source or reference state changed");
+    await f.t.run((ctx) => ctx.db.patch(f.digest, { active: true, tombstonedAt: undefined }));
+    await expect(f.t.mutation(restore, args)).resolves.toMatchObject({
+      dryRun: true,
+      changed: true,
+    });
+    await expect(f.getDetail()).resolves.toBeNull();
+    await expect(f.t.mutation(restore, { ...args, dryRun: false })).resolves.toMatchObject({
+      dryRun: false,
+      changed: true,
+    });
+    await expect(f.getDetail()).resolves.toMatchObject({
+      kind: "redirect",
+      canonicalRef: "@operator/restored-native",
+    });
+    const repaired = (await f.getDigest())!;
+    expect(repaired).toMatchObject({
+      githubPath: "skills/html",
+      publicVisible: false,
+      installable: false,
+    });
+    expect(repaired.githubCommit).toBeUndefined();
+    expect(repaired.scan).toBeUndefined();
+    expect(buildUnclaimedSkillsShInstallResolution(repaired)).toBeNull();
+    await expect(f.t.mutation(restore, { ...args, dryRun: false })).resolves.toMatchObject({
+      dryRun: false,
+      changed: false,
+    });
+    const logs = await f.t.run((ctx) => ctx.db.query("auditLogs").collect());
+    expect(
+      logs.filter((entry) => entry.action === "maintenance.skills-sh.native-reference.restore"),
+    ).toHaveLength(1);
+  });
+
   it("holds a pending alias and renews review after promotion and a new observed pin", async () => {
     const f = await setup();
     f.fetchArchive();
     const first = await f.admit();
     const digest = (await f.getDigest())!;
     const hash = digest.scan!.githubContentHash;
-    const source = await f.t.mutation(internal.devSeed.seedGitHubBackedSkillSourceMutation, {
-      repo: "patrick-erichsen/skills",
-      defaultBranch: "main",
-      ownerUserId: f.admin,
-      skills: [
-        {
-          slug: "reviewed-native",
-          displayName: "Reviewed native",
-          githubPath: "skills/html",
-          githubCurrentCommit: commit,
-          githubCurrentContentHash: hash,
-          githubScanStatus: "clean",
-        },
-      ],
-    });
-    const skillId = await f.t.run(async (ctx) => {
-      const skill = await ctx.db
-        .query("skills")
-        .withIndex("by_slug", (q) => q.eq("slug", "reviewed-native"))
-        .unique();
-      if (!skill) throw new Error("Missing native skill");
-      const requestId = await ctx.db.insert("skillScanRequests", {
-        actorUserId: f.admin,
-        sourceKind: "upload",
-        status: "succeeded",
-        update: false,
-        writtenBack: true,
-        sha256hash: hash,
-        files: [],
-        expiresAt: 100000,
-        createdAt: 1,
-        updatedAt: 1,
-      });
-      await ctx.db.insert("githubSkillScans", {
-        skillId: skill._id,
-        githubSourceId: source.sourceId,
-        contentHash: hash,
-        commit,
-        path: "skills/html",
-        status: "clean",
-        skillScanRequestId: requestId,
-        completedAt: 1,
-        createdAt: 1,
-        updatedAt: 1,
-      });
-      return skill._id;
-    });
+    const skillId = await seedCleanNativeAlias(f, "reviewed-native", hash);
     await pausePublication(f);
     const refresh = internal.maintenance.refreshSkillsShMirrorGithubPublicationInternal;
     const args = {

@@ -119,6 +119,24 @@ only under the existing local/permanent-Test fixture policy. It checks the curre
 repository and returns only the public canonical route and reference on redirects.
 No hosted archive or duplicated alias/adoption row is created for GitHub-backed content.
 
+An incomplete GitHub lookup can retain a previously observed folder path while
+the canonical repository and upstream content hash still match. The retained
+path supports native compatibility redirects only. The importer clears the
+external commit, tree, and scan when applying an unpinned observation, and
+never combines the previous path with a newly supplied commit or tree. The
+existing cooldown can still retain an entire previously eligible version.
+Changed source identity clears the path when the observation is applied.
+
+For an existing unpinned record that lost this path, an admin can restore one
+independently verified native reference through
+`maintenance:restoreSkillsShNativeReferenceInternal`. The operator first
+matches the stored upstream Markdown to a unique GitHub folder. The mutation
+requires paused ingestion, the exact mirror identity and source hash, and a
+current public native target with the expected skill ID, commit, and folder
+hash. It defaults to a dry run, writes an audit record on change, and leaves
+the external record unpinned and ineligible for publication. The operation is
+retained for bounded repairs of older records.
+
 The LeaderboardCoup source hold also applies to native GitHub import, Repo Sync,
 and current or historical native GitHub installation and download handoffs.
 Both the requested repository and GitHub's canonical repository are checked
