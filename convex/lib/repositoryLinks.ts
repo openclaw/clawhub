@@ -2,14 +2,26 @@
 // which part of publisher-declared source metadata may be shown.
 const GITHUB_REPOSITORY = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}[A-Za-z0-9])?)\/([A-Za-z0-9._-]+)$/u;
 
+// Same segment handling as the publisher CLI (packages/clawhub/src/cli/githubSource.ts).
+// Every segment has to decode, or the whole address is rejected.
+function decodePathSegments(pathname: string) {
+  try {
+    return pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  } catch {
+    return null;
+  }
+}
+
 /** An HTTP(S) repository URL without credentials, query or fragment, or null. */
 export function normalizeRepositoryUrl(sourceRepo: string | null | undefined) {
   const raw = sourceRepo?.trim();
   if (!raw) return null;
-  // Match the plugin rail: accept GitHub shorthand and git+HTTP(S) repository URLs.
-  const input = GITHUB_REPOSITORY.test(raw)
-    ? `https://github.com/${raw}`
-    : raw.replace(/^git\+/u, "");
+  // Match the plugin rail and the publisher CLI: accept GitHub shorthand, git+HTTP(S)
+  // repository URLs and GitHub's `git@github.com:owner/repo` clone address.
+  const bare = raw.replace(/^git\+/u, "");
+  const input = GITHUB_REPOSITORY.test(bare)
+    ? `https://github.com/${bare}`
+    : bare.replace(/^git@github\.com:/iu, "https://github.com/");
   let url: URL;
   try {
     url = new URL(input);
@@ -17,8 +29,8 @@ export function normalizeRepositoryUrl(sourceRepo: string | null | undefined) {
     return null;
   }
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
-  if (url.hostname === "github.com" && !url.port) {
-    const [owner, rawRepo] = url.pathname.split("/").filter(Boolean);
+  if ((url.hostname === "github.com" || url.hostname === "www.github.com") && !url.port) {
+    const [owner, rawRepo] = decodePathSegments(url.pathname) ?? [];
     const repo = rawRepo?.replace(/\.git$/iu, "");
     if (!owner || !repo) return null;
     const label = `${owner}/${repo}`;

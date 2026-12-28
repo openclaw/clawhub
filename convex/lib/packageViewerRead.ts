@@ -22,7 +22,10 @@ import {
 } from "./packageReleaseVisibility";
 import { isPackageBlockedFromPublic, resolvePublicPackageScanStatus } from "./packageSecurity";
 import { getOwnerPublisher, normalizePublisherHandle } from "./publishers";
-import { selectTemplateDetailRelease } from "./templateDetailView";
+import {
+  selectTemplateDetailRelease,
+  selectTemplateDetailRepositoryUrl,
+} from "./templateDetailView";
 import {
   toPublicPackageFamily,
   toStoredPackageFamily,
@@ -340,6 +343,7 @@ export async function readPackageForViewer(
       latestRelease: null,
       templateDetail: {
         tags: await readPublishedPackageTags(ctx, pkg, latestRelease),
+        repositoryUrl: selectTemplateDetailRepositoryUrl(publicPackage, latestRelease),
         release: selectTemplateDetailRelease(publicPackage, latestRelease),
       },
     };

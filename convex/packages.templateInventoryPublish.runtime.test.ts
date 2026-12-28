@@ -202,6 +202,8 @@ it.each([
     "https://git.example.com/maker/source-test?token=fake-query-value",
     "https://git.example.com/maker/source-test",
   ],
+  ["https://www.github.com/maker/source-test", "https://github.com/maker/source-test"],
+  ["https://github.com/maker/source%2Dtest", "https://github.com/maker/source-test"],
 ])("links a published Template to its declared repository: %s", async (repo, repositoryUrl) => {
   const { read, approve } = await publishTemplate(repo);
   await approve();
@@ -216,6 +218,34 @@ it.each([
     expect(status).toBe(200);
     expect(body).not.toContain("source-test.git");
     expect(body).not.toMatch(/fake-|private-ref-value|private\/path-value|0123456789abcdef/);
+  }
+});
+
+// Older releases predate the stored package.json that the Template preview is selected from.
+async function dropStoredEnvelope(
+  { t }: Awaited<ReturnType<typeof publishTemplate>>,
+  releaseId: Id<"packageReleases">,
+) {
+  await t.run(async (ctx) => {
+    await ctx.db.patch(releaseId, { extractedPackageJson: undefined });
+    const stored = await ctx.db
+      .query("templateDisplaySnapshots")
+      .withIndex("by_release", (q) => q.eq("releaseId", releaseId))
+      .unique();
+    if (stored) await ctx.db.delete(stored._id);
+  });
+}
+
+it("links a release without a stored package envelope in both website views", async () => {
+  const published = await publishTemplate("maker/source-test");
+  await published.approve();
+  await dropStoredEnvelope(published, published.releaseId);
+  for (const view of websiteViews) {
+    const { status, body } = await published.read(view);
+    expect(status).toBe(200);
+    expect(JSON.parse(body).repositoryUrl).toBe("https://github.com/maker/source-test");
+    // Absent, not null: the page then reads the document through its file fallback.
+    if (view.endsWith("detail")) expect(JSON.parse(body)).not.toHaveProperty("templateRelease");
   }
 });
 
@@ -242,10 +272,17 @@ it("returns no link for a Template published without source metadata", async () 
   }
 });
 
-it.each(["pending", "private", "malicious", "revoked", "deleted"])(
-  "returns no link for a %s release",
-  async (state) => {
-    const { t, read, approve, packageId, releaseId } = await publishTemplate("maker/source-test");
+it.each(
+  ["pending", "private", "malicious", "revoked", "deleted"].flatMap((state) => [
+    { state, envelope: "with" },
+    { state, envelope: "without" },
+  ]),
+)(
+  "returns no link for a $state release $envelope a stored package envelope",
+  async ({ state, envelope }) => {
+    const published = await publishTemplate("maker/source-test");
+    const { t, read, approve, packageId, releaseId } = published;
+    if (envelope === "without") await dropStoredEnvelope(published, releaseId);
     if (state !== "pending") {
       await approve();
       expect((await read(websiteViews[0]!)).body).toContain("repositoryUrl");

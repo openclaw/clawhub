@@ -104,8 +104,11 @@ it does not create `verification`, a tier, readiness or ranking signal.
 
 One normalizer (`convex/lib/repositoryLinks.ts`) serves backend and website: HTTP(S)
 only, no embedded credentials, query or fragment; GitHub `owner/repo` and `git+https`
-follow the plugin detail convention. An invalid value adds no field. Ref, commit and path
-are never returned. Private, blocked and unpublished releases add no field.
+follow the plugin detail convention. GitHub addresses follow the publisher CLI:
+`www.github.com`, percent-encoded path segments and `git@github.com:owner/repo` resolve to
+`https://github.com/owner/repo`. An invalid value adds no field. Ref, commit and path
+are never returned. Private, blocked and unpublished releases add no field. The link does
+not depend on the document preview, so releases without one keep it in both views.
 
 For a recognized GitHub repository, a separate Feedback link opens its issue list.
 Use `/issues`, not a prefilled `/issues/new` URL, so the publisher’s issue chooser and
