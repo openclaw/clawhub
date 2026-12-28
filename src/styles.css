@@ -14335,18 +14335,18 @@ body:has(.browse-page-borderless-header) .navbar {
 }
 
 .search-correction {
-  margin: 0 0 var(--space-4);
-  color: var(--ink-soft);
-  font-size: var(--fs-sm);
+  margin: 0 0 var(--oc-space-4);
+  color: var(--oc-text-secondary);
+  font-size: var(--oc-font-size-sm);
 }
 
 .search-correction strong {
-  color: var(--ink);
+  color: var(--oc-text-primary);
 }
 
 .navbar-search-typeahead-panel .search-correction {
   margin: 0;
-  padding: var(--space-3) var(--space-4);
+  padding: var(--oc-space-3) var(--oc-space-4);
 }
 
 .search-results-section-title {

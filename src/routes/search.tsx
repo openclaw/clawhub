@@ -257,7 +257,9 @@ function UnifiedSearchPage() {
         {search.q ? (
           <>
             Search results for{" "}
-            <span className="text-[color:var(--accent)]">"{correction ?? search.q}"</span>
+            <span className="text-[color:var(--oc-accent-primary)]">
+              "{correction ?? search.q}"
+            </span>
           </>
         ) : (
           "Search"
