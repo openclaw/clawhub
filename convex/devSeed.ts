@@ -804,8 +804,8 @@ export const seedLocalFixtures: ReturnType<typeof internalAction> = internalActi
 
 /** Local User persona fixture for template identity and whole-package deletion. */
 export const seedDashboardTemplateFixture: ReturnType<typeof internalAction> = internalAction({
-  args: { sourceRepo: v.optional(v.string()) },
-  handler: async (ctx, args): Promise<Id<"packages">> => {
+  args: {},
+  handler: async (ctx): Promise<Id<"packages">> => {
     if (!isLocalDevAuthEnabled())
       throw new Error("Template dashboard fixture requires local dev auth");
     const contents =
@@ -814,13 +814,12 @@ export const seedDashboardTemplateFixture: ReturnType<typeof internalAction> = i
     return await ctx.runMutation(internal.devSeed.seedDashboardTemplateFixtureMutation, {
       storageId,
       size: contents.length,
-      sourceRepo: args.sourceRepo,
     });
   },
 });
 
 export const seedDashboardTemplateFixtureMutation = internalMutation({
-  args: { storageId: v.id("_storage"), size: v.number(), sourceRepo: v.optional(v.string()) },
+  args: { storageId: v.id("_storage"), size: v.number() },
   handler: async (ctx, args): Promise<Id<"packages">> => {
     if (!isLocalDevAuthEnabled())
       throw new Error("Template dashboard fixture requires local dev auth");
@@ -836,18 +835,10 @@ export const seedDashboardTemplateFixtureMutation = internalMutation({
       );
     const now = Date.now();
     const createdAt = now - 4 * 86_400_000;
-    const verification = args.sourceRepo
-      ? {
-          tier: "source-linked" as const,
-          scope: "artifact-only" as const,
-          sourceRepo: args.sourceRepo,
-        }
-      : undefined;
     const packageId = await ctx.db.insert("packages", {
       name,
       normalizedName: name,
       displayName: "Hopper",
-      verification,
       summary: "A focused assistant for everyday work.",
       ownerUserId: userId,
       ownerPublisherId: publisherId,
@@ -878,8 +869,6 @@ export const seedDashboardTemplateFixtureMutation = internalMutation({
         ],
         sha256hash: "local-dashboard-template",
         integritySha256: "local-dashboard-template",
-        sourceRepo: args.sourceRepo,
-        verification,
         createdBy: userId,
         createdAt,
       });

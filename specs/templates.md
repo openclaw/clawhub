@@ -96,15 +96,16 @@ less” restores the height limit without flattening its headings, lists, or lin
 
 ## Source repository and feedback
 
-Template detail metadata exposes `verification.sourceRepo` as a Repository link when it
-normalizes to an HTTP(S) URL without embedded credentials. GitHub `owner/repo` shorthand
-and `git+https` source URLs follow the plugin detail convention. Repository query
-parameters and fragments are not forwarded. Missing or invalid source metadata adds no rows.
+The website Template views (`template-detail`, `template-inventory`) add `repositoryUrl`
+from the `sourceRepo` already stored on the selected published release, whether it came
+from publish flags or trusted publishing. Releases need no republish. The value is
+publisher-declared (verified only for trusted publishing) and is not a provenance claim:
+it does not create `verification`, a tier, readiness or ranking signal.
 
-Publication records `verification` for a Template only when source metadata is declared
-(`--source-repo`/`--source-commit` or trusted publishing), with the same `source-linked`
-tier plugins use. It is a link to publisher-declared source, not a provenance check.
-Releases published without source metadata carry no `verification`.
+One normalizer (`convex/lib/repositoryLinks.ts`) serves backend and website: HTTP(S)
+only, no embedded credentials, query or fragment; GitHub `owner/repo` and `git+https`
+follow the plugin detail convention. An invalid value adds no field. Ref, commit and path
+are never returned. Private, blocked and unpublished releases add no field.
 
 For a recognized GitHub repository, a separate Feedback link opens its issue list.
 Use `/issues`, not a prefilled `/issues/new` URL, so the publisher’s issue chooser and

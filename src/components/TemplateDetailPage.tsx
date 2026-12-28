@@ -5,6 +5,7 @@ import {
 } from "clawhub-schema/catalogMetadata";
 import { ArrowUpRight } from "lucide-react";
 import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { getRepositoryLinks } from "../../convex/lib/repositoryLinks";
 import { hasOfficialBadge } from "../lib/badges";
 import { formatCompactStat } from "../lib/numberFormat";
 import { buildPublisherProfileHref } from "../lib/ownerRoute";
@@ -13,7 +14,6 @@ import {
   getPackageDownloadPath,
   type PackageDetailResponse,
 } from "../lib/packageApi";
-import { getRepositoryLinks } from "../lib/repositoryLinks";
 import {
   parseTemplateDocument,
   templateWorkspaceContents,
@@ -60,7 +60,7 @@ export function TemplateDetailPage({
 }) {
   const pkg = detail.package!;
   const readFile = useContext(TemplateFileReader);
-  const repository = getRepositoryLinks(pkg.verification?.sourceRepo);
+  const repository = getRepositoryLinks(detail.repositoryUrl);
   const [documentResult, setDocumentResult] = useState<{
     contents: string | null;
     failed?: boolean;

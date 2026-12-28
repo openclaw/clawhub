@@ -1,6 +1,7 @@
-import type { ServerPackagePublishRequest } from "clawhub-schema";
 /// <reference types="vite/client" />
 /* @vitest-environment edge-runtime */
+import { register as registerRateLimiter } from "@convex-dev/rate-limiter/test";
+import type { ServerPackagePublishRequest } from "clawhub-schema";
 import { convexTest } from "convex-test";
 import { afterEach, expect, it, vi } from "vitest";
 import { npmPackFixture } from "../packages/clawhub/test/npmPack";
@@ -10,6 +11,7 @@ import { parseClawPack } from "./lib/clawpack";
 import { sha256Hex } from "./lib/hash";
 import schema from "./schema";
 
+vi.mock("./lib/verifiedClientIp", () => ({ getVerifiedClientIp: async () => "203.0.113.1" }));
 const modules = import.meta.glob("./**/*.ts");
 const name = "@maker/source-test";
 const version = "1.0.0";
@@ -164,35 +166,115 @@ it("keeps publication compatible but writes no display snapshot for a different 
   expect(await snapshot(result.releaseId)).toBeNull();
 });
 
-it("links a published Template release to the source repository the publisher declared", async () => {
-  const { t, publish } = await fixture();
-  const commit = "0123456789abcdef0123456789abcdef01234567";
-  const result = await publish(
-    {},
-    {
-      kind: "github",
-      url: "https://github.com/maker/source-test",
-      repo: "maker/source-test",
-      ref: "main",
-      commit,
-      path: ".",
-      importedAt: 1,
-    },
-  );
-  const release = await t.run((ctx) => ctx.db.get(result.releaseId));
-  expect(release?.verification).toMatchObject({
-    tier: "source-linked",
-    sourceRepo: "maker/source-test",
-    sourceCommit: commit,
-    hasProvenance: false,
-    scanStatus: "pending",
-  });
-  expect(release?.verification?.trustedOpenClawPlugin).toBeUndefined();
+const declaredSource = (repo: string): ServerPackagePublishRequest["source"] => ({
+  kind: "github",
+  url: repo,
+  repo,
+  ref: "private-ref-value",
+  commit: "0123456789abcdef0123456789abcdef01234567",
+  path: "private/path-value",
+  importedAt: 1,
+});
+const packagePath = `/api/v1/packages/${encodeURIComponent(name)}`;
+const websiteViews = ["?view=template-detail", "?view=template-inventory"];
+const otherReads = ["", `/versions/${version}`, "/versions"];
+
+async function publishTemplate(repo?: string) {
+  const f = await fixture();
+  registerRateLimiter(f.t, "rateLimiterV2");
+  const result = await f.publish({}, repo === undefined ? undefined : declaredSource(repo));
+  const read = async (suffix: string) => {
+    const response = await f.t.fetch(packagePath + suffix);
+    return { status: response.status, body: await response.text() };
+  };
+  const approve = () =>
+    f.t.mutation(internal.packages.publishPendingReleaseInternal, { releaseId: result.releaseId });
+  return { ...f, ...result, read, approve };
+}
+
+it.each([
+  ["maker/source-test", "https://github.com/maker/source-test"],
+  [
+    "https://github.com/maker/source-test.git?token=fake-query-value#fake-fragment",
+    "https://github.com/maker/source-test",
+  ],
+  [
+    "https://git.example.com/maker/source-test?token=fake-query-value",
+    "https://git.example.com/maker/source-test",
+  ],
+])("links a published Template to its declared repository: %s", async (repo, repositoryUrl) => {
+  const { read, approve } = await publishTemplate(repo);
+  await approve();
+  for (const view of websiteViews) {
+    const { status, body } = await read(view);
+    expect(status).toBe(200);
+    expect(JSON.parse(body).repositoryUrl).toBe(repositoryUrl);
+    expect(body).not.toMatch(/fake-|private-ref-value|private\/path-value|0123456789abcdef/);
+  }
+  for (const suffix of otherReads) {
+    const { status, body } = await read(suffix);
+    expect(status).toBe(200);
+    expect(body).not.toContain("source-test.git");
+    expect(body).not.toMatch(/fake-|private-ref-value|private\/path-value|0123456789abcdef/);
+  }
 });
 
-it("records no verification for a Template published without source metadata", async () => {
-  const { t, publish } = await fixture();
-  const result = await publish();
-  const release = await t.run((ctx) => ctx.db.get(result.releaseId));
-  expect(release?.verification).toBeUndefined();
+it("returns no link and no trace of a repository URL carrying credentials", async () => {
+  const { read, approve } = await publishTemplate(
+    "https://fake-user:fake-password@github.com/maker/source-test?token=fake-query-value",
+  );
+  await approve();
+  for (const suffix of [...websiteViews, ...otherReads]) {
+    const { status, body } = await read(suffix);
+    expect(status).toBe(200);
+    expect(body).not.toContain("repositoryUrl");
+    expect(body).not.toMatch(/fake-(user|password|query-value)/);
+  }
 });
+
+it("returns no link for a Template published without source metadata", async () => {
+  const { read, approve } = await publishTemplate();
+  await approve();
+  for (const view of websiteViews) {
+    const { status, body } = await read(view);
+    expect(status).toBe(200);
+    expect(body).not.toContain("repositoryUrl");
+  }
+});
+
+it.each(["pending", "private", "malicious", "revoked", "deleted"])(
+  "returns no link for a %s release",
+  async (state) => {
+    const { t, read, approve, packageId, releaseId } = await publishTemplate("maker/source-test");
+    if (state !== "pending") {
+      await approve();
+      expect((await read(websiteViews[0]!)).body).toContain("repositoryUrl");
+      await t.run(async (ctx) => {
+        if (state === "private") await ctx.db.patch(packageId, { channel: "private" });
+        if (state === "malicious") {
+          await ctx.db.patch(releaseId, {
+            llmAnalysis: { status: "completed", verdict: "malicious", checkedAt: 1 },
+          });
+          await ctx.db.patch(packageId, { scanStatus: "malicious" });
+        }
+        if (state === "deleted") await ctx.db.patch(releaseId, { softDeletedAt: 1 });
+        if (state === "revoked") {
+          const release = (await ctx.db.get(releaseId))!;
+          await ctx.db.patch(releaseId, {
+            manualModeration: {
+              state: "revoked",
+              reason: "synthetic",
+              reviewerUserId: release.createdBy,
+              updatedAt: 1,
+            },
+          });
+        }
+      });
+    }
+    for (const suffix of [...websiteViews, ...otherReads]) {
+      const { body } = await read(suffix);
+      expect(body).not.toContain("repositoryUrl");
+      expect(body).not.toContain("github.com/maker/source-test");
+    }
+  },
+);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getRepositoryLinks } from "./repositoryLinks";
+import { getRepositoryLinks, normalizeRepositoryUrl } from "./repositoryLinks";
 
 describe("getRepositoryLinks", () => {
   it.each([
@@ -53,5 +53,20 @@ describe("getRepositoryLinks", () => {
 
   it("does not infer GitHub Issues for a nonstandard port", () => {
     expect(getRepositoryLinks("https://github.com:8443/maker/templates")?.issuesHref).toBeNull();
+  });
+});
+
+describe("normalizeRepositoryUrl", () => {
+  it.each([
+    ["maker/templates", "https://github.com/maker/templates"],
+    [
+      "git+https://github.com/maker/templates.git?token=x#readme",
+      "https://github.com/maker/templates",
+    ],
+    ["https://git.example.com:8443/a/b?token=x#readme", "https://git.example.com:8443/a/b"],
+    ["https://user:password@github.com/maker/templates", null],
+    ["git@github.com:maker/templates", null],
+  ])("returns only the public part of %s", (input, expected) => {
+    expect(normalizeRepositoryUrl(input)).toBe(expected);
   });
 });

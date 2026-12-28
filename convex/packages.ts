@@ -158,7 +158,6 @@ import { tryNormalizePackageName } from "./lib/packageReadName";
 import { hasMissingPackageRecommendedScore } from "./lib/packageRecommendationRead";
 import {
   assertPackageVersion,
-  buildVerification,
   bundleMcpInventoryPath,
   MAX_BUNDLE_MCP_INVENTORY_BYTES,
   derivePluginManifestSummary,
@@ -281,6 +280,7 @@ import {
   RECOMMENDATION_SCORE_VERSION,
 } from "./lib/recommendationScore";
 import { MAX_ACTIVE_REPORTS_PER_USER, MAX_REPORT_REASON_LENGTH } from "./lib/reporting";
+import { normalizeRepositoryUrl } from "./lib/repositoryLinks";
 import {
   compareRankedSearchKeys,
   isDemotedExactMatch,
@@ -2580,6 +2580,8 @@ export const getPublicTemplateInventoryInternal = internalQuery({
         ? selectTemplateDetailRelease(publicPackage, release)
         : null;
     return {
+      // Only the cleaned link leaves this query; declared source values stay internal.
+      repositoryUrl: normalizeRepositoryUrl(release.sourceRepo),
       projection,
       // For an unprojected release, the trusted publication summary and exact manifest
       // envelope are the evidence of supported grammar when bounded inflation cannot finish.
@@ -8736,11 +8738,7 @@ async function publishPackageImpl(
       normalizedName: name,
       ownerPublisher,
     });
-  // Templates have no artifact extractor; only declared source metadata gives them a verification.
-  const verificationSource =
-    family === "claw"
-      ? effectiveSource && buildVerification(effectiveSource)
-      : (codeArtifacts?.verification ?? bundleArtifacts?.verification);
+  const verificationSource = codeArtifacts?.verification ?? bundleArtifacts?.verification;
   const initialScanStatus = trustedOpenClawPlugin ? "clean" : "pending";
   const verification = verificationSource
     ? {

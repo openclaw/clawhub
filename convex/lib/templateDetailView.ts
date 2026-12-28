@@ -8,11 +8,13 @@ import { toPackageMetadataResponse, type PublicPackageDocLike } from "./packageR
 import { isPublishedPackageRelease } from "./packageReleaseVisibility";
 import { getPackageDownloadSecurityBlock, isPackageBlockedFromPublic } from "./packageSecurity";
 import type { PublicPublisher } from "./public";
+import { normalizeRepositoryUrl } from "./repositoryLinks";
 import { MAX_RAW_FILE_BYTES, readBoundedPackageBlob } from "./storageText";
 
 type Release = Doc<"packageReleases">;
 type TemplateDetailRelease = {
   version: string;
+  repositoryUrl: string | null;
   llmAnalysis: NonNullable<Release["llmAnalysis"]> | null;
   file: Pick<Release["files"][number], "size" | "sha256" | "storageId"> | null;
 };
@@ -49,7 +51,7 @@ export function selectTemplateDetailRelease(
     isPackageBlockedFromPublic(pkg.scanStatus) ||
     getPackageDownloadSecurityBlock(release)
   ) {
-    return { version: release.version, file: null, llmAnalysis: null };
+    return { version: release.version, repositoryUrl: null, file: null, llmAnalysis: null };
   }
 
   // Publish stores the package.json it validated against the uploaded bytes. Do
@@ -73,6 +75,7 @@ export function selectTemplateDetailRelease(
   const entry = release.files.find((file) => file.path === path);
   return {
     version: release.version,
+    repositoryUrl: normalizeRepositoryUrl(release.sourceRepo),
     llmAnalysis: release.llmAnalysis ?? null,
     file: entry ? { size: entry.size, sha256: entry.sha256, storageId: entry.storageId } : null,
   };
@@ -107,6 +110,7 @@ export async function templateDetailViewResponse(
   return json(
     {
       ...metadata,
+      ...(release.repositoryUrl ? { repositoryUrl: release.repositoryUrl } : {}),
       templateRelease: { version: release.version, contents, llmAnalysis: release.llmAnalysis },
     },
     200,

@@ -541,7 +541,7 @@ describe("Template detail composition and interactions", () => {
     "shows the source repository and preserves the GitHub issue chooser: %s",
     (sourceRepo) => {
       const detail = packageDetail();
-      detail.package!.verification = { tier: "source-linked", scope: "artifact-only", sourceRepo };
+      detail.repositoryUrl = sourceRepo;
       render(
         <TemplateDetailPage detail={detail} contents={templateContents} fallbackOwner="maker" />,
       );
@@ -560,11 +560,7 @@ describe("Template detail composition and interactions", () => {
 
   it("links non-GitHub repositories without inventing a feedback destination", () => {
     const detail = packageDetail();
-    detail.package!.verification = {
-      tier: "source-linked",
-      scope: "artifact-only",
-      sourceRepo: "https://gitlab.com/maker/templates",
-    };
+    detail.repositoryUrl = "https://gitlab.com/maker/templates";
     render(
       <TemplateDetailPage detail={detail} contents={templateContents} fallbackOwner="maker" />,
     );
@@ -581,12 +577,7 @@ describe("Template detail composition and interactions", () => {
     "omits repository and feedback rows for unavailable or unsafe metadata: %s",
     (sourceRepo) => {
       const detail = packageDetail();
-      if (sourceRepo)
-        detail.package!.verification = {
-          tier: "source-linked",
-          scope: "artifact-only",
-          sourceRepo,
-        };
+      detail.repositoryUrl = sourceRepo;
       render(
         <TemplateDetailPage detail={detail} contents={templateContents} fallbackOwner="maker" />,
       );

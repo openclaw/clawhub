@@ -581,7 +581,7 @@ function deriveSummary(params: {
   return candidate ?? params.packageName;
 }
 
-export function buildVerification(source: SourceInfo | undefined): PackageVerificationSummary {
+function buildVerification(source: SourceInfo | undefined): PackageVerificationSummary {
   if (!source) {
     return {
       tier: "structural",
