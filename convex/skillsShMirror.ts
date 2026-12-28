@@ -21,7 +21,10 @@ import {
   planSkillsShMirrorVersionObservation,
   type SkillsShMirrorCooldownState,
 } from "./lib/skillsShMirrorCooldown";
-import { isCurrentSkillsShMirrorScan } from "./lib/skillsShMirrorPublic";
+import {
+  buildSkillsShCanonicalGitHubRepo,
+  isCurrentSkillsShMirrorScan,
+} from "./lib/skillsShMirrorPublic";
 import {
   skillsShMirrorFreshObservationFlags,
   skillsShMirrorMaturedPublicationPatch,
@@ -510,6 +513,20 @@ function mirrorDigestPatch(
   now: number,
   cooldown: SkillsShMirrorCooldownState,
 ) {
+  const repo = buildSkillsShCanonicalGitHubRepo(row);
+  // The stored path can still resolve a separately scanned native skill. An
+  // incomplete observation must never combine that path with a new commit.
+  const retainedPath =
+    row.sourceType === "github" &&
+    existing.sourceType === "github" &&
+    !row.githubCommit &&
+    !row.githubTreeSha &&
+    row.sourceContentHash !== undefined &&
+    row.sourceContentHash === existing.sourceContentHash &&
+    repo !== null &&
+    repo === buildSkillsShCanonicalGitHubRepo(existing)
+      ? existing.githubPath
+      : undefined;
   const digest = {
     externalId: row.externalId,
     sourceType: row.sourceType,
@@ -523,7 +540,7 @@ function mirrorDigestPatch(
     displayName: row.displayName,
     sourceUrl: row.sourceUrl,
     canonicalRepoUrl: row.canonicalRepoUrl,
-    githubPath: row.githubPath,
+    githubPath: row.githubPath || retainedPath,
     githubCommit: row.githubCommit,
     githubTreeSha: row.githubTreeSha,
     sourceContentHash: row.sourceContentHash,

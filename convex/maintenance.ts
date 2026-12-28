@@ -54,8 +54,11 @@ import {
 } from "./lib/skillsShMirrorCooldown";
 import {
   buildSkillsShCanonicalGitHubRepo,
+  buildSkillsShMirrorIdentity,
   getSkillsShMirrorScanTarget,
   isCurrentSkillsShMirrorScan,
+  isCurrentSkillsShNativeAlias,
+  type SkillsShNativeAliasIdentity,
 } from "./lib/skillsShMirrorPublic";
 import { readSkillsShMirrorScanAssessment } from "./lib/skillsShMirrorScan";
 import { skillsShMirrorMaturedPublicationPatch } from "./lib/skillsShPublicVisibility";
@@ -374,6 +377,120 @@ export const refreshSkillsShMirrorGithubPublicationInternal = internalMutation({
       });
     }
     return { dryRun, changed, unchanged, rejected };
+  },
+});
+
+// Restore one independently verified native reference after an earlier import
+// lost its folder mapping. A path alone cannot publish or admit an external pin.
+export const restoreSkillsShNativeReferenceInternal = internalMutation({
+  args: {
+    actorUserId: v.id("users"),
+    digestId: v.id("skillsShMirrorDigests"),
+    externalId: v.string(),
+    repo: v.string(),
+    path: v.string(),
+    sourceContentHash: v.string(),
+    nativeSkillId: v.id("skills"),
+    nativeCommit: v.string(),
+    nativeContentHash: v.string(),
+    reason: v.string(),
+    confirm: v.string(),
+    dryRun: v.optional(v.boolean()),
+  },
+  handler: async (
+    ctx,
+    args,
+  ): Promise<{ dryRun: boolean; changed: boolean; canonicalRef: string }> => {
+    const { environment, skillsSh } = getRuntimeRolloutCapabilities();
+    if (
+      !skillsSh.runtimeEnabled ||
+      !["local", "test", "production"].includes(environment) ||
+      args.confirm !== `restore-skills-sh-native-reference-${environment}`
+    ) {
+      throw new ConvexError("Invalid skills.sh native reference confirmation");
+    }
+    const [actor, control, digest] = await Promise.all([
+      ctx.db.get(args.actorUserId),
+      ctx.db
+        .query("skillsShMirrorControls")
+        .withIndex("by_key", (q) => q.eq("key", "global"))
+        .unique(),
+      ctx.db.get(args.digestId),
+    ]);
+    if (!actor || actor.deletedAt !== undefined || actor.deactivatedAt !== undefined) {
+      throw new ConvexError("Active admin actor is required");
+    }
+    assertRole(actor, ["admin"]);
+    if (!control || control.enabled || !control.paused || control.activationLockToken) {
+      throw new ConvexError("Native reference repair requires paused ingestion");
+    }
+    const reason = args.reason.trim();
+    if (!reason || reason.length > 500) throw new ConvexError("Supply a 1–500 character reason");
+    if (
+      !digest ||
+      buildSkillsShMirrorIdentity(digest)?.externalId !== args.externalId ||
+      buildSkillsShCanonicalGitHubRepo(digest) !== args.repo ||
+      digest.sourceContentHash !== args.sourceContentHash ||
+      !/^[a-f0-9]{64}$/.test(args.sourceContentHash) ||
+      args.path.split("/").at(-1)?.toLowerCase() !== digest.slug ||
+      digest.sourceFreshnessStatus !== "observed-only" ||
+      !digest.active ||
+      digest.tombstonedAt !== undefined ||
+      digest.securityHold !== undefined ||
+      getSkillsShSecurityHold(digest) ||
+      digest.claimStatus !== undefined ||
+      digest.githubCommit ||
+      digest.githubTreeSha !== undefined ||
+      digest.scan !== undefined ||
+      digest.publicVisible ||
+      digest.installable ||
+      (digest.githubPath && digest.githubPath !== args.path)
+    ) {
+      throw new ConvexError("Mirror source or reference state changed");
+    }
+    const alias:
+      | (SkillsShNativeAliasIdentity & {
+          skill: { _id: Id<"skills"> };
+          canonicalRef: string;
+        })
+      | null = await ctx.runQuery(internal.githubSkillSources.getSkillsShAliasTargetInternal, {
+      repo: args.repo,
+      path: args.path,
+    });
+    if (
+      !alias ||
+      !isCurrentSkillsShNativeAlias({ ...digest, githubPath: args.path }, alias) ||
+      alias.skill.githubPath !== args.path ||
+      alias.skill._id !== args.nativeSkillId ||
+      alias.skill.githubCurrentCommit !== args.nativeCommit ||
+      alias.skill.githubCurrentContentHash !== args.nativeContentHash
+    ) {
+      throw new ConvexError("Native reference target changed");
+    }
+    const dryRun = args.dryRun !== false;
+    const changed = digest.githubPath !== args.path;
+    if (changed && !dryRun) {
+      const now = Date.now();
+      await ctx.db.patch(digest._id, { githubPath: args.path, updatedAt: now });
+      await ctx.db.insert("auditLogs", {
+        actorUserId: actor._id,
+        action: "maintenance.skills-sh.native-reference.restore",
+        targetType: "skillsShMirrorDigests",
+        targetId: digest._id,
+        metadata: {
+          reason,
+          externalId: args.externalId,
+          repo: args.repo,
+          path: args.path,
+          sourceContentHash: args.sourceContentHash,
+          nativeSkillId: args.nativeSkillId,
+          nativeCommit: args.nativeCommit,
+          nativeContentHash: args.nativeContentHash,
+        },
+        createdAt: now,
+      });
+    }
+    return { dryRun, changed, canonicalRef: alias.canonicalRef };
   },
 });
 
