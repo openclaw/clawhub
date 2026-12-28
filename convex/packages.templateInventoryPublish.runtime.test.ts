@@ -1,3 +1,4 @@
+import type { ServerPackagePublishRequest } from "clawhub-schema";
 /// <reference types="vite/client" />
 /* @vitest-environment edge-runtime */
 import { convexTest } from "convex-test";
@@ -60,7 +61,10 @@ async function fixture(archiveName = name, largeBundle = false) {
     npmUnpackedSize: parsed.unpackedSize,
     npmFileCount: parsed.fileCount,
   };
-  const publish = (overrides: Partial<typeof artifact> = {}) =>
+  const publish = (
+    overrides: Partial<typeof artifact> = {},
+    source?: ServerPackagePublishRequest["source"],
+  ) =>
     t.action(internal.packages.publishPackageForUserInternal, {
       actorUserId: staged.actorUserId,
       payload: {
@@ -71,6 +75,7 @@ async function fixture(archiveName = name, largeBundle = false) {
         expectedArtifactSha256: artifact.sha256,
         files: staged.files,
         artifact: { ...artifact, ...overrides },
+        ...(source ? { source } : {}),
       },
     });
   const snapshot = (releaseId: Id<"packageReleases">) =>
@@ -157,4 +162,37 @@ it("keeps publication compatible but writes no display snapshot for a different 
   const result = await publish();
   expect(result.publicationStatus).toBe("pending");
   expect(await snapshot(result.releaseId)).toBeNull();
+});
+
+it("links a published Template release to the source repository the publisher declared", async () => {
+  const { t, publish } = await fixture();
+  const commit = "0123456789abcdef0123456789abcdef01234567";
+  const result = await publish(
+    {},
+    {
+      kind: "github",
+      url: "https://github.com/maker/source-test",
+      repo: "maker/source-test",
+      ref: "main",
+      commit,
+      path: ".",
+      importedAt: 1,
+    },
+  );
+  const release = await t.run((ctx) => ctx.db.get(result.releaseId));
+  expect(release?.verification).toMatchObject({
+    tier: "source-linked",
+    sourceRepo: "maker/source-test",
+    sourceCommit: commit,
+    hasProvenance: false,
+    scanStatus: "pending",
+  });
+  expect(release?.verification?.trustedOpenClawPlugin).toBeUndefined();
+});
+
+it("records no verification for a Template published without source metadata", async () => {
+  const { t, publish } = await fixture();
+  const result = await publish();
+  const release = await t.run((ctx) => ctx.db.get(result.releaseId));
+  expect(release?.verification).toBeUndefined();
 });

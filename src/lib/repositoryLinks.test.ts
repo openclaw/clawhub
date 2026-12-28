@@ -1,0 +1,57 @@
+import { describe, expect, it } from "vitest";
+import { getRepositoryLinks } from "./repositoryLinks";
+
+describe("getRepositoryLinks", () => {
+  it.each([
+    "maker/templates",
+    " maker/templates ",
+    "https://github.com/maker/templates",
+    "http://github.com/maker/templates/",
+    "git+https://github.com/maker/templates.git",
+    "https://github.com/maker/templates/tree/main",
+    "https://github.com/maker/templates.git?token=not-a-secret#readme",
+  ])("normalizes a GitHub repository without bypassing issue forms: %s", (sourceRepo) => {
+    expect(getRepositoryLinks(sourceRepo)).toEqual({
+      href: "https://github.com/maker/templates",
+      label: "maker/templates",
+      issuesHref: "https://github.com/maker/templates/issues",
+    });
+  });
+
+  it.each([
+    undefined,
+    null,
+    "",
+    " ",
+    "not a repository",
+    "javascript:alert(1)",
+    "data:text/html,bad",
+    "file:///etc/passwd",
+    "ssh://github.com/maker/templates",
+    "https://user:password@github.com/maker/templates",
+    "https://user@example.com/maker/templates",
+    "https://github.com/maker",
+    "maker/.",
+    "maker/..",
+    "https://github.com/maker/%2e%2e",
+  ])("omits missing or unsafe repository links: %s", (sourceRepo) => {
+    expect(getRepositoryLinks(sourceRepo)).toBeNull();
+  });
+
+  it.each(["gitlab.com", "github.com.example.com", "example.com"])(
+    "does not invent GitHub Issues for another host: %s",
+    (host) => {
+      expect(
+        getRepositoryLinks(`https://${host}/maker/templates?token=not-a-secret#readme`),
+      ).toEqual({
+        href: `https://${host}/maker/templates`,
+        label: `${host}/maker/templates`,
+        issuesHref: null,
+      });
+    },
+  );
+
+  it("does not infer GitHub Issues for a nonstandard port", () => {
+    expect(getRepositoryLinks("https://github.com:8443/maker/templates")?.issuesHref).toBeNull();
+  });
+});

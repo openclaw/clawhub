@@ -158,6 +158,7 @@ import { tryNormalizePackageName } from "./lib/packageReadName";
 import { hasMissingPackageRecommendedScore } from "./lib/packageRecommendationRead";
 import {
   assertPackageVersion,
+  buildVerification,
   bundleMcpInventoryPath,
   MAX_BUNDLE_MCP_INVENTORY_BYTES,
   derivePluginManifestSummary,
@@ -8735,7 +8736,11 @@ async function publishPackageImpl(
       normalizedName: name,
       ownerPublisher,
     });
-  const verificationSource = codeArtifacts?.verification ?? bundleArtifacts?.verification;
+  // Templates have no artifact extractor; only declared source metadata gives them a verification.
+  const verificationSource =
+    family === "claw"
+      ? effectiveSource && buildVerification(effectiveSource)
+      : (codeArtifacts?.verification ?? bundleArtifacts?.verification);
   const initialScanStatus = trustedOpenClawPlugin ? "clean" : "pending";
   const verification = verificationSource
     ? {
