@@ -427,6 +427,16 @@ custody exception skipped retention and left no record of why native ClawScan
 stopped. Retention is time-bounded, never logged, and its failure does not
 change the stop or the release.
 
+Prepublication failure diagnostics and exposure accounting also run when the
+cleanup supervisor throws. The worker reads the native artifact before rethrowing
+the original custody error, using the same schema/profile checks and exposure
+projection as ordinary completion. Missing or malformed evidence remains unknown;
+a cleanup stop cannot become a verdict or a successful check. The fixed scanner
+allowlist includes `aig-mcp` as well as the legacy skill scanners. Diagnostics
+retain only bounded status/exit/duration fields and error/raw fingerprints, with
+the host command failure kind separate from the supervisor's cleanup finality and
+sweep stage. Raw provider/source text stays in private retention, never logs.
+
 Repair validation: four cleanup/worker seam suites passed 213 tests; full unit
 coverage with serialized file execution passed 8993 tests, 5 skipped. Full
 TypeScript/build, lint and installed formatter passed. A prior parallel run

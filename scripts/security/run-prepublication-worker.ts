@@ -739,51 +739,62 @@ export async function runNativeClawScan(
   onExposure?.(clawScanExposure());
   const startedAt = Date.now();
   let output: { code: number | null; stdout: string; stderr: string } | undefined;
+  let commandFailure: CommandFailure["failureKind"] | null = null;
   let artifactBytes: Buffer | undefined;
   let artifactPresence: "missing" | "unreadable" | "malformed" | "invalid_schema" | "present" =
     "missing";
   let failure: NativeExecutionReport["failure"] = null;
   try {
-    output = nativeMcp
-      ? await withClawScanDockerCleanup({
-          workspace,
-          confirmChildFinality: async () =>
-            hasKnownClawScanChildFinality(JSON.parse(await readFile(artifactPath, "utf8"))),
-          env: {
-            ...restrictedChildEnvironment(workspace),
-            ...clawScanDockerEnvironment(process.env),
-            ...securityScannerEnvironment(process.env),
-          },
-          run: async (env, onTermination) => {
-            try {
-              const captured = await runWorkerCommand(command, args, {
-                cwd: workspace,
-                env,
-                timeoutMs: clawScanTimeoutMs(true),
-                cleanupProcessGroup: true,
-                onTermination,
-              });
-              output = { code: 0, ...captured };
-              return output;
-            } catch (error) {
-              if (error instanceof CommandFailure)
-                output = { code: error.exitCode, stdout: error.stdout, stderr: error.stderr };
-              throw error;
-            }
-          },
-        })
-      : await runCommand(command, args, {
-          cwd: workspace,
-          env: {
-            ...restrictedChildEnvironment(workspace),
-            ...clawScanDockerEnvironment(process.env),
-            ...workerScannerEnvironment(process.env),
-          },
-          timeoutMs: skillTimeoutMs ?? clawScanTimeoutMs(),
-          onOutput: (captured) => {
-            output = captured;
-          },
-        });
+    // Cleanup owns custody, but must not hide the host's original scan failure.
+    let executionFailure: { error: unknown } | undefined;
+    output = await (
+      nativeMcp
+        ? withClawScanDockerCleanup({
+            workspace,
+            confirmChildFinality: async () =>
+              hasKnownClawScanChildFinality(JSON.parse(await readFile(artifactPath, "utf8"))),
+            env: {
+              ...restrictedChildEnvironment(workspace),
+              ...clawScanDockerEnvironment(process.env),
+              ...securityScannerEnvironment(process.env),
+            },
+            run: async (env, onTermination) => {
+              try {
+                const captured = await runWorkerCommand(command, args, {
+                  cwd: workspace,
+                  env,
+                  timeoutMs: clawScanTimeoutMs(true),
+                  cleanupProcessGroup: true,
+                  onTermination,
+                });
+                output = { code: 0, ...captured };
+                return output;
+              } catch (error) {
+                if (error instanceof CommandFailure) {
+                  commandFailure = error.failureKind;
+                  output = { code: error.exitCode, stdout: error.stdout, stderr: error.stderr };
+                }
+                throw error;
+              }
+            },
+          })
+        : runCommand(command, args, {
+            cwd: workspace,
+            env: {
+              ...restrictedChildEnvironment(workspace),
+              ...clawScanDockerEnvironment(process.env),
+              ...workerScannerEnvironment(process.env),
+            },
+            timeoutMs: skillTimeoutMs ?? clawScanTimeoutMs(),
+            onOutput: (captured) => {
+              output = captured;
+            },
+          })
+    ).catch((error: unknown) => {
+      executionFailure = { error };
+      if (error instanceof CommandFailure) commandFailure = error.failureKind;
+      return output;
+    });
     const durationMs = Date.now() - startedAt;
     let artifact: unknown;
     try {
@@ -812,9 +823,15 @@ export async function runNativeClawScan(
           event: "prepublication_clawscan_failure_diagnostic",
           exitCode: output?.code ?? null,
           durationMs,
+          commandFailure,
+          ...(executionFailure?.error instanceof ClawScanContainerCleanupError
+            ? {
+                cleanup: ClawScanContainerCleanupError.diagnostics(executionFailure.error),
+              }
+            : {}),
           artifact: { ...diagnosticFingerprint(artifactBytes), presence: artifactPresence },
           scanners: Object.fromEntries(
-            REQUIRED_SKILL_SCANNERS.map((name) => [
+            [...REQUIRED_SKILL_SCANNERS, "aig-mcp"].map((name) => [
               name,
               nativeScannerDiagnostic(scanners?.[name]),
             ]),
@@ -824,8 +841,10 @@ export async function runNativeClawScan(
         "pre-publication scanner completeness diagnostic",
       );
     };
-    if (output.code !== 0) {
+    if (executionFailure || output?.code !== 0) {
       logFailureDiagnostic();
+      // Never downgrade a cleanup stop into an ordinary failed-check result.
+      if (executionFailure) throw executionFailure.error;
       const root = artifactPresence === "present" ? asRecord(artifact) : undefined;
       const deterministic = deterministicJudgeFailure(root);
       if (deterministic) {
@@ -843,7 +862,7 @@ export async function runNativeClawScan(
         check: {
           status: "failed",
           summary: publicText(
-            `ClawScan failed before returning a verdict: ${output.stderr || output.stdout}`,
+            `ClawScan failed before returning a verdict: ${output?.stderr || output?.stdout}`,
           ),
         },
       };
