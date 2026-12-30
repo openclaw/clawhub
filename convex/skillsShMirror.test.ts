@@ -259,29 +259,33 @@ describe("skills.sh external mirror", () => {
     vi.unstubAllEnvs();
   });
 
-  it("rejects workflows superseded by the last completed import or a newer attempt", async () => {
+  it("rejects workflows superseded by the last operator, completed import, or newer attempt", async () => {
     useTestEnvironment();
     const t = convexTest(schema, modules);
     await configure(t);
     const run = await startRun(t, "completed-workflow", 1, "b".repeat(64));
     await completeLeaderboardRun(t, run.runId, { completedAt: Date.now() });
-    await t.run(async (ctx) => {
-      await ctx.db.patch(run.runId, { actor: "github-actions:52383188752:1" });
-    });
+    const imported = { id: "52380000000", number: 1984, attempt: 1 };
     const previous = { id: "52382238358", number: 1985, attempt: 1 };
     const completed = { id: "52383188752", number: 1986, attempt: 1 };
-    const accept = (workflowRun: typeof completed, legacyWorkflowRun?: typeof completed) =>
+    await t.run(async (ctx) => {
+      await ctx.db.patch(run.runId, { actor: `github-actions:${imported.id}:1` });
+      const control = (await ctx.db.query("skillsShMirrorControls").first())!;
+      await ctx.db.patch(control._id, { updatedBy: `github-actions:${completed.id}:1` });
+    });
+    const accept = (workflowRun: typeof completed, legacyWorkflowRuns?: (typeof completed)[]) =>
       t.mutation(internal.skillsShMirror.acceptWorkflowRunInternal, {
         workflowRun,
-        ...(legacyWorkflowRun ? { legacyWorkflowRun } : {}),
+        ...(legacyWorkflowRuns ? { legacyWorkflowRuns } : {}),
       });
-    expect(await accept(previous)).toEqual({ status: "legacy", id: completed.id, attempt: 1 });
-    expect(await accept(previous, previous)).toEqual({
+    const legacy = {
       status: "legacy",
-      id: completed.id,
-      attempt: 1,
-    });
-    expect(await accept(previous, completed)).toEqual({ status: "superseded" });
+      previous: [completed, imported].map(({ id, attempt }) => ({ id, attempt })),
+    };
+    expect(await accept(previous)).toEqual(legacy);
+    expect(await accept(previous, [previous])).toEqual(legacy);
+    expect(await accept(previous, [imported])).toEqual(legacy);
+    expect(await accept(previous, [completed, imported])).toEqual({ status: "superseded" });
     expect(await accept(previous)).toEqual({ status: "superseded" });
     expect(await accept(completed)).toEqual({ status: "accepted" });
     const retry = { ...completed, attempt: 2 };
@@ -315,6 +319,65 @@ describe("skills.sh external mirror", () => {
     ).toMatchObject({
       workflowRun: retry,
       enabled: false,
+    });
+  });
+
+  it("preserves a first status admission across an older configure request", async () => {
+    useTestEnvironment();
+    const t = convexTest(schema, modules);
+    const newer = { id: "200", number: 2, attempt: 1 };
+    const older = { id: "100", number: 1, attempt: 1 };
+    const accept = (workflowRun: typeof newer) =>
+      t.mutation(internal.skillsShMirror.acceptWorkflowRunInternal, { workflowRun });
+    expect(await accept(newer)).toEqual({ status: "accepted" });
+    expect(await accept(older)).toEqual({ status: "superseded" });
+    await expect(
+      t.mutation(internal.skillsShMirror.configureInternal, {
+        actor: "github-actions:100:1",
+        reason: "older configure",
+        confirm: "enable-skills-sh-mirror-test",
+        enabled: true,
+        maxRowsPerRun: 100,
+        maxRowsPerBatch: 5,
+        maxDetailBytes: 1024,
+        workflowRun: older,
+      }),
+    ).rejects.toThrow("Superseded skills.sh workflow");
+    expect(await t.run((ctx) => ctx.db.query("skillsShMirrorControls").first())).toMatchObject({
+      enabled: false,
+      paused: true,
+      workflowRun: newer,
+    });
+  });
+
+  it("recovers missing history only with a verified fresh run after the last control update", async () => {
+    useTestEnvironment();
+    const t = convexTest(schema, modules);
+    await configure(t);
+    const run = await startRun(t, "manual-legacy", 1, "c".repeat(64));
+    await completeLeaderboardRun(t, run.runId, { completedAt: Date.now() });
+    const now = Date.now();
+    const changedAt = now - 120_000;
+    await t.run(async (ctx) => {
+      const control = (await ctx.db.query("skillsShMirrorControls").first())!;
+      await ctx.db.patch(control._id, { updatedBy: "manual-operator", updatedAt: changedAt });
+    });
+    const workflowRun = { id: "300", number: 3, attempt: 1 };
+    const accept = (recoveryCreatedAt?: number) =>
+      t.mutation(internal.skillsShMirror.acceptWorkflowRunInternal, {
+        workflowRun,
+        ...(recoveryCreatedAt === undefined ? {} : { recoveryCreatedAt }),
+      });
+    expect(await accept()).toEqual({ status: "recovery" });
+    expect(await accept(changedAt + 60_000)).toEqual({ status: "recovery" });
+    expect(await accept(now + 120_000)).toEqual({ status: "recovery" });
+    expect(await accept(now - 10_000)).toEqual({ status: "accepted" });
+    expect(await t.run((ctx) => ctx.db.query("skillsShMirrorControls").first())).toMatchObject({
+      enabled: true,
+      paused: false,
+      workflowRun,
+      updatedBy: "manual-operator",
+      updatedAt: changedAt,
     });
   });
 
@@ -2443,7 +2506,25 @@ describe("skills.sh mirror version cooldown", () => {
       installable: false,
     });
     await recordCleanScan(t);
-    expect((await stored(t)).digest).toMatchObject({ publicVisible: true, installable: true });
+    const digest = (await stored(t)).digest!;
+    expect(digest).toMatchObject({ publicVisible: true, installable: true });
+    await t.run(async (ctx) => {
+      await ctx.db.patch(digest._id, {
+        inferredTopicInputHash: undefined,
+        pendingGithubPublication: githubPublication,
+      });
+    });
+    const [state] = await t.query(internal.skillsShMirror.getClassificationStatesInternal, {
+      externalIds: [digest.externalId],
+    });
+    expect(state).toEqual({
+      externalId: digest.externalId,
+      slug: digest.slug,
+      displayName: digest.displayName,
+      sourceContentHash: digest.sourceContentHash,
+      githubPublication,
+      pendingGithubPublication: githubPublication,
+    });
   });
 
   it("refreshes an existing clean pin behind the closed gate and preserves pending updates", async () => {

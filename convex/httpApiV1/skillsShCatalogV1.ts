@@ -634,45 +634,88 @@ async function storeArtifactFiles(
 }
 
 type WorkflowAdmission =
-  | { status: "accepted" | "superseded" }
-  | { status: "legacy"; id: string; attempt: number };
+  | { status: "accepted" | "superseded" | "recovery" }
+  | { status: "legacy"; previous: Array<{ id: string; attempt: number }> };
+
+async function readMirrorWorkflowRun(id?: string) {
+  const url = id
+    ? `https://api.github.com/repos/openclaw/clawhub/actions/runs/${id}`
+    : "https://api.github.com/repos/openclaw/clawhub/actions/workflows/skills-sh-sync.yml/runs?branch=main&per_page=1";
+  const response = await fetch(url, {
+    headers: buildGitHubHeaders({ userAgent: "clawhub/skills-sh-sync" }),
+    redirect: "error",
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new Error("Cannot verify the skills.sh workflow run");
+  const payload = asRecord(await response.json());
+  const run = id
+    ? payload
+    : asRecord(Array.isArray(payload?.workflow_runs) ? payload.workflow_runs[0] : null);
+  const number = run?.run_number;
+  const attempt = run?.run_attempt;
+  const runId = String(run?.id);
+  if (
+    !/^[1-9]\d{0,31}$/.test(runId) ||
+    (id !== undefined && runId !== id) ||
+    typeof run?.path !== "string" ||
+    !/^\.github\/workflows\/skills-sh-sync\.yml(?:@[^\s]+)?$/.test(run.path) ||
+    asRecord(run.repository)?.full_name !== "openclaw/clawhub" ||
+    run.head_branch !== "main" ||
+    typeof number !== "number" ||
+    !Number.isSafeInteger(number) ||
+    number < 1 ||
+    typeof attempt !== "number" ||
+    !Number.isSafeInteger(attempt) ||
+    attempt < 1
+  )
+    throw new Error("Cannot verify the skills.sh workflow run");
+  return {
+    workflowRun: { id: runId, number, attempt },
+    createdAt: typeof run.created_at === "string" ? Date.parse(run.created_at) : Number.NaN,
+  };
+}
 
 async function acceptMirrorWorkflowRun(ctx: ActionCtx, workflowRun: SkillsShMirrorWorkflowRun) {
-  const accept = (legacyWorkflowRun?: SkillsShMirrorWorkflowRun) =>
+  const accept = (
+    extra: {
+      legacyWorkflowRuns?: SkillsShMirrorWorkflowRun[];
+      recoveryCreatedAt?: number;
+    } = {},
+  ) =>
     runMutationRef<WorkflowAdmission>(ctx, internalRefs.skillsShMirror.acceptWorkflowRunInternal, {
       workflowRun,
-      ...(legacyWorkflowRun ? { legacyWorkflowRun } : {}),
+      ...extra,
     });
   let admission = await accept();
   if (admission.status === "legacy") {
-    const { id, attempt } = admission;
-    const response = await fetch(
-      `https://api.github.com/repos/openclaw/clawhub/actions/runs/${id}`,
-      {
-        headers: buildGitHubHeaders({ userAgent: "clawhub/skills-sh-sync" }),
-        redirect: "error",
-        signal: AbortSignal.timeout(10_000),
-      },
-    );
-    if (!response.ok) throw new Error("Cannot verify the previous skills.sh workflow run");
-    const run = asRecord(await response.json());
-    const number = run?.run_number;
-    if (
-      String(run?.id) !== id ||
-      typeof run?.path !== "string" ||
-      !/^\.github\/workflows\/skills-sh-sync\.yml(?:@[^\s]+)?$/.test(run.path) ||
-      asRecord(run.repository)?.full_name !== "openclaw/clawhub" ||
-      typeof number !== "number" ||
-      !Number.isSafeInteger(number) ||
-      number < 1 ||
-      typeof run.run_attempt !== "number" ||
-      !Number.isSafeInteger(run.run_attempt) ||
-      run.run_attempt < attempt
-    )
-      throw new Error("Cannot verify the previous skills.sh workflow run");
-    admission = await accept({ id, number, attempt });
+    let previous: SkillsShMirrorWorkflowRun[] | undefined;
+    try {
+      previous = await Promise.all(
+        admission.previous.map(async ({ id, attempt }) => {
+          const verified = (await readMirrorWorkflowRun(id)).workflowRun;
+          if (verified.attempt < attempt) throw new Error("Cannot verify the previous attempt");
+          return { ...verified, attempt };
+        }),
+      );
+    } catch {
+      // A deleted run cannot seed the old baseline. Verify a fresh run below.
+    }
+    if (previous) admission = await accept({ legacyWorkflowRuns: previous });
   }
-  if (admission.status === "legacy") throw new Error("The previous skills.sh workflow run changed");
+  if (admission.status === "recovery" || admission.status === "legacy") {
+    const latest = await readMirrorWorkflowRun();
+    if (latest.workflowRun.number > workflowRun.number) return "superseded";
+    if (
+      latest.workflowRun.id !== workflowRun.id ||
+      latest.workflowRun.number !== workflowRun.number ||
+      latest.workflowRun.attempt !== workflowRun.attempt ||
+      !Number.isSafeInteger(latest.createdAt)
+    )
+      throw new Error("Cannot verify the latest skills.sh workflow run");
+    admission = await accept({ recoveryCreatedAt: latest.createdAt });
+  }
+  if (admission.status === "legacy" || admission.status === "recovery")
+    throw new Error("Cannot establish skills.sh workflow order");
   return admission.status;
 }
 
@@ -746,7 +789,11 @@ export async function skillsShCatalogTestV1Handler(ctx: ActionCtx, request: Requ
           return text("Superseded skills.sh workflow run", 409, rate.headers);
         }
       } catch {
-        return text("Unable to verify skills.sh workflow run order", 503, rate.headers);
+        return text(
+          "Unable to verify skills.sh workflow run order. Retry GitHub metadata or dispatch a new skills-sh-sync.yml run on main at least one minute after the last mirror control change.",
+          503,
+          rate.headers,
+        );
       }
     }
     if (operation === "mirror-status") {

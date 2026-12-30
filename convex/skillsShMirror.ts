@@ -197,31 +197,73 @@ function compareWorkflowRuns(
   return candidate.attempt - current.attempt;
 }
 
+function legacyWorkflowActor(actor: string | undefined) {
+  const match = /^github-actions:([1-9]\d{0,31}):([1-9]\d*)$/.exec(actor ?? "");
+  if (!match) return null;
+  const attempt = Number(match[2]);
+  return Number.isSafeInteger(attempt) ? { id: match[1]!, attempt } : null;
+}
+
 export const acceptWorkflowRunInternal = internalMutation({
   args: {
     workflowRun: skillsShMirrorWorkflowRunValidator,
-    legacyWorkflowRun: v.optional(skillsShMirrorWorkflowRunValidator),
+    legacyWorkflowRuns: v.optional(v.array(skillsShMirrorWorkflowRunValidator)),
+    recoveryCreatedAt: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     assertSkillsShMirrorEnvironmentAllowed();
     validateWorkflowRun(args.workflowRun);
     const control = await getControl(ctx);
-    if (!control) return { status: "accepted" as const };
+    if (!control) {
+      await ctx.db.insert("skillsShMirrorControls", {
+        key: CONTROL_KEY,
+        enabled: false,
+        paused: true,
+        maxRowsPerRun: 0,
+        maxRowsPerBatch: 0,
+        maxDetailBytes: 0,
+        updatedBy: `github-actions:${args.workflowRun.id}:${args.workflowRun.attempt}`,
+        reason: "Initialize workflow ordering",
+        updatedAt: Date.now(),
+        workflowRun: args.workflowRun,
+      });
+      return { status: "accepted" as const };
+    }
     let current = control.workflowRun;
-    if (!current && control.latestCompletedLeaderboardRunId) {
-      const completed = await ctx.db.get(control.latestCompletedLeaderboardRunId);
-      const legacy = /^github-actions:([1-9]\d{0,31}):([1-9]\d*)$/.exec(completed?.actor ?? "");
-      if (legacy) {
-        const id = legacy[1]!;
-        const attempt = Number(legacy[2]);
-        if (!Number.isSafeInteger(attempt))
-          throw new ConvexError("Invalid stored skills.sh workflow attempt");
-        const baseline = args.legacyWorkflowRun;
-        if (!baseline || baseline.id !== id || baseline.attempt !== attempt) {
-          return { status: "legacy" as const, id, attempt };
+    if (!current) {
+      // A fresh run verified as GitHub's latest can recover deleted history or
+      // a manual control update. Leave a minute for clock skew and recheck the
+      // durable timestamp in this transaction after the HTTP lookup.
+      const recovered =
+        args.recoveryCreatedAt !== undefined &&
+        Number.isSafeInteger(args.recoveryCreatedAt) &&
+        args.recoveryCreatedAt > control.updatedAt + 60_000 &&
+        args.recoveryCreatedAt <= Date.now() + 60_000;
+      if (!recovered) {
+        const operator = legacyWorkflowActor(control.updatedBy);
+        if (operator) {
+          const completed = control.latestCompletedLeaderboardRunId
+            ? await ctx.db.get(control.latestCompletedLeaderboardRunId)
+            : null;
+          const imported = legacyWorkflowActor(completed?.actor);
+          const actors = new Map([[operator.id, operator]]);
+          if (imported && (actors.get(imported.id)?.attempt ?? 0) < imported.attempt)
+            actors.set(imported.id, imported);
+          const previous = [...actors.values()];
+          for (const { id, attempt } of previous) {
+            const baseline = args.legacyWorkflowRuns?.find(
+              (run) => run.id === id && run.attempt === attempt,
+            );
+            if (!baseline) return { status: "legacy" as const, previous };
+            validateWorkflowRun(baseline);
+            if (!current || compareWorkflowRuns(baseline, current) > 0) current = baseline;
+          }
+        } else if (
+          control.latestCompletedLeaderboardRunId ||
+          (await ctx.db.query("skillsShMirrorRuns").withIndex("by_started_at").first())
+        ) {
+          return { status: "recovery" as const };
         }
-        validateWorkflowRun(baseline);
-        current = baseline;
       }
     }
     const comparison = current ? compareWorkflowRuns(args.workflowRun, current) : 1;

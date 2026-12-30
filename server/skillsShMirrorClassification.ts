@@ -20,8 +20,13 @@ const MAX_CLASSIFICATION_TEXT_LENGTH = 40_000;
 
 type ClassificationConfidence = "high" | "medium" | "low";
 
-type MirrorClassification = Omit<
+type CompleteClassificationState = Extract<
   SkillsShMirrorClassificationState,
+  { inferredCategories: string[] }
+>;
+
+type MirrorClassification = Omit<
+  CompleteClassificationState,
   | "externalId"
   | "slug"
   | "displayName"
@@ -72,9 +77,10 @@ type EnrichedMirrorRow<T> = T extends QuarantinedMirrorRow ? T : T & MirrorClass
 function hasReusableClassification(
   row: ClassifiableMirrorRow,
   state: SkillsShMirrorClassificationState | undefined,
-): state is SkillsShMirrorClassificationState {
+): state is CompleteClassificationState {
   return (
     state !== undefined &&
+    "inferredCategories" in state &&
     state.slug === row.slug &&
     state.displayName === row.displayName &&
     (row.detail === undefined

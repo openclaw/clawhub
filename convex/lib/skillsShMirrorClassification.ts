@@ -9,8 +9,18 @@ export function getSkillsShMirrorClassificationState(
       })
     | null,
 ) {
+  if (!digest) return null;
+  const identity = {
+    externalId: digest.externalId,
+    slug: digest.slug,
+    displayName: digest.displayName,
+    ...(digest.sourceContentHash ? { sourceContentHash: digest.sourceContentHash } : {}),
+    ...(digest.githubPublication ? { githubPublication: digest.githubPublication } : {}),
+    ...(digest.pendingGithubPublication
+      ? { pendingGithubPublication: digest.pendingGithubPublication }
+      : {}),
+  };
   if (
-    !digest ||
     !digest.inferredCategories ||
     !digest.inferredTopics ||
     !digest.inferredCategoryConfidence ||
@@ -21,17 +31,10 @@ export function getSkillsShMirrorClassificationState(
     !digest.inferredTopicInputHash ||
     digest.inferredAt === undefined
   ) {
-    return null;
+    return digest.githubPublication || digest.pendingGithubPublication ? identity : null;
   }
   return {
-    externalId: digest.externalId,
-    slug: digest.slug,
-    displayName: digest.displayName,
-    ...(digest.sourceContentHash ? { sourceContentHash: digest.sourceContentHash } : {}),
-    ...(digest.githubPublication ? { githubPublication: digest.githubPublication } : {}),
-    ...(digest.pendingGithubPublication
-      ? { pendingGithubPublication: digest.pendingGithubPublication }
-      : {}),
+    ...identity,
     inferredCategories: digest.inferredCategories,
     inferredTopics: digest.inferredTopics,
     inferredCategoryConfidence: digest.inferredCategoryConfidence,

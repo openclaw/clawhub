@@ -384,10 +384,15 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
   on the next scheduled run within that window.
 - Production operator calls use the verified GitHub workflow run number and
   attempt. The newest accepted run supersedes earlier runs and attempts,
-  including delayed dispatches. On upgrade, the last completed leaderboard
-  import's verified actor identifies the previous run. Its workflow number is
-  resolved from GitHub before accepting a request. When that lookup fails,
-  the operator leaves the mirror unchanged and the caller can retry.
+  including delayed dispatches. The first status request persists the order even
+  when the mirror has never been configured. On upgrade, GitHub verifies the
+  workflow identities from the last control update and completed leaderboard
+  import. The newest verified number and attempt form the baseline. If the last
+  operator was a person or GitHub no longer has that history, only the latest
+  official workflow on main can establish the baseline, and GitHub must have
+  created it at least one minute after the last durable control update. Retry
+  failed GitHub lookups or dispatch a fresh workflow after that interval.
+  Earlier requests cannot change ingestion or public visibility.
 - Verified activation applies that same freshness rule at snapshot generation.
   An expired Trending import yields a native-only Trending snapshot while
   independently eligible external catalog listings can become public. The
@@ -398,9 +403,10 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
   controls. It prepares native-only Trending, imports the leaderboard and Trending
   views, checks their accounting, and pauses ingestion. Its receipt records the
   closed gate, disabled scan controls, paused ingestion, and zero scan admissions.
-  Successful import-only receipts include operational counts and run IDs while
+  Successful receipts in every mode include operational counts and run IDs while
   omitting sampled listings, conflicts, and source snapshots containing upstream
-  metadata from the public workflow log and artifact.
+  metadata from the public workflow log and artifact. The global gate can be
+  open while individual records remain hidden.
   `verify-and-activate` explicitly permits the existing verified publication path
   to open a closed gate. An operator closing the gate during an active run must
   also pause ingestion to invalidate any concurrent activation.

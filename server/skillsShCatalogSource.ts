@@ -1240,6 +1240,7 @@ export async function resolveSkillsShMirrorGitHubPublication(
       MAX_GITHUB_TREE_BYTES,
     );
     oldTrees = parseGitHubTreeSnapshot(historical.commit, tree)?.trees;
+    if (!oldTrees) sourceUnavailable = true;
   }
   for (const [path, treeSha] of args.folders) {
     let point = current;

@@ -1438,7 +1438,11 @@ describe("skills.sh Vercel source boundary", () => {
       ]) {
         const values = responses();
         values[`${base}/git/trees/${old}?recursive=1`] = tree;
-        expect((await resolve(values)).publications.size).toBe(0);
+        const result = await resolve(values);
+        expect(result.publications.size).toBe(0);
+        expect(result.missingReason).toBe(
+          tree.truncated ? "source-unavailable" : "no-publication-evidence",
+        );
       }
     });
 
