@@ -10,6 +10,7 @@ vi.mock("../lib/httpRateLimit", () => ({
 
 vi.mock("../lib/githubAuth", () => ({
   buildGitHubApiHeaders: vi.fn(async () => ({ Authorization: "Bearer placeholder" })),
+  buildGitHubHeaders: vi.fn(() => ({ "User-Agent": "clawhub/skills-sh-sync" })),
 }));
 
 vi.mock("../lib/githubActionsOidc", async (importOriginal) => {
@@ -104,6 +105,7 @@ describe("skills.sh catalog Test HTTP API", () => {
       eventName: "schedule",
       runId: "603",
       runAttempt: "1",
+      runNumber: 1986,
       sha: "a".repeat(40),
     } as never);
     const nativeTrending = {
@@ -122,7 +124,7 @@ describe("skills.sh catalog Test HTTP API", () => {
       .mockResolvedValueOnce(nativeTrending);
 
     const response = await skillsShCatalogTestV1Handler(
-      { runQuery } as never,
+      { runQuery, runMutation: vi.fn(async () => ({ status: "accepted" })) } as never,
       new Request("https://wry-manatee-359.convex.site/api/v1/operator/skills-sh/mirror", {
         method: "POST",
         headers: { Authorization: "Bearer github-oidc-token" },
@@ -148,11 +150,14 @@ describe("skills.sh catalog Test HTTP API", () => {
       eventName: "schedule",
       runId: "603",
       runAttempt: "1",
+      runNumber: 1986,
       sha: workflowSha,
     } as never);
     const runQuery = vi.fn(async () => ({ runs: [], control: null }));
     const runAction = vi.fn(async () => ({ ok: true, activated: true }));
-    const runMutation = vi.fn(async () => ({ ok: true, enabled: false }));
+    const runMutation = vi.fn(async (_ref: unknown, args: { workflowRun?: unknown }) =>
+      args.workflowRun ? { status: "accepted" } : { ok: true, enabled: false },
+    );
     const invoke = (body: Record<string, unknown>) =>
       skillsShCatalogTestV1Handler(
         { runQuery, runAction, runMutation } as never,
@@ -198,6 +203,134 @@ describe("skills.sh catalog Test HTTP API", () => {
       confirm: "deactivate-skills-sh-public-production",
     });
   });
+
+  it.each(["", "@main", "@refs/heads/main"])(
+    "seeds the previous workflow number from a path ending %s and rejects a delayed request before dispatch",
+    async (suffix) => {
+      vi.stubEnv("CLAWHUB_ENV", "production");
+      vi.stubEnv("CLAWHUB_DEPLOYMENT_NAME", "wry-manatee-359");
+      vi.stubEnv("CLAWHUB_SKILLS_SH_ROLLOUT_MODE", "production");
+      vi.mocked(verifyGitHubActionsSkillsShSyncJwt).mockResolvedValue({
+        runId: "52382238358",
+        runNumber: 1985,
+        runAttempt: "1",
+      } as never);
+      const runMutation = vi
+        .fn()
+        .mockResolvedValueOnce({ status: "legacy", previous: [{ id: "52383188752", attempt: 1 }] })
+        .mockResolvedValueOnce({ status: "superseded" });
+      const runQuery = vi.fn();
+      const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        Response.json({
+          id: 52383188752,
+          path: ".github/workflows/skills-sh-sync.yml" + suffix,
+          run_number: 1986,
+          run_attempt: 1,
+          head_branch: "main",
+          repository: { full_name: "openclaw/clawhub" },
+        }),
+      );
+      try {
+        const response = await skillsShCatalogTestV1Handler(
+          { runQuery, runMutation } as never,
+          new Request("https://example.com/api/v1/operator/skills-sh/mirror", {
+            method: "POST",
+            headers: { Authorization: "Bearer github-oidc-token" },
+            body: JSON.stringify({ operation: "mirror-status" }),
+          }),
+        );
+        expect(response.status).toBe(409);
+        expect(runQuery).not.toHaveBeenCalled();
+        expect(fetchMock).toHaveBeenCalledWith(
+          "https://api.github.com/repos/openclaw/clawhub/actions/runs/52383188752",
+          expect.objectContaining({ redirect: "error" }),
+        );
+        expect(runMutation).toHaveBeenLastCalledWith(
+          internal.skillsShMirror.acceptWorkflowRunInternal,
+          {
+            workflowRun: { id: "52382238358", number: 1985, attempt: 1 },
+            legacyWorkflowRuns: [{ id: "52383188752", number: 1986, attempt: 1 }],
+          },
+        );
+      } finally {
+        fetchMock.mockRestore();
+      }
+    },
+  );
+
+  it.each(["deleted", "manual", "delayed", "too-early"] as const)(
+    "recovers a legacy %s workflow through the latest main run",
+    async (scenario) => {
+      vi.stubEnv("CLAWHUB_ENV", "production");
+      vi.stubEnv("CLAWHUB_DEPLOYMENT_NAME", "wry-manatee-359");
+      vi.stubEnv("CLAWHUB_SKILLS_SH_ROLLOUT_MODE", "production");
+      const delayed = scenario === "delayed";
+      const runId = delayed ? "200" : "300";
+      vi.mocked(verifyGitHubActionsSkillsShSyncJwt).mockResolvedValue({
+        runId,
+        runNumber: delayed ? 2 : 3,
+        runAttempt: "1",
+      } as never);
+      const runMutation = vi
+        .fn()
+        .mockResolvedValueOnce(
+          scenario === "deleted"
+            ? { status: "legacy", previous: [{ id: "100", attempt: 1 }] }
+            : { status: "recovery" },
+        );
+      if (!delayed)
+        runMutation.mockResolvedValueOnce({
+          status: scenario === "too-early" ? "recovery" : "accepted",
+        });
+      const runQuery = vi.fn(async () => ({}));
+      const fetchMock = vi.spyOn(globalThis, "fetch");
+      if (scenario === "deleted")
+        fetchMock.mockResolvedValueOnce(new Response(null, { status: 404 }));
+      fetchMock.mockResolvedValueOnce(
+        Response.json({
+          workflow_runs: [
+            {
+              id: 300,
+              path: ".github/workflows/skills-sh-sync.yml",
+              run_number: 3,
+              run_attempt: 1,
+              head_branch: "main",
+              created_at: "2026-12-30T12:00:00Z",
+              repository: { full_name: "openclaw/clawhub" },
+            },
+          ],
+        }),
+      );
+      try {
+        const response = await skillsShCatalogTestV1Handler(
+          { runQuery, runMutation } as never,
+          new Request("https://example.com/api/v1/operator/skills-sh/mirror", {
+            method: "POST",
+            headers: { Authorization: "Bearer github-oidc-token" },
+            body: JSON.stringify({ operation: "mirror-status" }),
+          }),
+        );
+        expect(response.status).toBe(delayed ? 409 : scenario === "too-early" ? 503 : 200);
+        if (scenario === "too-early") expect(await response.text()).toContain("dispatch a new");
+        if (delayed || scenario === "too-early") expect(runQuery).not.toHaveBeenCalled();
+        else expect(runQuery).toHaveBeenCalledTimes(2);
+        if (!delayed)
+          expect(runMutation).toHaveBeenLastCalledWith(
+            internal.skillsShMirror.acceptWorkflowRunInternal,
+            {
+              workflowRun: { id: "300", number: 3, attempt: 1 },
+              recoveryCreatedAt: Date.parse("2026-12-30T12:00:00Z"),
+            },
+          );
+        expect(fetchMock).toHaveBeenCalledWith(
+          "https://api.github.com/repos/openclaw/clawhub/actions/workflows/skills-sh-sync.yml/runs?branch=main&per_page=1",
+          expect.objectContaining({ redirect: "error" }),
+        );
+      } finally {
+        fetchMock.mockRestore();
+      }
+    },
+  );
 
   it("returns 404 before rate limiting or authentication while rollout is off", async () => {
     vi.stubEnv("CLAWHUB_SKILLS_SH_ROLLOUT_MODE", "off");

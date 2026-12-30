@@ -119,6 +119,25 @@ only under the existing local/permanent-Test fixture policy. It checks the curre
 repository and returns only the public canonical route and reference on redirects.
 No hosted archive or duplicated alias/adoption row is created for GitHub-backed content.
 
+An incomplete GitHub lookup can retain a previously observed folder path while
+the canonical repository and upstream content hash still match. The retained
+path supports native compatibility redirects only. The importer clears the
+external commit, tree, and scan when applying an unpinned observation, and
+never combines the previous path with a newly supplied commit or tree. The
+existing cooldown can still retain an entire previously eligible version.
+Changed source identity clears the path when the observation is applied.
+
+For an existing unpinned record that lost this path, an admin can restore one
+independently verified native reference through
+`maintenance:restoreSkillsShNativeReferenceInternal`. The operator first
+matches the stored upstream Markdown to a unique GitHub folder. The mutation
+requires paused ingestion, the exact mirror identity and source hash, and a
+current public native target with the expected skill ID, commit, and folder
+hash. Empty path and commit strings from earlier imports count as missing.
+It defaults to a dry run, writes an audit record on change, and leaves
+the external record unpinned and ineligible for publication. The operation is
+retained for bounded repairs of older records.
+
 The LeaderboardCoup source hold also applies to native GitHub import, Repo Sync,
 and current or historical native GitHub installation and download handoffs.
 Both the requested repository and GitHub's canonical repository are checked
@@ -248,8 +267,17 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
     earlier ClawHub observation still requires the qualifying repeat.
     Age is measured in elapsed hours.
     All required GitHub pins finish before optional publication lookups start.
-    Their shared 15-second deadline starts when the first eligible pin is
-    resolved. If pinning uses that time, optional lookups are skipped.
+    Their shared 15-second deadline starts after the required pins finish.
+    An existing mature public-event proof for the exact freshly verified folder
+    can be reused. The importer retries missing or still-young evidence on later
+    observations. When proof is missing, the importer records the folder
+    identity and whether the lookup reached its deadline, encountered a rate
+    limit or source failure, or found no qualifying public history. If a recent
+    event supplies a still-young proof, an incomplete history lookup retains
+    both the proof and its diagnostic. This diagnostic never grants age.
+    A quota diagnostic means a read was throttled or skipped at the quota floor.
+    A response with incomplete data records a source failure even when it
+    reaches that floor.
     The deadline covers streamed response bodies. Optional lookups also
     stop when GitHub reports 2,500 or fewer
     requests remaining or responds with HTTP 403 or 429. If optional lease
@@ -355,19 +383,37 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
   them may hydrate through the existing mirror normalizer per run; the rest are
   skipped, and the next leaderboard run tombstones hydrated rows outside its
   window.
-- `.github/workflows/skills-sh-sync.yml` schedules the production sync on Sundays at
-  03:00 `America/Los_Angeles`. Canonical Trending still admits skills.sh rows
-  only from a completed Trending run younger than 50 hours. Without another
-  successful sync, those rows age out before the following Sunday.
+- `.github/workflows/skills-sh-sync.yml` schedules the production sync daily at
+  03:00 `America/Los_Angeles`. Canonical Trending admits skills.sh rows only
+  from a completed Trending run younger than 50 hours. A missed day can recover
+  on the next scheduled run within that window.
+- Production operator calls use the verified GitHub workflow run number and
+  attempt. The newest accepted run supersedes earlier runs and attempts,
+  including delayed dispatches. The first status request persists the order even
+  when the mirror has never been configured. On upgrade, GitHub verifies the
+  workflow identities from the last control update and completed leaderboard
+  import, recovering the import from its capture when the pointer is missing
+  or invalid. The newest verified number and attempt form the baseline. If the
+  last operator or import cannot be identified, or GitHub no longer has that
+  history, only the latest official workflow on main can establish the baseline.
+  GitHub must have created it at least one minute after the last durable control
+  update. Retry failed GitHub lookups or dispatch a fresh workflow after that
+  interval. Requests arriving from superseded workflows cannot change ingestion
+  or public visibility.
+- Verified activation applies that same freshness rule at snapshot generation.
+  An expired Trending import yields a native-only Trending snapshot while
+  independently eligible external catalog listings can become public. The
+  activation still verifies both completed imports and the full catalog.
 - Scheduled and default manual runs use `refresh`. They require the public gate
   to be open at the start and recheck it before requesting verified publication.
   A manually selected `import-only` run requires a closed gate and disabled scan
   controls. It prepares native-only Trending, imports the leaderboard and Trending
   views, checks their accounting, and pauses ingestion. Its receipt records the
   closed gate, disabled scan controls, paused ingestion, and zero scan admissions.
-  Successful import-only receipts include operational counts and run IDs while
+  Successful receipts in every mode include operational counts and run IDs while
   omitting sampled listings, conflicts, and source snapshots containing upstream
-  metadata from the public workflow log and artifact.
+  metadata from the public workflow log and artifact. The global gate can be
+  open while individual records remain hidden.
   `verify-and-activate` explicitly permits the existing verified publication path
   to open a closed gate. An operator closing the gate during an active run must
   also pause ingestion to invalidate any concurrent activation.

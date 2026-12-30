@@ -565,6 +565,7 @@ describe("verifyGitHubActionsSkillsShSyncJwt", () => {
       actor_id: "41898282",
       run_id: "603",
       run_attempt: "1",
+      run_number: "1986",
       iss: "https://token.actions.githubusercontent.com",
       aud: "clawhub",
       exp: Math.floor(Date.now() / 1000) + 300,
@@ -578,6 +579,7 @@ describe("verifyGitHubActionsSkillsShSyncJwt", () => {
     ).resolves.toMatchObject({
       repository: "openclaw/clawhub",
       workflowFilename: "skills-sh-sync.yml",
+      runNumber: 1986,
       environment: "Production",
       eventName: "schedule",
       sha: workflowSha,

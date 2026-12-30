@@ -382,8 +382,7 @@ describe("skills.sh production mirror route", () => {
         publicationDeadline.abort();
         await new Promise<void>((resolve) => setImmediate(resolve));
         finishRenewal(new Response("renewal unavailable", { status: 503 }));
-        expect(pinnedAtDeadlineStart).toBeGreaterThan(0);
-        expect(pinnedAtDeadlineStart).toBeLessThan(repositories);
+        expect(pinnedAtDeadlineStart).toBe(repositories);
         expect(pinnedWhenRenewing).toBe(repositories);
         expect(optionalRequests).toBeGreaterThan(0);
       }
@@ -392,8 +391,8 @@ describe("skills.sh production mirror route", () => {
       expect(response.status, JSON.stringify(result)).toBe(validLease ? 200 : 502);
       expect(operations.map((operation) => operation.operation)).toEqual([
         "mirror-batch-claim",
-        "mirror-batch-claim",
         "mirror-classification-states",
+        "mirror-batch-claim",
         "mirror-batch",
         ...(validLease ? [] : ["mirror-batch-release"]),
       ]);
@@ -408,8 +407,12 @@ describe("skills.sh production mirror route", () => {
           githubTreeSha: tree,
         })),
       });
-      for (const item of submitted.rows as Array<Record<string, unknown>>)
+      for (const item of submitted.rows as Array<Record<string, unknown>>) {
         expect(item).not.toHaveProperty("githubPublication");
+        expect(item).toMatchObject({
+          githubPublicationLookup: { reason: stall ? "deadline" : "source-unavailable" },
+        });
+      }
     },
   );
 

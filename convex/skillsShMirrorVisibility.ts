@@ -7,7 +7,9 @@ import { internalAction, internalMutation, internalQuery } from "./functions";
 import {
   buildExternalCanonicalTrendingCandidate,
   type CanonicalTrendingCandidate,
+  isFreshExternalTrendingRun,
   retainCanonicalTrendingLaneCandidates,
+  SKILLS_SH_TRENDING_RUN_MAX_AGE_MS,
 } from "./lib/canonicalTrending";
 import { getRuntimeRolloutCapabilities } from "./lib/rolloutCapabilities";
 import { getSkillsShMirrorCooldownDays } from "./lib/skillsShMirrorCooldown";
@@ -1093,24 +1095,32 @@ export const verifyAndActivateInternal = internalAction({
       )) as {
         status: "ready" | "unavailable";
         snapshotId?: string;
+        generatedAt?: string;
         sourceCounts?: { skillsShTrending: number };
         nativePool?: { poolId: string; reused: boolean };
       };
+      const snapshotGeneratedAt = Date.parse(trendingSnapshot.generatedAt ?? "");
       if (
         trendingSnapshot.status !== "ready" ||
         !trendingSnapshot.nativePool ||
         !trendingSnapshot.sourceCounts ||
-        !trendingSnapshot.snapshotId
+        !trendingSnapshot.snapshotId ||
+        !Number.isFinite(snapshotGeneratedAt)
       ) {
         throw new Error("skills.sh Trending activation snapshot failed source verification");
       }
       if (trendingSnapshot.nativePool.reused !== true) {
         throw new Error("skills.sh activation must reuse the verified native candidate pool");
       }
-      if (
-        trendingSnapshot.sourceCounts.skillsShTrending !==
-        corpusAudit.counts.activationRunTrendingSelected
-      ) {
+      // The import can expire during the audit. Match the materializer's snapshot time.
+      const expectedSkillsShTrending = isFreshExternalTrendingRun(
+        { runId: trendingRun._id, completedAt: trendingRun.completedAt ?? null },
+        snapshotGeneratedAt,
+        SKILLS_SH_TRENDING_RUN_MAX_AGE_MS,
+      )
+        ? corpusAudit.counts.activationRunTrendingSelected
+        : 0;
+      if (trendingSnapshot.sourceCounts.skillsShTrending !== expectedSkillsShTrending) {
         throw new Error("skills.sh Trending activation snapshot failed source verification");
       }
       const publication = (await ctx.runMutation(
@@ -1122,7 +1132,7 @@ export const verifyAndActivateInternal = internalAction({
           trendingRunId: trendingRun._id,
           snapshotId: trendingSnapshot.snapshotId,
           nativePoolId: trendingSnapshot.nativePool.poolId,
-          expectedSkillsShTrending: trendingSnapshot.sourceCounts.skillsShTrending,
+          expectedSkillsShTrending,
         } as never,
       )) as {
         leaderboardRunId: MirrorRun["_id"];
@@ -1137,7 +1147,10 @@ export const verifyAndActivateInternal = internalAction({
         activated: true as const,
         leaderboard,
         trending,
-        corpus: corpusAudit.counts,
+        corpus: {
+          ...corpusAudit.counts,
+          activationRunTrendingSelected: expectedSkillsShTrending,
+        },
         trendingSnapshot,
         leaderboardRunId: publication.leaderboardRunId,
         trendingRunId: publication.trendingRunId,

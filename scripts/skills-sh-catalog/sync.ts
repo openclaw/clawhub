@@ -93,9 +93,7 @@ function receiptFields(value: unknown, keys: string[]) {
   );
 }
 
-// The workflow publishes its receipt. Closed-catalog imports must keep sampled
-// listings, conflict details and encoded source snapshots out of successful receipts.
-function importOnlyStatusReceipt(status: MirrorRun) {
+function publicStatusReceipt(status: MirrorRun) {
   return {
     control: receiptFields(status.control, ["enabled", "paused"]),
     invariants: receiptFields(status.invariants, [
@@ -107,7 +105,7 @@ function importOnlyStatusReceipt(status: MirrorRun) {
   };
 }
 
-function importOnlyRunReceipt(run: MirrorRun) {
+function publicRunReceipt(run: MirrorRun) {
   return {
     ...receiptFields(run, [
       "runId",
@@ -115,11 +113,18 @@ function importOnlyRunReceipt(run: MirrorRun) {
       "status",
       "sourceTotal",
       "sourceSnapshotHash",
+      "sourceCaptureWrites",
+      "sourcePageSize",
+      "sourceMeasuredAt",
+      "sourceDurationMs",
       "startedAt",
       "completedAt",
       "updatedAt",
       "page",
       "offset",
+      "activatedTrendingRunId",
+      "activationSnapshotId",
+      "activatedAt",
     ]),
     counts: receiptFields(run.counts, [
       "observed",
@@ -159,22 +164,93 @@ function importOnlyRunReceipt(run: MirrorRun) {
   };
 }
 
-function importOnlyNativeReceipt(preflight: MirrorRun) {
-  const nativeTrending = optionalRecord(preflight.nativeTrending);
-  const pool = optionalRecord(nativeTrending?.nativePool);
+function publicTrendingReceipt(value: unknown) {
+  const trending = optionalRecord(value);
+  if (!trending) return null;
+  const pool = optionalRecord(trending.nativePool);
   return {
-    nativeTrending: {
-      ...receiptFields(nativeTrending, ["status", "snapshotId"]),
-      sourceCounts: receiptFields(nativeTrending?.sourceCounts, [
-        "clawhubTrending",
-        "clawhubRising",
-        "skillsShTrending",
-      ]),
-      nativePool: {
-        ...receiptFields(pool, ["poolId"]),
-        sourceCounts: receiptFields(pool?.sourceCounts, ["clawhubTrending", "clawhubRising"]),
-      },
-    },
+    ...receiptFields(trending, [
+      "status",
+      "snapshotId",
+      "generatedAt",
+      "windowHours",
+      "rankingVersion",
+      "reused",
+      "totalItems",
+      "durationMs",
+    ]),
+    sourceCounts: receiptFields(trending.sourceCounts, [
+      "clawhubTrending",
+      "clawhubRising",
+      "skillsShTrending",
+    ]),
+    operations: receiptFields(trending.operations, [
+      "documentsRead",
+      "documentsWritten",
+      "functionCalls",
+    ]),
+    ...(pool
+      ? {
+          nativePool: {
+            ...receiptFields(pool, ["poolId", "reused"]),
+            sourceCounts: receiptFields(pool.sourceCounts, ["clawhubTrending", "clawhubRising"]),
+            operations: receiptFields(pool.operations, [
+              "documentsRead",
+              "documentsWritten",
+              "functionCalls",
+            ]),
+          },
+        }
+      : {}),
+  };
+}
+
+function publicActivationReceipt(activation: MirrorRun | null) {
+  if (!activation) return null;
+  return {
+    ...receiptFields(activation, [
+      "ok",
+      "environment",
+      "activated",
+      "reconciledAfterTimeout",
+      "leaderboardRunId",
+      "trendingRunId",
+      "snapshotId",
+      "activatedAt",
+      "scansPlanned",
+      "scansAdmitted",
+    ]),
+    leaderboard: receiptFields(activation.leaderboard, ["sourceTotal", "accepted", "rejected"]),
+    trending: receiptFields(activation.trending, [
+      "sourceTotal",
+      "joined",
+      "missing",
+      "updated",
+      "hydrated",
+    ]),
+    corpus: receiptFields(activation.corpus, [
+      "total",
+      "active",
+      "sourceEligible",
+      "eligible",
+      "claimExcluded",
+      "claimFailed",
+      "claimPromoted",
+      "claimRetrying",
+      "cooldownPending",
+      "cooldownHeld",
+      "securityHeld",
+      "missingSecurityHold",
+      "eligiblePublished",
+      "hiddenEligible",
+      "unsafePublished",
+      "stale",
+      "tombstoned",
+      "activationRunAccepted",
+      "activationRunTrendingEligible",
+      "activationRunTrendingSelected",
+    ]),
+    trendingSnapshot: publicTrendingReceipt(activation.trendingSnapshot),
   };
 }
 
@@ -681,15 +757,20 @@ export async function runSkillsShSync(options: {
       startedAt: new Date(startedAt).toISOString(),
       completedAt: new Date(now()).toISOString(),
       durationMs: now() - startedAt,
-      before: importOnly ? importOnlyStatusReceipt(before) : before,
+      before: publicStatusReceipt(before),
       ...(nativeBefore
-        ? { nativeBefore: importOnly ? importOnlyNativeReceipt(nativeBefore) : nativeBefore }
+        ? {
+            nativeBefore: {
+              ...receiptFields(nativeBefore, ["ok", "environment", "reconciledAfterTimeout"]),
+              nativeTrending: publicTrendingReceipt(nativeBefore.nativeTrending),
+            },
+          }
         : {}),
-      ...(recovered ? { recovered: importOnly ? importOnlyRunReceipt(recovered) : recovered } : {}),
-      leaderboard: importOnly ? importOnlyRunReceipt(leaderboard) : leaderboard,
-      trending: importOnly ? importOnlyRunReceipt(trending) : trending,
-      activation,
-      after: importOnly ? importOnlyStatusReceipt(after) : after,
+      ...(recovered ? { recovered: publicRunReceipt(recovered) } : {}),
+      leaderboard: publicRunReceipt(leaderboard),
+      trending: publicRunReceipt(trending),
+      activation: publicActivationReceipt(activation),
+      after: publicStatusReceipt(after),
       scansPlanned: 0 as const,
       scansAdmitted: 0 as const,
     };
