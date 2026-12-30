@@ -275,6 +275,9 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
     limit or source failure, or found no qualifying public history. If a recent
     event supplies a still-young proof, an incomplete history lookup retains
     both the proof and its diagnostic. This diagnostic never grants age.
+    A quota diagnostic means a read was throttled or skipped at the quota floor.
+    A response with incomplete data records a source failure even when it
+    reaches that floor.
     The deadline covers streamed response bodies. Optional lookups also
     stop when GitHub reports 2,500 or fewer
     requests remaining or responds with HTTP 403 or 429. If optional lease

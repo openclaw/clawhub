@@ -923,13 +923,13 @@ async function fetchGitHubRepoTreeSnapshot(
     userAgent: "clawhub/skills-sh-mirror",
     fetchImpl: options.fetchImpl,
   });
-  const payload = await fetchGitHubSourceJson(
+  const response = await fetchGitHubSourceJson(
     `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${commit}?recursive=1`,
     headers,
     MAX_GITHUB_TREE_BYTES,
     options,
   );
-  return parseGitHubTreeSnapshot(commit, payload);
+  return "value" in response ? parseGitHubTreeSnapshot(commit, response.value) : null;
 }
 
 async function fetchGitHubSourceJson(
@@ -937,9 +937,12 @@ async function fetchGitHubSourceJson(
   headers: Record<string, string>,
   maximumBytes: number,
   options: GitHubSourceFetch,
-): Promise<unknown> {
+): Promise<
+  | { value: unknown }
+  | { failure: Exclude<SkillsShMirrorPublicationLookup["reason"], "no-publication-evidence"> }
+> {
   await options.beforeRequest?.();
-  if (options.signal?.aborted) return null;
+  if (options.signal?.aborted) return { failure: "deadline" };
   options.accountRequest();
   let response: Response;
   try {
@@ -949,21 +952,22 @@ async function fetchGitHubSourceJson(
       ...(options.signal ? { signal: options.signal } : {}),
     });
   } catch {
-    return null;
+    return { failure: options.signal?.aborted ? "deadline" : "source-unavailable" };
   }
+  const throttled = response.status === 429 || response.status === 403;
   if (options.rateBudget) {
     const remaining = response.headers.get("x-ratelimit-remaining");
     if (remaining !== null && /^\d+$/.test(remaining)) {
       options.rateBudget.remaining = Math.min(options.rateBudget.remaining, Number(remaining));
     }
     // A secondary-limit 403 can omit Retry-After and retain primary quota.
-    if (response.status === 429 || response.status === 403) {
+    if (throttled) {
       options.rateBudget.remaining = 0;
     }
   }
   if (!response.ok) {
     await cancelResponseBody(response);
-    return null;
+    return { failure: throttled ? "rate-limit" : "source-unavailable" };
   }
   let body: Awaited<ReturnType<typeof readBoundedResponseBytes>>;
   try {
@@ -974,13 +978,14 @@ async function fetchGitHubSourceJson(
       options.accountBytes,
     );
   } catch {
-    return null;
+    return { failure: options.signal?.aborted ? "deadline" : "source-unavailable" };
   }
-  if (!body.ok || body.bytes === null) return null;
+  if (!body.ok || body.bytes === null)
+    return { failure: options.signal?.aborted ? "deadline" : "source-unavailable" };
   try {
-    return JSON.parse(new TextDecoder().decode(body.bytes));
+    return { value: JSON.parse(new TextDecoder().decode(body.bytes)) };
   } catch {
-    return null;
+    return { failure: "source-unavailable" };
   }
 }
 
@@ -1035,28 +1040,26 @@ export async function resolveSkillsShMirrorGitHubPublication(
   const publications = new Map<string, SkillsShMirrorGithubPublication>();
   let sourceRequests = 0;
   let sourceBytes = 0;
-  let sourceUnavailable = false;
+  let missingReason: SkillsShMirrorPublicationLookup["reason"] = "no-publication-evidence";
   const rateBudget = options.rateBudget ?? { remaining: Number.POSITIVE_INFINITY };
   const signal = options.signal ?? AbortSignal.timeout(MAX_GITHUB_PUBLICATION_BATCH_MS);
   const result = () => ({
     publications,
     sourceRequests,
     sourceBytes,
-    missingReason: (signal.aborted
-      ? "deadline"
-      : rateBudget.sourceUnavailable
-        ? "source-unavailable"
-        : rateBudget.remaining <= MIN_GITHUB_PUBLICATION_REMAINING_REQUESTS
-          ? "rate-limit"
-          : sourceUnavailable
-            ? "source-unavailable"
-            : "no-publication-evidence") as SkillsShMirrorPublicationLookup["reason"],
+    missingReason,
   });
-  if (
-    signal.aborted ||
-    !args.folders.size ||
-    rateBudget.remaining <= MIN_GITHUB_PUBLICATION_REMAINING_REQUESTS
-  ) {
+  const stopReason = () =>
+    signal.aborted
+      ? "deadline"
+      : rateBudget.remaining <= MIN_GITHUB_PUBLICATION_REMAINING_REQUESTS
+        ? rateBudget.sourceUnavailable
+          ? "source-unavailable"
+          : "rate-limit"
+        : null;
+  const initialStop = stopReason();
+  if (initialStop || !args.folders.size) {
+    if (initialStop) missingReason = initialStop;
     return result();
   }
   const now = options.now ?? Date.now();
@@ -1088,7 +1091,6 @@ export async function resolveSkillsShMirrorGitHubPublication(
       // valid. Keep resolved pins and let the final Convex write check it.
       rateBudget.remaining = 0;
       rateBudget.sourceUnavailable = true;
-      sourceUnavailable = true;
       return null;
     } finally {
       if (abort) signal.removeEventListener("abort", abort);
@@ -1100,19 +1102,25 @@ export async function resolveSkillsShMirrorGitHubPublication(
       fetchImpl: (input, init) => options.fetchImpl(input, { ...init, signal }),
     }),
   );
-  if (!headers || signal.aborted) return result();
+  if (!headers || signal.aborted) {
+    missingReason = stopReason() ?? "source-unavailable";
+    return result();
+  }
   const read = async (url: string, maximumBytes = MAX_PROOF_METADATA_BYTES) => {
-    if (signal.aborted || rateBudget.remaining <= MIN_GITHUB_PUBLICATION_REMAINING_REQUESTS)
+    const stopped = stopReason();
+    if (stopped) {
+      missingReason = stopped;
       return null;
-    const value = await untilAbort(fetchGitHubSourceJson(url, headers, maximumBytes, fetchOptions));
-    if (
-      value === null &&
-      !signal.aborted &&
-      rateBudget.remaining > MIN_GITHUB_PUBLICATION_REMAINING_REQUESTS
-    ) {
-      sourceUnavailable = true;
     }
-    return value;
+    const response = await untilAbort(
+      fetchGitHubSourceJson(url, headers, maximumBytes, fetchOptions),
+    );
+    if (!response || "failure" in response) {
+      missingReason = signal.aborted ? "deadline" : (response?.failure ?? "source-unavailable");
+      return null;
+    }
+    if (response.value === null) missingReason = "source-unavailable";
+    return response.value;
   };
   const repository = jsonObject(
     await read(
@@ -1240,7 +1248,7 @@ export async function resolveSkillsShMirrorGitHubPublication(
       MAX_GITHUB_TREE_BYTES,
     );
     oldTrees = parseGitHubTreeSnapshot(historical.commit, tree)?.trees;
-    if (!oldTrees) sourceUnavailable = true;
+    if (tree !== null && !oldTrees) missingReason = "source-unavailable";
   }
   for (const [path, treeSha] of args.folders) {
     let point = current;

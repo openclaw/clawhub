@@ -1446,71 +1446,106 @@ describe("skills.sh Vercel source boundary", () => {
       }
     });
 
-    it("keeps recent publication proof alongside an incomplete historical lookup", async () => {
-      const clock = vi.spyOn(Date, "now").mockReturnValue(now);
-      const content = "# Demo\n";
-      const blob = createHash("sha1")
-        .update(`blob ${Buffer.byteLength(content)}\0`)
-        .update(content)
-        .digest("hex");
-      const values = responses();
-      values[`${base}/events?per_page=100&page=1`] = [
-        event("2026-12-23T12:00:00Z", { id: "67890" }),
-        event("2026-12-15T12:00:00Z"),
-      ];
-      values[`${base}/git/trees/${old}?recursive=1`] = { truncated: true, tree: [] };
-      const fetchImpl = vi.fn(async (input: string | URL | Request) => {
-        const url = String(input);
-        if (url === "https://github.com/owner/repo/archive/HEAD.zip")
-          return new Response(null, {
-            status: 302,
-            headers: { location: `https://codeload.github.com/owner/repo/zip/${current}` },
-          });
-        if (url.includes(`/git/trees/${current}?recursive=1`))
-          return Response.json({
-            truncated: false,
-            tree: [
-              { type: "tree", path: "skills/demo", sha: folder },
-              { type: "blob", path: "skills/demo/SKILL.md", sha: blob },
-            ],
-          });
-        return Object.hasOwn(values, url)
-          ? Response.json(values[url])
-          : new Response(null, { status: 404 });
-      });
-      try {
-        const result = await resolveSkillsShMirrorGitHubLocators(
-          [
-            {
-              externalId: "owner/repo/demo",
-              sourceType: "github",
-              owner: "owner",
-              repo: "repo",
-              slug: "demo",
-              detail: { path: "SKILL.md", content, truncated: false },
-            },
-          ],
-          { fetchImpl: fetchImpl as typeof fetch, resolvePublication: true },
-        );
-        const identity = JSON.stringify([
-          "https://github.com/owner/repo",
-          "skills/demo",
-          `tree:${folder}`,
-        ]);
-        expect(result.rows[0]).toMatchObject({
-          githubCommit: current,
-          githubPublication: {
-            identity,
-            commit: current,
-            eventId: "67890",
-            knownPublicAt: Date.parse("2026-12-23T12:00:00Z"),
-          },
-          githubPublicationLookup: { identity, reason: "source-unavailable" },
+    it.each([
+      { kind: "truncated", reason: "source-unavailable", requested: true },
+      { kind: "truncated-at-floor", reason: "source-unavailable", requested: true },
+      { kind: "throttled", reason: "rate-limit", requested: true },
+      { kind: "skipped-at-floor", reason: "rate-limit", requested: false },
+      { kind: "changed-at-floor", reason: null, requested: true },
+    ])(
+      "keeps recent proof and reports the actual historical lookup result for $kind",
+      async ({ kind, reason, requested }) => {
+        const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+        const content = "# Demo\n";
+        const blob = createHash("sha1")
+          .update(`blob ${Buffer.byteLength(content)}\0`)
+          .update(content)
+          .digest("hex");
+        const values = responses();
+        values[`${base}/events?per_page=100&page=1`] = [
+          event("2026-12-23T12:00:00Z", { id: "67890" }),
+          event("2026-12-15T12:00:00Z"),
+        ];
+        const historicalUrl = `${base}/git/trees/${old}?recursive=1`;
+        const eventsUrl = `${base}/events?per_page=100&page=1`;
+        const floor = { "x-ratelimit-remaining": "2500" };
+        const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+          const url = String(input);
+          if (url === "https://github.com/owner/repo/archive/HEAD.zip")
+            return new Response(null, {
+              status: 302,
+              headers: { location: `https://codeload.github.com/owner/repo/zip/${current}` },
+            });
+          if (url.includes(`/git/trees/${current}?recursive=1`))
+            return Response.json({
+              truncated: false,
+              tree: [
+                { type: "tree", path: "skills/demo", sha: folder },
+                { type: "blob", path: "skills/demo/SKILL.md", sha: blob },
+              ],
+            });
+          if (url === historicalUrl) {
+            if (kind === "throttled") return new Response(null, { status: 429 });
+            if (kind === "changed-at-floor")
+              return Response.json(
+                {
+                  truncated: false,
+                  tree: [{ type: "tree", path: "skills/demo", sha: "d".repeat(40) }],
+                },
+                { headers: floor },
+              );
+            return Response.json(
+              { truncated: true, tree: [] },
+              { headers: kind === "truncated-at-floor" ? floor : {} },
+            );
+          }
+          if (url === eventsUrl && kind === "skipped-at-floor")
+            return Response.json(values[url], { headers: floor });
+          return Object.hasOwn(values, url)
+            ? Response.json(values[url])
+            : new Response(null, { status: 404 });
         });
-      } finally {
-        clock.mockRestore();
-      }
-    });
+        try {
+          const result = await resolveSkillsShMirrorGitHubLocators(
+            [
+              {
+                externalId: "owner/repo/demo",
+                sourceType: "github",
+                owner: "owner",
+                repo: "repo",
+                slug: "demo",
+                detail: { path: "SKILL.md", content, truncated: false },
+              },
+            ],
+            { fetchImpl: fetchImpl as typeof fetch, resolvePublication: true },
+          );
+          const identity = JSON.stringify([
+            "https://github.com/owner/repo",
+            "skills/demo",
+            `tree:${folder}`,
+          ]);
+          expect(result.rows[0]).toMatchObject({
+            githubCommit: current,
+            githubPublication: {
+              identity,
+              commit: current,
+              eventId: "67890",
+              knownPublicAt: Date.parse("2026-12-23T12:00:00Z"),
+            },
+          });
+          if (reason) {
+            expect(result.rows[0]).toMatchObject({ githubPublicationLookup: { identity, reason } });
+          } else {
+            expect(result.rows[0]).not.toHaveProperty("githubPublicationLookup");
+          }
+          expect(fetchImpl.mock.calls.some(([url]) => String(url) === historicalUrl)).toBe(
+            requested,
+          );
+        } finally {
+          clock.mockRestore();
+        }
+      },
+    );
 
     it("stops optional lookups when GitHub reports low quota or throttling", async () => {
       for (const response of [
