@@ -4,9 +4,13 @@ import { getClawHubRolloutCapabilities } from "clawhub-schema";
 import type { Infer } from "convex/values";
 import { parse, type DefaultTreeAdapterMap } from "parse5";
 import { buildGitHubApiHeaders } from "../convex/lib/githubAuth";
-import type { skillsShMirrorDetailValidator } from "../convex/lib/skillsShMirrorContract";
+import type {
+  skillsShMirrorDetailValidator,
+  SkillsShMirrorPublicationLookup,
+} from "../convex/lib/skillsShMirrorContract";
 import {
   getSkillsShMirrorGithubVersion,
+  isSkillsShMirrorGithubPublicationValid,
   SKILLS_SH_MIRROR_PRODUCTION_COOLDOWN_DAYS,
   type SkillsShMirrorGithubPublication,
 } from "../convex/lib/skillsShMirrorCooldown";
@@ -249,6 +253,9 @@ type SkillsShMirrorGitHubLocatorRow = {
   slug?: string;
   githubPath?: string;
   githubCommit?: string;
+  githubTreeSha?: string;
+  githubPublication?: SkillsShMirrorGithubPublication;
+  githubPublicationLookup?: SkillsShMirrorPublicationLookup;
   detail?: {
     path: string;
     content: string;
@@ -267,7 +274,7 @@ type GitHubSourceFetch = {
   beforeRequest?: () => Promise<void> | void;
   accountRequest: () => void;
   accountBytes: (sourceBytes: number) => void;
-  rateBudget?: { remaining: number };
+  rateBudget?: { remaining: number; sourceUnavailable?: boolean };
   signal?: AbortSignal;
 };
 
@@ -916,13 +923,13 @@ async function fetchGitHubRepoTreeSnapshot(
     userAgent: "clawhub/skills-sh-mirror",
     fetchImpl: options.fetchImpl,
   });
-  const payload = await fetchGitHubSourceJson(
+  const response = await fetchGitHubSourceJson(
     `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${commit}?recursive=1`,
     headers,
     MAX_GITHUB_TREE_BYTES,
     options,
   );
-  return parseGitHubTreeSnapshot(commit, payload);
+  return "value" in response ? parseGitHubTreeSnapshot(commit, response.value) : null;
 }
 
 async function fetchGitHubSourceJson(
@@ -930,9 +937,12 @@ async function fetchGitHubSourceJson(
   headers: Record<string, string>,
   maximumBytes: number,
   options: GitHubSourceFetch,
-): Promise<unknown> {
+): Promise<
+  | { value: unknown }
+  | { failure: Exclude<SkillsShMirrorPublicationLookup["reason"], "no-publication-evidence"> }
+> {
   await options.beforeRequest?.();
-  if (options.signal?.aborted) return null;
+  if (options.signal?.aborted) return { failure: "deadline" };
   options.accountRequest();
   let response: Response;
   try {
@@ -942,21 +952,22 @@ async function fetchGitHubSourceJson(
       ...(options.signal ? { signal: options.signal } : {}),
     });
   } catch {
-    return null;
+    return { failure: options.signal?.aborted ? "deadline" : "source-unavailable" };
   }
+  const throttled = response.status === 429 || response.status === 403;
   if (options.rateBudget) {
     const remaining = response.headers.get("x-ratelimit-remaining");
     if (remaining !== null && /^\d+$/.test(remaining)) {
       options.rateBudget.remaining = Math.min(options.rateBudget.remaining, Number(remaining));
     }
     // A secondary-limit 403 can omit Retry-After and retain primary quota.
-    if (response.status === 429 || response.status === 403) {
+    if (throttled) {
       options.rateBudget.remaining = 0;
     }
   }
   if (!response.ok) {
     await cancelResponseBody(response);
-    return null;
+    return { failure: throttled ? "rate-limit" : "source-unavailable" };
   }
   let body: Awaited<ReturnType<typeof readBoundedResponseBytes>>;
   try {
@@ -967,13 +978,14 @@ async function fetchGitHubSourceJson(
       options.accountBytes,
     );
   } catch {
-    return null;
+    return { failure: options.signal?.aborted ? "deadline" : "source-unavailable" };
   }
-  if (!body.ok || body.bytes === null) return null;
+  if (!body.ok || body.bytes === null)
+    return { failure: options.signal?.aborted ? "deadline" : "source-unavailable" };
   try {
-    return JSON.parse(new TextDecoder().decode(body.bytes));
+    return { value: JSON.parse(new TextDecoder().decode(body.bytes)) };
   } catch {
-    return null;
+    return { failure: "source-unavailable" };
   }
 }
 
@@ -1028,14 +1040,26 @@ export async function resolveSkillsShMirrorGitHubPublication(
   const publications = new Map<string, SkillsShMirrorGithubPublication>();
   let sourceRequests = 0;
   let sourceBytes = 0;
-  const result = () => ({ publications, sourceRequests, sourceBytes });
+  let missingReason: SkillsShMirrorPublicationLookup["reason"] = "no-publication-evidence";
   const rateBudget = options.rateBudget ?? { remaining: Number.POSITIVE_INFINITY };
   const signal = options.signal ?? AbortSignal.timeout(MAX_GITHUB_PUBLICATION_BATCH_MS);
-  if (
-    signal.aborted ||
-    !args.folders.size ||
-    rateBudget.remaining <= MIN_GITHUB_PUBLICATION_REMAINING_REQUESTS
-  ) {
+  const result = () => ({
+    publications,
+    sourceRequests,
+    sourceBytes,
+    missingReason,
+  });
+  const stopReason = () =>
+    signal.aborted
+      ? "deadline"
+      : rateBudget.remaining <= MIN_GITHUB_PUBLICATION_REMAINING_REQUESTS
+        ? rateBudget.sourceUnavailable
+          ? "source-unavailable"
+          : "rate-limit"
+        : null;
+  const initialStop = stopReason();
+  if (initialStop || !args.folders.size) {
+    if (initialStop) missingReason = initialStop;
     return result();
   }
   const now = options.now ?? Date.now();
@@ -1066,6 +1090,7 @@ export async function resolveSkillsShMirrorGitHubPublication(
       // Optional lease renewal can fail while the existing lease is still
       // valid. Keep resolved pins and let the final Convex write check it.
       rateBudget.remaining = 0;
+      rateBudget.sourceUnavailable = true;
       return null;
     } finally {
       if (abort) signal.removeEventListener("abort", abort);
@@ -1077,11 +1102,26 @@ export async function resolveSkillsShMirrorGitHubPublication(
       fetchImpl: (input, init) => options.fetchImpl(input, { ...init, signal }),
     }),
   );
-  if (!headers || signal.aborted) return result();
-  const read = (url: string, maximumBytes = MAX_PROOF_METADATA_BYTES) =>
-    signal.aborted || rateBudget.remaining <= MIN_GITHUB_PUBLICATION_REMAINING_REQUESTS
-      ? Promise.resolve(null)
-      : untilAbort(fetchGitHubSourceJson(url, headers, maximumBytes, fetchOptions));
+  if (!headers || signal.aborted) {
+    missingReason = stopReason() ?? "source-unavailable";
+    return result();
+  }
+  const read = async (url: string, maximumBytes = MAX_PROOF_METADATA_BYTES) => {
+    const stopped = stopReason();
+    if (stopped) {
+      missingReason = stopped;
+      return null;
+    }
+    const response = await untilAbort(
+      fetchGitHubSourceJson(url, headers, maximumBytes, fetchOptions),
+    );
+    if (!response || "failure" in response) {
+      missingReason = signal.aborted ? "deadline" : (response?.failure ?? "source-unavailable");
+      return null;
+    }
+    if (response.value === null) missingReason = "source-unavailable";
+    return response.value;
+  };
   const repository = jsonObject(
     await read(
       `https://api.github.com/repos/${encodeURIComponent(args.owner)}/${encodeURIComponent(args.repo)}`,
@@ -1208,6 +1248,7 @@ export async function resolveSkillsShMirrorGitHubPublication(
       MAX_GITHUB_TREE_BYTES,
     );
     oldTrees = parseGitHubTreeSnapshot(historical.commit, tree)?.trees;
+    if (tree !== null && !oldTrees) missingReason = "source-unavailable";
   }
   for (const [path, treeSha] of args.folders) {
     let point = current;
@@ -1238,6 +1279,7 @@ export async function resolveSkillsShMirrorGitHubLocators<T extends SkillsShMirr
     fullDetailContentByExternalId?: ReadonlyMap<string, string>;
     resolvePublication?: boolean;
     publicationSignal?: AbortSignal;
+    priorPublications?: ReadonlyMap<string, readonly SkillsShMirrorGithubPublication[]>;
   } = {},
 ) {
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -1250,7 +1292,6 @@ export async function resolveSkillsShMirrorGitHubLocators<T extends SkillsShMirr
     sourceBytes += bytes;
   };
   const rateBudget = { remaining: Number.POSITIVE_INFINITY };
-  let publicationSignal = options.publicationSignal;
   const nextRows = [...rows];
   const groups = new Map<string, Array<{ index: number; row: T }>>();
   rows.forEach((row, index) => {
@@ -1317,19 +1358,32 @@ export async function resolveSkillsShMirrorGitHubLocators<T extends SkillsShMirr
           const githubPath = matches[0]!.path.split("/").slice(0, -1).join("/");
           if (!githubPath) continue;
           const githubTreeSha = snapshot.trees.get(githubPath);
-          if (githubTreeSha) {
-            locatedFolders.set(githubPath, githubTreeSha);
-            locatedIndexes.set(index, githubPath);
-          }
-          nextRows[index] = {
+          const located = {
             ...row,
             githubPath,
             githubCommit: snapshot.commit,
             ...(githubTreeSha ? { githubTreeSha } : {}),
           };
+          nextRows[index] = located;
+          if (githubTreeSha) {
+            const now = Date.now();
+            const cutoff = now - SKILLS_SH_MIRROR_PRODUCTION_COOLDOWN_DAYS * 86_400_000;
+            const known = options.priorPublications
+              ?.get(row.externalId)
+              ?.find(
+                (publication) =>
+                  publication.knownPublicAt <= cutoff &&
+                  isSkillsShMirrorGithubPublicationValid(located, publication, now),
+              );
+            if (known) {
+              nextRows[index] = { ...located, githubPublication: known };
+            } else {
+              locatedFolders.set(githubPath, githubTreeSha);
+              locatedIndexes.set(index, githubPath);
+            }
+          }
         }
         if (options.resolvePublication && locatedFolders.size) {
-          publicationSignal ??= AbortSignal.timeout(MAX_GITHUB_PUBLICATION_BATCH_MS);
           publicationGroups.push({
             owner,
             repo,
@@ -1344,7 +1398,9 @@ export async function resolveSkillsShMirrorGitHubLocators<T extends SkillsShMirr
 
   // A stalled optional lease renewal is shared by the route's callers. Finish
   // every required pin before optional work can start such a renewal.
-  const signal = publicationSignal;
+  const signal =
+    options.publicationSignal ??
+    (publicationGroups.length ? AbortSignal.timeout(MAX_GITHUB_PUBLICATION_BATCH_MS) : undefined);
   if (signal) {
     let nextPublication = 0;
     await Promise.all(
@@ -1371,7 +1427,25 @@ export async function resolveSkillsShMirrorGitHubLocators<T extends SkillsShMirr
             sourceBytes += evidence.sourceBytes;
             for (const [index, path] of group.indexes) {
               const githubPublication = evidence.publications.get(path);
-              if (githubPublication) nextRows[index] = { ...nextRows[index]!, githubPublication };
+              const row = nextRows[index]!;
+              const identity = getSkillsShMirrorGithubVersion(row);
+              if (githubPublication) {
+                nextRows[index] = { ...row, githubPublication };
+              }
+              const young =
+                githubPublication &&
+                githubPublication.knownPublicAt >
+                  Date.now() - SKILLS_SH_MIRROR_PRODUCTION_COOLDOWN_DAYS * 86_400_000;
+              if (
+                identity &&
+                (!githubPublication ||
+                  (young && evidence.missingReason !== "no-publication-evidence"))
+              ) {
+                nextRows[index] = {
+                  ...nextRows[index]!,
+                  githubPublicationLookup: { identity, reason: evidence.missingReason },
+                };
+              }
             }
           }
         },
@@ -2296,6 +2370,9 @@ export async function fetchSkillsShMirrorBatch(
     minimumApiRequestIntervalMs?: number;
     beforeRequest?: () => Promise<void> | void;
     githubLocatorResolver?: typeof resolveSkillsShMirrorGitHubLocators | null;
+    readPriorPublications?: (
+      externalIds: string[],
+    ) => Promise<ReadonlyMap<string, readonly SkillsShMirrorGithubPublication[]>>;
     sourcePage?: SkillsShCatalogPage;
   } = {},
 ) {
@@ -2419,13 +2496,21 @@ export async function fetchSkillsShMirrorBatch(
     options.githubLocatorResolver === undefined
       ? resolveSkillsShMirrorGitHubLocators
       : options.githubLocatorResolver;
+  const resolvePublication =
+    getClawHubRolloutCapabilities(options.env ?? process.env).environment === "production";
+  const priorPublications =
+    resolvePublication && githubLocatorResolver && options.readPriorPublications
+      ? await options.readPriorPublications(
+          rows.flatMap((row) => ("quarantined" in row ? [] : [row.externalId])),
+        )
+      : undefined;
   const located = githubLocatorResolver
     ? await githubLocatorResolver(rows, {
         fetchImpl: baseFetch,
         beforeRequest: options.beforeRequest,
         fullDetailContentByExternalId,
-        resolvePublication:
-          getClawHubRolloutCapabilities(options.env ?? process.env).environment === "production",
+        resolvePublication,
+        priorPublications,
       })
     : { rows, sourceRequests: 0, sourceBytes: 0 };
   sourceRequests += located.sourceRequests;

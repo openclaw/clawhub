@@ -29,7 +29,7 @@ describe("skills.sh production synchronization workflow", () => {
       permissions?: Record<string, string>;
     };
 
-    expect(workflow.on?.schedule).toEqual([{ cron: "0 3 * * 0", timezone: "America/Los_Angeles" }]);
+    expect(workflow.on?.schedule).toEqual([{ cron: "0 3 * * *", timezone: "America/Los_Angeles" }]);
     expect(workflow.on?.workflow_dispatch?.inputs?.publication_mode).toEqual({
       description: expect.any(String),
       required: true,

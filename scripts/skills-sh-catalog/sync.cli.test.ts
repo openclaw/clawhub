@@ -266,9 +266,11 @@ describe("skills.sh synchronization CLI receipts", () => {
     expect(result.operations).toEqual([]);
   });
 
-  it("selects import-only mode from the environment and records the closed gate", async () => {
+  const publicationModes = ["import-only", "refresh", "verify-and-activate"];
+  it.each(publicationModes)("redacts %s logs and artifacts", async (publicationMode) => {
     const hidden = "fixture-hidden-catalog-content";
     const sourceSnapshot = `skills-sh:${Buffer.from(hidden).toString("base64url")}`;
+    let publicVisible = publicationMode === "refresh";
     const result = await runCli(
       (body) => {
         if (body.operation === "status") {
@@ -286,8 +288,8 @@ describe("skills.sh synchronization CLI receipts", () => {
                 activationLockToken: hidden,
               },
               invariants: {
-                publicVisible: false,
-                installable: false,
+                publicVisible,
+                installable: publicVisible,
                 scanPlanningEnabled: false,
                 scanAdmissionEnabled: false,
                 extra: hidden,
@@ -302,6 +304,7 @@ describe("skills.sh synchronization CLI receipts", () => {
               nativeTrending: {
                 status: "ready",
                 snapshotId: "fixture-native",
+                reused: true,
                 sourceCounts: {
                   clawhubTrending: 1,
                   clawhubRising: 1,
@@ -329,25 +332,68 @@ describe("skills.sh synchronization CLI receipts", () => {
             },
           };
         }
+        if (body.operation === "verify-activate") {
+          publicVisible = true;
+          return {
+            payload: {
+              activated: true,
+              extra: hidden,
+              leaderboard: { accepted: 1, extra: hidden },
+              trending: { joined: 1, extra: hidden },
+              corpus: { eligible: 1, extra: hidden },
+              trendingSnapshot: {
+                status: "ready",
+                snapshotId: "fixture-mixed",
+                sample: [{ displayName: hidden }],
+                sourceCounts: { clawhubTrending: 1, skillsShTrending: 1, extra: hidden },
+                nativePool: { poolId: "fixture-native", extra: hidden },
+                operations: { documentsRead: 2, extra: hidden },
+              },
+            },
+          };
+        }
         return successfulReply(body);
       },
-      { CLAWHUB_SKILLS_SH_SYNC_PUBLICATION_MODE: "import-only" },
+      { CLAWHUB_SKILLS_SH_SYNC_PUBLICATION_MODE: publicationMode },
     );
     expect(result.code).toBe(0);
     expect(result.proof).toMatchObject({
       ok: true,
-      publicationMode: "import-only",
-      activation: null,
-      after: { control: { enabled: false, paused: true }, invariants: { publicVisible: false } },
+      publicationMode,
+      activation:
+        publicationMode === "import-only"
+          ? null
+          : {
+              activated: true,
+              leaderboard: { accepted: 1 },
+              trending: { joined: 1 },
+              corpus: { eligible: 1 },
+              trendingSnapshot: {
+                status: "ready",
+                snapshotId: "fixture-mixed",
+                operations: { documentsRead: 2 },
+              },
+            },
+      after: {
+        control: { enabled: false, paused: true },
+        invariants: { publicVisible: publicationMode !== "import-only" },
+      },
       leaderboard: {
         runId: "fixture-leaderboard",
         counts: { observed: 1 },
         operations: { dbReads: 2 },
       },
-      trending: { runId: "fixture-trending", counts: { observed: 1 }, operations: { dbReads: 2 } },
+      trending: {
+        runId: "fixture-trending",
+        counts: { observed: 1 },
+        operations: { dbReads: 2 },
+      },
       scansPlanned: 0,
       scansAdmitted: 0,
     });
+    if (publicationMode !== "refresh") {
+      expect(result.proof.nativeBefore).toMatchObject({ nativeTrending: { reused: true } });
+    }
     for (const output of [result.raw, result.stdout]) {
       expect(output).not.toContain(hidden);
       expect(output).not.toContain(sourceSnapshot);
@@ -355,9 +401,11 @@ describe("skills.sh synchronization CLI receipts", () => {
     expect(result.operations.map((body) => body.operation)).toEqual([
       "status",
       "configure",
-      "prepare-native-trending",
+      ...(publicationMode === "refresh" ? [] : ["prepare-native-trending"]),
       "start",
       "start-trending",
+      ...(publicationMode === "refresh" ? ["status"] : []),
+      ...(publicationMode === "import-only" ? [] : ["verify-activate"]),
       "configure",
       "status",
     ]);

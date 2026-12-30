@@ -15,9 +15,12 @@ import { getSkillsShMirrorClassificationState } from "./lib/skillsShMirrorClassi
 import {
   skillsShMirrorRowValidator as rowValidator,
   skillsShMirrorSourceRowValidator as sourceListRowValidator,
+  skillsShMirrorWorkflowRunValidator,
+  type SkillsShMirrorWorkflowRun,
 } from "./lib/skillsShMirrorContract";
 import {
   getSkillsShMirrorCooldownDays,
+  getSkillsShMirrorGithubVersion,
   planSkillsShMirrorVersionObservation,
   type SkillsShMirrorCooldownState,
 } from "./lib/skillsShMirrorCooldown";
@@ -172,6 +175,109 @@ async function getControl(ctx: Pick<QueryCtx | MutationCtx, "db">) {
     .unique();
 }
 
+function validateWorkflowRun(run: SkillsShMirrorWorkflowRun) {
+  if (
+    !/^[1-9]\d{0,31}$/.test(run.id) ||
+    !Number.isSafeInteger(run.number) ||
+    run.number < 1 ||
+    !Number.isSafeInteger(run.attempt) ||
+    run.attempt < 1
+  ) {
+    throw new ConvexError("Invalid skills.sh workflow run identity");
+  }
+}
+
+function compareWorkflowRuns(
+  candidate: SkillsShMirrorWorkflowRun,
+  current: SkillsShMirrorWorkflowRun,
+) {
+  if (candidate.number !== current.number) return candidate.number - current.number;
+  if (candidate.id !== current.id)
+    throw new ConvexError("Conflicting skills.sh workflow run identity");
+  return candidate.attempt - current.attempt;
+}
+
+function legacyWorkflowActor(actor: string | undefined) {
+  const match = /^github-actions:([1-9]\d{0,31}):([1-9]\d*)$/.exec(actor ?? "");
+  if (!match) return null;
+  const attempt = Number(match[2]);
+  return Number.isSafeInteger(attempt) ? { id: match[1]!, attempt } : null;
+}
+
+export const acceptWorkflowRunInternal = internalMutation({
+  args: {
+    workflowRun: skillsShMirrorWorkflowRunValidator,
+    legacyWorkflowRuns: v.optional(v.array(skillsShMirrorWorkflowRunValidator)),
+    recoveryCreatedAt: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    assertSkillsShMirrorEnvironmentAllowed();
+    validateWorkflowRun(args.workflowRun);
+    const control = await getControl(ctx);
+    if (!control) {
+      await ctx.db.insert("skillsShMirrorControls", {
+        key: CONTROL_KEY,
+        enabled: false,
+        paused: true,
+        maxRowsPerRun: 0,
+        maxRowsPerBatch: 0,
+        maxDetailBytes: 0,
+        updatedBy: `github-actions:${args.workflowRun.id}:${args.workflowRun.attempt}`,
+        reason: "Initialize workflow ordering",
+        updatedAt: Date.now(),
+        workflowRun: args.workflowRun,
+      });
+      return { status: "accepted" as const };
+    }
+    let current = control.workflowRun;
+    if (!current) {
+      // A fresh run verified as GitHub's latest can recover deleted history or
+      // a manual control update. Leave a minute for clock skew and recheck the
+      // durable timestamp in this transaction after the HTTP lookup.
+      const recovered =
+        args.recoveryCreatedAt !== undefined &&
+        Number.isSafeInteger(args.recoveryCreatedAt) &&
+        args.recoveryCreatedAt > control.updatedAt + 60_000 &&
+        args.recoveryCreatedAt <= Date.now() + 60_000;
+      if (!recovered) {
+        const operator = legacyWorkflowActor(control.updatedBy);
+        if (!operator) return { status: "recovery" as const };
+        const completed = await resolveCompletedLeaderboardRun(ctx, control);
+        const imported = legacyWorkflowActor(completed?.actor);
+        if (
+          !imported &&
+          (completed ||
+            (await ctx.db.query("skillsShMirrorRuns").withIndex("by_started_at").first()))
+        ) {
+          return { status: "recovery" as const };
+        }
+        const actors = new Map([[operator.id, operator]]);
+        if (imported && (actors.get(imported.id)?.attempt ?? 0) < imported.attempt)
+          actors.set(imported.id, imported);
+        const previous = [...actors.values()];
+        for (const { id, attempt } of previous) {
+          const baseline = args.legacyWorkflowRuns?.find(
+            (run) => run.id === id && run.attempt === attempt,
+          );
+          if (!baseline) return { status: "legacy" as const, previous };
+          validateWorkflowRun(baseline);
+          if (!current || compareWorkflowRuns(baseline, current) > 0) current = baseline;
+        }
+      }
+    }
+    const comparison = current ? compareWorkflowRuns(args.workflowRun, current) : 1;
+    if (comparison < 0) {
+      if (!control.workflowRun && current)
+        await ctx.db.patch(control._id, { workflowRun: current });
+      return { status: "superseded" as const };
+    }
+    if (!control.workflowRun || comparison > 0) {
+      await ctx.db.patch(control._id, { workflowRun: args.workflowRun });
+    }
+    return { status: "accepted" as const };
+  },
+});
+
 async function latestCompletedLeaderboardRunFromCapture(
   ctx: Pick<QueryCtx | MutationCtx, "db">,
   failOnOverflow = false,
@@ -226,6 +332,23 @@ async function latestCompletedLeaderboardRunFromCapture(
     throw new ConvexError("legacy leaderboard capture lookup exceeds the bounded history");
   }
   return null;
+}
+
+async function resolveCompletedLeaderboardRun(
+  ctx: Pick<QueryCtx | MutationCtx, "db">,
+  control: Doc<"skillsShMirrorControls"> | null,
+) {
+  const pointer = control?.latestCompletedLeaderboardRunId
+    ? await ctx.db.get(control.latestCompletedLeaderboardRunId)
+    : null;
+  if (
+    pointer?.status === "completed" &&
+    pointer.sourceSnapshotHash &&
+    runSourceView(pointer) === "leaderboard"
+  ) {
+    return pointer;
+  }
+  return await latestCompletedLeaderboardRunFromCapture(ctx);
 }
 
 function requireActiveControl(control: Doc<"skillsShMirrorControls"> | null) {
@@ -466,6 +589,9 @@ function newMirrorDigest(
     ...(row.githubPath ? { githubPath: row.githubPath } : {}),
     ...(row.githubCommit ? { githubCommit: row.githubCommit } : {}),
     ...(row.githubTreeSha ? { githubTreeSha: row.githubTreeSha } : {}),
+    ...(row.githubPublicationLookup
+      ? { githubPublicationLookup: row.githubPublicationLookup }
+      : {}),
     ...(row.sourceContentHash ? { sourceContentHash: row.sourceContentHash } : {}),
     upstreamInstalls: row.upstreamInstalls,
     upstreamScanners: row.upstreamScanners,
@@ -543,6 +669,7 @@ function mirrorDigestPatch(
     githubPath: row.githubPath || retainedPath,
     githubCommit: row.githubCommit,
     githubTreeSha: row.githubTreeSha,
+    githubPublicationLookup: row.githubPublicationLookup,
     sourceContentHash: row.sourceContentHash,
     upstreamInstalls: row.upstreamInstalls,
     upstreamScanners: row.upstreamScanners,
@@ -604,6 +731,7 @@ function heldMirrorDigestPatch(
 ) {
   const digest = {
     securityHold: observedSecurityHold(existing, row),
+    githubPublicationLookup: row.githubPublicationLookup,
     upstreamSourceType: row.upstreamSourceType,
     upstreamInstalls: row.upstreamInstalls,
     sourceFreshnessStatus: "observed-only" as const,
@@ -773,6 +901,8 @@ function validMirrorRow(row: MirrorRow, maxDetailBytes: number) {
     row.upstreamInstalls >= 0 &&
     (row.sourceContentHash === undefined || /^[a-f0-9]{64}$/.test(row.sourceContentHash)) &&
     (row.githubTreeSha === undefined || /^[a-f0-9]{40}$/.test(row.githubTreeSha)) &&
+    (row.githubPublicationLookup === undefined ||
+      row.githubPublicationLookup.identity === getSkillsShMirrorGithubVersion(row)) &&
     validScanner(row.upstreamScanners.genAgentTrustHub) &&
     validScanner(row.upstreamScanners.socket) &&
     validScanner(row.upstreamScanners.snyk) &&
@@ -1178,6 +1308,7 @@ export const configureInternal = internalMutation({
     maxRowsPerRun: v.number(),
     maxRowsPerBatch: v.number(),
     maxDetailBytes: v.number(),
+    workflowRun: v.optional(skillsShMirrorWorkflowRunValidator),
   },
   handler: async (ctx, args) => {
     const policy = assertSkillsShMirrorEnvironmentAllowed();
@@ -1194,16 +1325,17 @@ export const configureInternal = internalMutation({
     assertIntegerInRange("maxDetailBytes", args.maxDetailBytes, 1, MAX_DETAIL_BYTES);
     const now = Date.now();
     const existing = await getControl(ctx);
-    const existingLeaderboardRun = existing?.latestCompletedLeaderboardRunId
-      ? await ctx.db.get(existing.latestCompletedLeaderboardRunId)
-      : null;
-    const existingPointerValid =
-      existingLeaderboardRun?.status === "completed" &&
-      Boolean(existingLeaderboardRun.sourceSnapshotHash) &&
-      runSourceView(existingLeaderboardRun) === "leaderboard";
-    const latestCompletedLeaderboardRunId =
-      (existingPointerValid ? existingLeaderboardRun._id : null) ??
-      (await latestCompletedLeaderboardRunFromCapture(ctx))?._id;
+    if (args.workflowRun) {
+      validateWorkflowRun(args.workflowRun);
+      if (
+        existing &&
+        (!existing.workflowRun || compareWorkflowRuns(args.workflowRun, existing.workflowRun) !== 0)
+      ) {
+        throw new ConvexError("Superseded skills.sh workflow run");
+      }
+    }
+    const latestCompletedLeaderboardRunId = (await resolveCompletedLeaderboardRun(ctx, existing))
+      ?._id;
     const next = {
       enabled: args.enabled,
       paused: !args.enabled,
@@ -1213,6 +1345,7 @@ export const configureInternal = internalMutation({
       updatedBy: args.actor.trim(),
       reason: args.reason.trim(),
       updatedAt: now,
+      ...(args.workflowRun ? { workflowRun: args.workflowRun } : {}),
       ...(latestCompletedLeaderboardRunId
         ? { latestCompletedLeaderboardRunId }
         : existing?.latestCompletedLeaderboardRunId
