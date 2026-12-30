@@ -204,6 +204,35 @@ export function createSkillsShMirrorRoute(target: keyof typeof ROUTE_CONFIG) {
     }
     const callConvexOperator = (authorizationValue: string, body: Record<string, unknown>) =>
       callConfiguredConvexOperator(config, authorizationValue, body);
+    const priorStates = new Map<string, SkillsShMirrorClassificationState | null>();
+    const readPriorStates = async (externalIds: string[]) => {
+      const missing = [...new Set(externalIds)].filter((id) => !priorStates.has(id));
+      if (missing.length) {
+        const result = await callConvexOperator(authorization, {
+          operation: "mirror-classification-states",
+          externalIds: missing,
+        });
+        if (!Array.isArray(result.states))
+          throw new Error("Convex Test mirror classification state is invalid");
+        for (const id of missing) priorStates.set(id, null);
+        for (const state of result.states as SkillsShMirrorClassificationState[]) {
+          priorStates.set(state.externalId, state);
+        }
+      }
+      return externalIds.flatMap((id) => {
+        const state = priorStates.get(id);
+        return state ? [state] : [];
+      });
+    };
+    const readPriorPublications = async (externalIds: string[]) =>
+      new Map(
+        (await readPriorStates(externalIds)).map((state) => [
+          state.externalId,
+          [state.githubPublication, state.pendingGithubPublication].flatMap((proof) =>
+            proof ? [proof] : [],
+          ),
+        ]),
+      );
 
     try {
       const body = (await readBody(event)) as MirrorRequest;
@@ -599,6 +628,7 @@ export function createSkillsShMirrorRoute(target: keyof typeof ROUTE_CONFIG) {
                       {
                         oidcToken,
                         beforeRequest,
+                        readPriorPublications,
                         sourcePage: {
                           data: capturedPage.rows as never,
                           pagination: {
@@ -671,19 +701,9 @@ export function createSkillsShMirrorRoute(target: keyof typeof ROUTE_CONFIG) {
           const externalIds = batch.rows.flatMap((row) =>
             "quarantined" in row ? [] : [row.externalId],
           );
-          const classificationState =
-            externalIds.length === 0
-              ? { states: [] }
-              : await callConvexOperator(authorization, {
-                  operation: "mirror-classification-states",
-                  externalIds,
-                });
-          if (!Array.isArray(classificationState.states)) {
-            throw new Error("Convex Test mirror classification state is invalid");
-          }
           const rows = enrichSkillsShMirrorClassifications(
             batch.rows as Parameters<typeof enrichSkillsShMirrorClassifications>[0],
-            classificationState.states as SkillsShMirrorClassificationState[],
+            await readPriorStates(externalIds),
           );
           return jsonResponse(
             await callConvexOperator(authorization, {
@@ -893,6 +913,7 @@ export function createSkillsShMirrorRoute(target: keyof typeof ROUTE_CONFIG) {
               {
                 oidcToken,
                 beforeRequest,
+                readPriorPublications,
                 sourcePage: {
                   data: missingRows as never,
                   pagination: {
@@ -907,19 +928,9 @@ export function createSkillsShMirrorRoute(target: keyof typeof ROUTE_CONFIG) {
             const hydratedExternalIds = hydrated.rows.flatMap((row) =>
               "quarantined" in row ? [] : [row.externalId],
             );
-            const classificationState =
-              hydratedExternalIds.length === 0
-                ? { states: [] }
-                : await callConvexOperator(authorization, {
-                    operation: "mirror-classification-states",
-                    externalIds: hydratedExternalIds,
-                  });
-            if (!Array.isArray(classificationState.states)) {
-              throw new Error("Convex Test mirror classification state is invalid");
-            }
             const rows = enrichSkillsShMirrorClassifications(
               hydrated.rows as Parameters<typeof enrichSkillsShMirrorClassifications>[0],
-              classificationState.states as SkillsShMirrorClassificationState[],
+              await readPriorStates(hydratedExternalIds),
             );
             await callConvexOperator(authorization, {
               operation: "mirror-trending-hydrate",

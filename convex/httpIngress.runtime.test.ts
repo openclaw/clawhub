@@ -59,6 +59,7 @@ describe("hosted HTTP ingress with endpoint-owned credentials", () => {
       ref: "refs/heads/main",
       run_id: "12345",
       run_attempt: "1",
+      run_number: "1986",
     })
       .setProtectedHeader({ alg: "RS256", kid })
       .setIssuer("https://token.actions.githubusercontent.com")

@@ -14,6 +14,7 @@ import type {
   skillsShMirrorDetailValidator,
   skillsShMirrorStoredRowValidator,
 } from "../convex/lib/skillsShMirrorContract";
+import { getSkillsShMirrorGithubVersion } from "../convex/lib/skillsShMirrorCooldown";
 
 const MAX_CLASSIFICATION_TEXT_LENGTH = 40_000;
 
@@ -21,7 +22,12 @@ type ClassificationConfidence = "high" | "medium" | "low";
 
 type MirrorClassification = Omit<
   SkillsShMirrorClassificationState,
-  "externalId" | "slug" | "displayName" | "sourceContentHash"
+  | "externalId"
+  | "slug"
+  | "displayName"
+  | "sourceContentHash"
+  | "githubPublication"
+  | "pendingGithubPublication"
 >;
 
 type ClassifiableMirrorRow = {
@@ -170,6 +176,10 @@ export function buildSkillsShMirrorReplayRows(
       ...(digest.githubCommit ? { githubCommit: digest.githubCommit } : {}),
       ...(digest.githubTreeSha ? { githubTreeSha: digest.githubTreeSha } : {}),
       ...(digest.githubPublication ? { githubPublication: digest.githubPublication } : {}),
+      ...(digest.githubPublicationLookup?.identity === getSkillsShMirrorGithubVersion(digest) &&
+      digest.githubPublicationLookup
+        ? { githubPublicationLookup: digest.githubPublicationLookup }
+        : {}),
       ...(sourceContentHash ? { sourceContentHash } : {}),
       upstreamInstalls: digest.upstreamInstalls,
       upstreamScanners: digest.upstreamScanners,

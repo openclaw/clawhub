@@ -259,6 +259,65 @@ describe("skills.sh external mirror", () => {
     vi.unstubAllEnvs();
   });
 
+  it("rejects workflows superseded by the last completed import or a newer attempt", async () => {
+    useTestEnvironment();
+    const t = convexTest(schema, modules);
+    await configure(t);
+    const run = await startRun(t, "completed-workflow", 1, "b".repeat(64));
+    await completeLeaderboardRun(t, run.runId, { completedAt: Date.now() });
+    await t.run(async (ctx) => {
+      await ctx.db.patch(run.runId, { actor: "github-actions:52383188752:1" });
+    });
+    const previous = { id: "52382238358", number: 1985, attempt: 1 };
+    const completed = { id: "52383188752", number: 1986, attempt: 1 };
+    const accept = (workflowRun: typeof completed, legacyWorkflowRun?: typeof completed) =>
+      t.mutation(internal.skillsShMirror.acceptWorkflowRunInternal, {
+        workflowRun,
+        ...(legacyWorkflowRun ? { legacyWorkflowRun } : {}),
+      });
+    expect(await accept(previous)).toEqual({ status: "legacy", id: completed.id, attempt: 1 });
+    expect(await accept(previous, previous)).toEqual({
+      status: "legacy",
+      id: completed.id,
+      attempt: 1,
+    });
+    expect(await accept(previous, completed)).toEqual({ status: "superseded" });
+    expect(await accept(previous)).toEqual({ status: "superseded" });
+    expect(await accept(completed)).toEqual({ status: "accepted" });
+    const retry = { ...completed, attempt: 2 };
+    expect(await accept(retry)).toEqual({ status: "accepted" });
+    expect(await accept(completed)).toEqual({ status: "superseded" });
+    await expect(accept({ ...retry, id: previous.id })).rejects.toThrow(
+      "Conflicting skills.sh workflow",
+    );
+    const config = {
+      actor: "github-actions:52383188752:1",
+      reason: "configure",
+      confirm: "enable-skills-sh-mirror-test",
+      enabled: false,
+      maxRowsPerRun: 10_000,
+      maxRowsPerBatch: 50,
+      maxDetailBytes: 64 * 1024,
+    };
+    await expect(
+      t.mutation(internal.skillsShMirror.configureInternal, {
+        ...config,
+        workflowRun: completed,
+      }),
+    ).rejects.toThrow("Superseded skills.sh workflow");
+    await t.mutation(internal.skillsShMirror.configureInternal, {
+      ...config,
+      actor: "github-actions:52383188752:2",
+      workflowRun: retry,
+    });
+    expect(
+      await t.run(async (ctx) => (await ctx.db.query("skillsShMirrorControls").collect())[0]),
+    ).toMatchObject({
+      workflowRun: retry,
+      enabled: false,
+    });
+  });
+
   it("does not start a mirror run while atomic public activation holds the corpus lock", async () => {
     useTestEnvironment();
     const t = convexTest(schema, modules);

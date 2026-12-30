@@ -71,6 +71,7 @@ import {
   skillsShMirrorScanChecksValidator,
   skillsShMirrorSourceRowValidator,
   skillsShMirrorStoredRowValidator,
+  skillsShMirrorWorkflowRunValidator,
 } from "./lib/skillsShMirrorContract";
 import {
   clawManifestSummaryValidator,
@@ -3330,6 +3331,7 @@ const skillsShMirrorControls = defineTable({
   maxRowsPerBatch: v.number(),
   maxDetailBytes: v.number(),
   latestCompletedLeaderboardRunId: v.optional(v.id("skillsShMirrorRuns")),
+  workflowRun: v.optional(skillsShMirrorWorkflowRunValidator),
   activationLockToken: v.optional(v.string()),
   activationLockedAt: v.optional(v.number()),
   activationLeaderboardRunId: v.optional(v.id("skillsShMirrorRuns")),

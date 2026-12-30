@@ -1,8 +1,13 @@
 import type { Infer } from "convex/values";
 import type { skillsShMirrorStoredRowValidator } from "./skillsShMirrorContract";
+import type { SkillsShMirrorGithubPublication } from "./skillsShMirrorCooldown";
 
 export function getSkillsShMirrorClassificationState(
-  digest: Infer<typeof skillsShMirrorStoredRowValidator> | null,
+  digest:
+    | (Infer<typeof skillsShMirrorStoredRowValidator> & {
+        pendingGithubPublication?: SkillsShMirrorGithubPublication;
+      })
+    | null,
 ) {
   if (
     !digest ||
@@ -23,6 +28,10 @@ export function getSkillsShMirrorClassificationState(
     slug: digest.slug,
     displayName: digest.displayName,
     ...(digest.sourceContentHash ? { sourceContentHash: digest.sourceContentHash } : {}),
+    ...(digest.githubPublication ? { githubPublication: digest.githubPublication } : {}),
+    ...(digest.pendingGithubPublication
+      ? { pendingGithubPublication: digest.pendingGithubPublication }
+      : {}),
     inferredCategories: digest.inferredCategories,
     inferredTopics: digest.inferredTopics,
     inferredCategoryConfidence: digest.inferredCategoryConfidence,

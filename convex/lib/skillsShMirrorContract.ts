@@ -1,4 +1,26 @@
-import { v } from "convex/values";
+import { type Infer, v } from "convex/values";
+
+export const skillsShMirrorWorkflowRunValidator = v.object({
+  id: v.string(),
+  number: v.number(),
+  attempt: v.number(),
+});
+
+export type SkillsShMirrorWorkflowRun = Infer<typeof skillsShMirrorWorkflowRunValidator>;
+
+export const skillsShMirrorPublicationLookupValidator = v.object({
+  identity: v.string(),
+  reason: v.union(
+    v.literal("deadline"),
+    v.literal("rate-limit"),
+    v.literal("source-unavailable"),
+    v.literal("no-publication-evidence"),
+  ),
+});
+
+export type SkillsShMirrorPublicationLookup = Infer<
+  typeof skillsShMirrorPublicationLookupValidator
+>;
 
 export const skillsShMirrorDetailValidator = v.object({
   contentKind: v.union(v.literal("skill-md"), v.literal("readme")),
@@ -82,6 +104,7 @@ export const skillsShMirrorRowValidator = v.object({
   githubCommit: v.optional(v.string()),
   githubTreeSha: v.optional(v.string()),
   githubPublication: v.optional(skillsShMirrorGithubPublicationValidator),
+  githubPublicationLookup: v.optional(skillsShMirrorPublicationLookupValidator),
   sourceContentHash: v.optional(v.string()),
   upstreamInstalls: v.number(),
   upstreamScanners: upstreamScannersValidator,

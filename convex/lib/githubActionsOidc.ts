@@ -41,6 +41,7 @@ export type VerifiedGitHubActionsIdentity = {
   actorId?: string;
   runId: string;
   runAttempt: string;
+  runNumber?: number;
 };
 
 type VerifyGitHubActionsOidcOptions = {
@@ -119,8 +120,8 @@ export async function verifyGitHubActionsTrustedPublishJwt(
 export async function verifyGitHubActionsSkillsShSyncJwt(
   jwt: string,
   options: VerifyGitHubActionsOidcOptions = {},
-): Promise<VerifiedGitHubActionsIdentity> {
-  return await verifyGitHubActionsWorkflowJwt(
+): Promise<VerifiedGitHubActionsIdentity & { runNumber: number }> {
+  const identity = await verifyGitHubActionsWorkflowJwt(
     jwt,
     SKILLS_SH_SYNC_WORKFLOW,
     {
@@ -130,6 +131,8 @@ export async function verifyGitHubActionsSkillsShSyncJwt(
     },
     options,
   );
+  if (!identity.runNumber) throw new Error("GitHub OIDC token is missing a valid run_number");
+  return { ...identity, runNumber: identity.runNumber };
 }
 
 async function verifyGitHubActionsWorkflowJwt(
@@ -197,6 +200,7 @@ async function verifyGitHubActionsWorkflowJwt(
   const ref = requireString(payload.ref, "ref");
   const runId = requireClaimString(payload.run_id, "run_id");
   const runAttempt = requireClaimString(payload.run_attempt, "run_attempt");
+  const runNumber = Number(optionalStringValue(payload.run_number));
   const refType = optionalString(payload.ref_type);
   const actor = optionalString(payload.actor);
   const actorId = optionalStringValue(payload.actor_id);
@@ -279,6 +283,7 @@ async function verifyGitHubActionsWorkflowJwt(
     ...(actorId ? { actorId } : {}),
     runId,
     runAttempt,
+    ...(Number.isSafeInteger(runNumber) && runNumber > 0 ? { runNumber } : {}),
   };
 }
 

@@ -1458,6 +1458,7 @@ describe("skills.sh Vercel source boundary", () => {
         });
         expect(result.publications.size).toBe(0);
         expect(result.sourceRequests).toBe(1);
+        expect(result.missingReason).toBe("rate-limit");
         expect(rateBudget.remaining).toBeLessThanOrEqual(2500);
         const next = await resolveSkillsShMirrorGitHubPublication(args, {
           now,
@@ -1543,6 +1544,7 @@ describe("skills.sh Vercel source boundary", () => {
           githubTreeSha: folder,
         });
         expect(row).not.toHaveProperty("githubPublication");
+        expect(row).toMatchObject({ githubPublicationLookup: { reason: "deadline" } });
       }
     });
 
@@ -1591,7 +1593,82 @@ describe("skills.sh Vercel source boundary", () => {
       expect(result.sourceRequests).toBe(1);
       expect(result.sourceBytes).toBeGreaterThan(0);
       expect(rateBudget.remaining).toBe(0);
+      expect(result.missingReason).toBe("source-unavailable");
       expect(fetchImpl).toHaveBeenCalledOnce();
+    });
+
+    it("starts the optional deadline after pinning and reuses only mature exact-folder evidence", async () => {
+      const content = "# Demo\n";
+      const blob = createHash("sha1")
+        .update(`blob ${Buffer.byteLength(content)}\0${content}`)
+        .digest("hex");
+      const rows = ["known", "changed", "young"].map((repo) => ({
+        externalId: `owner/${repo}/demo`,
+        sourceType: "github",
+        owner: "owner",
+        repo,
+        slug: "demo",
+        detail: { path: "SKILL.md", content, truncated: false },
+      }));
+      const proof = (repo: string, tree = folder, knownPublicAt = 1) => ({
+        identity: JSON.stringify([
+          `https://github.com/owner/${repo}`,
+          "skills/demo",
+          `tree:${tree}`,
+        ]),
+        repositoryId: 123,
+        commit: old,
+        ref,
+        eventId: "12345",
+        knownPublicAt,
+        source: "public-event" as const,
+      });
+      const priorPublications = new Map([
+        ["owner/known/demo", [proof("known")]],
+        ["owner/changed/demo", [proof("changed", "d".repeat(40))]],
+        ["owner/young/demo", [proof("young", folder, Date.now() - 1_000)]],
+      ]);
+      let pinned = 0;
+      const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+        expect(pinned).toBe(3);
+        return new AbortController().signal;
+      });
+      const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        const archive = /^https:\/\/github\.com\/owner\/([^/]+)\/archive\/HEAD\.zip$/.exec(url);
+        if (archive)
+          return new Response(null, {
+            status: 302,
+            headers: { location: `https://codeload.github.com/owner/${archive[1]}/zip/${current}` },
+          });
+        if (url.includes(`/git/trees/${current}?recursive=1`)) {
+          pinned++;
+          return Response.json({
+            truncated: false,
+            tree: [
+              { type: "tree", path: "skills/demo", sha: folder },
+              { type: "blob", path: "skills/demo/SKILL.md", sha: blob },
+            ],
+          });
+        }
+        return new Response(null, { status: 404 });
+      });
+      try {
+        const result = await resolveSkillsShMirrorGitHubLocators(rows, {
+          fetchImpl: fetchImpl as typeof fetch,
+          priorPublications,
+          resolvePublication: true,
+        });
+        expect(timeout).toHaveBeenCalledTimes(1);
+        expect(result.rows[0]).toMatchObject({ githubPublication: proof("known") });
+        for (const row of result.rows.slice(1)) {
+          expect(row).not.toHaveProperty("githubPublication");
+          expect(row).toMatchObject({ githubPublicationLookup: { reason: "source-unavailable" } });
+        }
+        expect(result.sourceRequests).toBe(8);
+      } finally {
+        timeout.mockRestore();
+      }
     });
 
     it("rejects private and wrong-repository events, ambiguous timestamps, and gaps in branch activity", async () => {

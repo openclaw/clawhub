@@ -267,8 +267,12 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
     earlier ClawHub observation still requires the qualifying repeat.
     Age is measured in elapsed hours.
     All required GitHub pins finish before optional publication lookups start.
-    Their shared 15-second deadline starts when the first eligible pin is
-    resolved. If pinning uses that time, optional lookups are skipped.
+    Their shared 15-second deadline starts after the required pins finish.
+    An existing mature public-event proof for the exact freshly verified folder
+    can be reused. The importer retries missing or still-young evidence on later
+    observations. A missing proof records the folder identity and whether the
+    lookup reached its deadline, encountered a rate limit or source failure,
+    or found no qualifying public history. This diagnostic never grants age.
     The deadline covers streamed response bodies. Optional lookups also
     stop when GitHub reports 2,500 or fewer
     requests remaining or responds with HTTP 403 or 429. If optional lease
@@ -374,10 +378,16 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
   them may hydrate through the existing mirror normalizer per run; the rest are
   skipped, and the next leaderboard run tombstones hydrated rows outside its
   window.
-- `.github/workflows/skills-sh-sync.yml` schedules the production sync on Sundays at
-  03:00 `America/Los_Angeles`. Canonical Trending still admits skills.sh rows
-  only from a completed Trending run younger than 50 hours. Without another
-  successful sync, those rows age out before the following Sunday.
+- `.github/workflows/skills-sh-sync.yml` schedules the production sync daily at
+  03:00 `America/Los_Angeles`. Canonical Trending admits skills.sh rows only
+  from a completed Trending run younger than 50 hours. A missed day can recover
+  on the next scheduled run within that window.
+- Production operator calls use the verified GitHub workflow run number and
+  attempt. The newest accepted run supersedes earlier runs and attempts,
+  including delayed dispatches. On upgrade, the last completed leaderboard
+  import's verified actor identifies the previous run. Its workflow number is
+  resolved from GitHub before accepting a request. When that lookup fails,
+  the operator leaves the mirror unchanged and the caller can retry.
 - Verified activation applies that same freshness rule at snapshot generation.
   An expired Trending import yields a native-only Trending snapshot while
   independently eligible external catalog listings can become public. The

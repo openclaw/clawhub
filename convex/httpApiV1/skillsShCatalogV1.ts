@@ -4,7 +4,7 @@ import type { Id } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
 import { runActionRef, runMutationRef, runQueryRef } from "../lib/functionRefs";
 import { verifyGitHubActionsSkillsShSyncJwt } from "../lib/githubActionsOidc";
-import { buildGitHubApiHeaders } from "../lib/githubAuth";
+import { buildGitHubApiHeaders, buildGitHubHeaders } from "../lib/githubAuth";
 import { computeGitHubSkillFolderContentHash } from "../lib/githubSkillSync";
 import { sha256Hex } from "../lib/hash";
 import { applyRateLimit } from "../lib/httpRateLimit";
@@ -18,6 +18,7 @@ import {
   getSkillsShCatalogFixture,
   type SkillsShCatalogFixtureRow,
 } from "../lib/skillsShCatalogFixtures";
+import type { SkillsShMirrorWorkflowRun } from "../lib/skillsShMirrorContract";
 import {
   buildSkillsShMirrorCatalogDetail,
   buildSkillsShCanonicalGitHubRepo,
@@ -62,6 +63,7 @@ const internalRefs = internal as unknown as {
     startStagingLiveRunInternal: unknown;
   };
   skillsShMirror: {
+    acceptWorkflowRunInternal: unknown;
     cancelRunInternal: unknown;
     claimBatchLeaseInternal: unknown;
     configureInternal: unknown;
@@ -631,6 +633,49 @@ async function storeArtifactFiles(
   return { artifacts, storageIds };
 }
 
+type WorkflowAdmission =
+  | { status: "accepted" | "superseded" }
+  | { status: "legacy"; id: string; attempt: number };
+
+async function acceptMirrorWorkflowRun(ctx: ActionCtx, workflowRun: SkillsShMirrorWorkflowRun) {
+  const accept = (legacyWorkflowRun?: SkillsShMirrorWorkflowRun) =>
+    runMutationRef<WorkflowAdmission>(ctx, internalRefs.skillsShMirror.acceptWorkflowRunInternal, {
+      workflowRun,
+      ...(legacyWorkflowRun ? { legacyWorkflowRun } : {}),
+    });
+  let admission = await accept();
+  if (admission.status === "legacy") {
+    const { id, attempt } = admission;
+    const response = await fetch(
+      `https://api.github.com/repos/openclaw/clawhub/actions/runs/${id}`,
+      {
+        headers: buildGitHubHeaders({ userAgent: "clawhub/skills-sh-sync" }),
+        redirect: "error",
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+    if (!response.ok) throw new Error("Cannot verify the previous skills.sh workflow run");
+    const run = asRecord(await response.json());
+    const number = run?.run_number;
+    if (
+      String(run?.id) !== id ||
+      typeof run?.path !== "string" ||
+      !/^\.github\/workflows\/skills-sh-sync\.yml(?:@[^\s]+)?$/.test(run.path) ||
+      asRecord(run.repository)?.full_name !== "openclaw/clawhub" ||
+      typeof number !== "number" ||
+      !Number.isSafeInteger(number) ||
+      number < 1 ||
+      typeof run.run_attempt !== "number" ||
+      !Number.isSafeInteger(run.run_attempt) ||
+      run.run_attempt < attempt
+    )
+      throw new Error("Cannot verify the previous skills.sh workflow run");
+    admission = await accept({ id, number, attempt });
+  }
+  if (admission.status === "legacy") throw new Error("The previous skills.sh workflow run changed");
+  return admission.status;
+}
+
 export async function skillsShCatalogTestV1Handler(ctx: ActionCtx, request: Request) {
   const runtime = getRuntimeRolloutCapabilities();
   if (!runtime.skillsSh.runtimeEnabled) {
@@ -645,6 +690,7 @@ export async function skillsShCatalogTestV1Handler(ctx: ActionCtx, request: Requ
   if (!rate.ok) return rate.response;
   let actor: string;
   let actorUserId: string | null = null;
+  let workflowRun: SkillsShMirrorWorkflowRun | undefined;
   if (runtime.environment === "production") {
     if (new URL(request.url).pathname !== "/api/v1/operator/skills-sh/mirror") {
       return text("Not found", 404, rate.headers);
@@ -655,6 +701,11 @@ export async function skillsShCatalogTestV1Handler(ctx: ActionCtx, request: Requ
     try {
       const identity = await verifyGitHubActionsSkillsShSyncJwt(match[1]!);
       actor = `github-actions:${identity.runId}:${identity.runAttempt}`;
+      workflowRun = {
+        id: identity.runId,
+        number: identity.runNumber,
+        attempt: Number(identity.runAttempt),
+      };
     } catch {
       return text("Unauthorized", 401, rate.headers);
     }
@@ -688,6 +739,15 @@ export async function skillsShCatalogTestV1Handler(ctx: ActionCtx, request: Requ
     const operation = requireString(body, "operation");
     if (runtime.environment === "production" && !operation.startsWith("mirror-")) {
       return text("Not found", 404, rate.headers);
+    }
+    if (workflowRun) {
+      try {
+        if ((await acceptMirrorWorkflowRun(ctx, workflowRun)) === "superseded") {
+          return text("Superseded skills.sh workflow run", 409, rate.headers);
+        }
+      } catch {
+        return text("Unable to verify skills.sh workflow run order", 503, rate.headers);
+      }
     }
     if (operation === "mirror-status") {
       const [status, nativeTrending] = await Promise.all([
@@ -814,6 +874,7 @@ export async function skillsShCatalogTestV1Handler(ctx: ActionCtx, request: Requ
       return json(
         await runMutationRef(ctx, internalRefs.skillsShMirror.configureInternal, {
           actor,
+          ...(workflowRun ? { workflowRun } : {}),
           reason: requireString(body, "reason"),
           confirm: requireString(body, "confirm"),
           enabled: requireBoolean(body, "enabled"),
