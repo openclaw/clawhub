@@ -1423,9 +1423,18 @@ export async function resolveSkillsShMirrorGitHubLocators<T extends SkillsShMirr
               const identity = getSkillsShMirrorGithubVersion(row);
               if (githubPublication) {
                 nextRows[index] = { ...row, githubPublication };
-              } else if (identity) {
+              }
+              const young =
+                githubPublication &&
+                githubPublication.knownPublicAt >
+                  Date.now() - SKILLS_SH_MIRROR_PRODUCTION_COOLDOWN_DAYS * 86_400_000;
+              if (
+                identity &&
+                (!githubPublication ||
+                  (young && evidence.missingReason !== "no-publication-evidence"))
+              ) {
                 nextRows[index] = {
-                  ...row,
+                  ...nextRows[index]!,
                   githubPublicationLookup: { identity, reason: evidence.missingReason },
                 };
               }

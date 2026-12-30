@@ -270,9 +270,11 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
     Their shared 15-second deadline starts after the required pins finish.
     An existing mature public-event proof for the exact freshly verified folder
     can be reused. The importer retries missing or still-young evidence on later
-    observations. A missing proof records the folder identity and whether the
-    lookup reached its deadline, encountered a rate limit or source failure,
-    or found no qualifying public history. This diagnostic never grants age.
+    observations. When proof is missing, the importer records the folder
+    identity and whether the lookup reached its deadline, encountered a rate
+    limit or source failure, or found no qualifying public history. If a recent
+    event supplies a still-young proof, an incomplete history lookup retains
+    both the proof and its diagnostic. This diagnostic never grants age.
     The deadline covers streamed response bodies. Optional lookups also
     stop when GitHub reports 2,500 or fewer
     requests remaining or responds with HTTP 403 or 429. If optional lease
@@ -387,12 +389,14 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
   including delayed dispatches. The first status request persists the order even
   when the mirror has never been configured. On upgrade, GitHub verifies the
   workflow identities from the last control update and completed leaderboard
-  import. The newest verified number and attempt form the baseline. If the last
-  operator was a person or GitHub no longer has that history, only the latest
-  official workflow on main can establish the baseline, and GitHub must have
-  created it at least one minute after the last durable control update. Retry
-  failed GitHub lookups or dispatch a fresh workflow after that interval.
-  Earlier requests cannot change ingestion or public visibility.
+  import, recovering the import from its capture when the pointer is missing
+  or invalid. The newest verified number and attempt form the baseline. If the
+  last operator or import cannot be identified, or GitHub no longer has that
+  history, only the latest official workflow on main can establish the baseline.
+  GitHub must have created it at least one minute after the last durable control
+  update. Retry failed GitHub lookups or dispatch a fresh workflow after that
+  interval. Requests arriving from superseded workflows cannot change ingestion
+  or public visibility.
 - Verified activation applies that same freshness rule at snapshot generation.
   An expired Trending import yields a native-only Trending snapshot while
   independently eligible external catalog listings can become public. The

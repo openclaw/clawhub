@@ -241,28 +241,27 @@ export const acceptWorkflowRunInternal = internalMutation({
         args.recoveryCreatedAt <= Date.now() + 60_000;
       if (!recovered) {
         const operator = legacyWorkflowActor(control.updatedBy);
-        if (operator) {
-          const completed = control.latestCompletedLeaderboardRunId
-            ? await ctx.db.get(control.latestCompletedLeaderboardRunId)
-            : null;
-          const imported = legacyWorkflowActor(completed?.actor);
-          const actors = new Map([[operator.id, operator]]);
-          if (imported && (actors.get(imported.id)?.attempt ?? 0) < imported.attempt)
-            actors.set(imported.id, imported);
-          const previous = [...actors.values()];
-          for (const { id, attempt } of previous) {
-            const baseline = args.legacyWorkflowRuns?.find(
-              (run) => run.id === id && run.attempt === attempt,
-            );
-            if (!baseline) return { status: "legacy" as const, previous };
-            validateWorkflowRun(baseline);
-            if (!current || compareWorkflowRuns(baseline, current) > 0) current = baseline;
-          }
-        } else if (
-          control.latestCompletedLeaderboardRunId ||
-          (await ctx.db.query("skillsShMirrorRuns").withIndex("by_started_at").first())
+        if (!operator) return { status: "recovery" as const };
+        const completed = await resolveCompletedLeaderboardRun(ctx, control);
+        const imported = legacyWorkflowActor(completed?.actor);
+        if (
+          !imported &&
+          (completed ||
+            (await ctx.db.query("skillsShMirrorRuns").withIndex("by_started_at").first()))
         ) {
           return { status: "recovery" as const };
+        }
+        const actors = new Map([[operator.id, operator]]);
+        if (imported && (actors.get(imported.id)?.attempt ?? 0) < imported.attempt)
+          actors.set(imported.id, imported);
+        const previous = [...actors.values()];
+        for (const { id, attempt } of previous) {
+          const baseline = args.legacyWorkflowRuns?.find(
+            (run) => run.id === id && run.attempt === attempt,
+          );
+          if (!baseline) return { status: "legacy" as const, previous };
+          validateWorkflowRun(baseline);
+          if (!current || compareWorkflowRuns(baseline, current) > 0) current = baseline;
         }
       }
     }
@@ -333,6 +332,23 @@ async function latestCompletedLeaderboardRunFromCapture(
     throw new ConvexError("legacy leaderboard capture lookup exceeds the bounded history");
   }
   return null;
+}
+
+async function resolveCompletedLeaderboardRun(
+  ctx: Pick<QueryCtx | MutationCtx, "db">,
+  control: Doc<"skillsShMirrorControls"> | null,
+) {
+  const pointer = control?.latestCompletedLeaderboardRunId
+    ? await ctx.db.get(control.latestCompletedLeaderboardRunId)
+    : null;
+  if (
+    pointer?.status === "completed" &&
+    pointer.sourceSnapshotHash &&
+    runSourceView(pointer) === "leaderboard"
+  ) {
+    return pointer;
+  }
+  return await latestCompletedLeaderboardRunFromCapture(ctx);
 }
 
 function requireActiveControl(control: Doc<"skillsShMirrorControls"> | null) {
@@ -1318,16 +1334,8 @@ export const configureInternal = internalMutation({
         throw new ConvexError("Superseded skills.sh workflow run");
       }
     }
-    const existingLeaderboardRun = existing?.latestCompletedLeaderboardRunId
-      ? await ctx.db.get(existing.latestCompletedLeaderboardRunId)
-      : null;
-    const existingPointerValid =
-      existingLeaderboardRun?.status === "completed" &&
-      Boolean(existingLeaderboardRun.sourceSnapshotHash) &&
-      runSourceView(existingLeaderboardRun) === "leaderboard";
-    const latestCompletedLeaderboardRunId =
-      (existingPointerValid ? existingLeaderboardRun._id : null) ??
-      (await latestCompletedLeaderboardRunFromCapture(ctx))?._id;
+    const latestCompletedLeaderboardRunId = (await resolveCompletedLeaderboardRun(ctx, existing))
+      ?._id;
     const next = {
       enabled: args.enabled,
       paused: !args.enabled,
