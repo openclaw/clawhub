@@ -1773,111 +1773,135 @@ describe("package commands", () => {
     expect(mockLog).toHaveBeenCalledWith("PASS clawpack: Latest version has a ClawPack artifact.");
   });
 
-  it.each([
-    {
-      command: "audit",
-      misses: 1,
-      path: "/api/v1/packages/demo/versions/1.2.3",
-      response: {
-        package: { name: "demo", displayName: "Demo", family: "bundle-plugin" },
-        version: { version: "1.2.3", createdAt: 1, changelog: "", files: [] },
-      },
-      output: "demo@1.2.3",
-      run: () => cmdPackageAudit(makeOpts(), "@maker/demo", { version: "1.2.3" }),
-    },
-    {
-      command: "publication",
-      misses: 2,
-      path: "/api/v1/packages/demo/versions/1.2.3/publication",
-      response: { name: "demo", version: "1.2.3", state: "published" },
-      output: "demo@1.2.3",
-      run: () => cmdPackagePublication(makeOpts(), "@maker/demo", { version: "1.2.3" }),
-    },
-    {
-      command: "readiness",
-      misses: 1,
-      path: "/api/v1/packages/demo/readiness",
-      response: {
-        package: { name: "demo", displayName: "Demo", family: "bundle-plugin", isOfficial: false },
-        ready: false,
-        checks: [],
-        blockers: ["official"],
-      },
-      output: "demo readiness: blocked",
-      run: () => cmdPackageReadiness(makeOpts(), "@maker/demo"),
-    },
-    {
-      command: "migration-status",
-      misses: 1,
-      path: "/api/v1/packages/demo/readiness",
-      response: {
-        package: { name: "demo", displayName: "Demo", family: "bundle-plugin", isOfficial: false },
-        ready: false,
-        checks: [],
-        blockers: ["official"],
-      },
-      output: "demo migration: blocked",
-      run: () => cmdPackageMigrationStatus(makeOpts(), "@maker/demo"),
-    },
-  ])(
-    "finds a plugin stored without its publisher for package $command",
-    async ({ misses, path, response, output, run }) => {
-      for (let miss = 0; miss < misses; miss += 1) {
-        httpMocks.apiRequest.mockRejectedValueOnce(
-          Object.assign(new Error("Package not found"), { status: 404 }),
-        );
-      }
-      httpMocks.apiRequest
-        .mockResolvedValueOnce({
-          package: { name: "demo", displayName: "Demo", family: "bundle-plugin" },
-          owner: { handle: "maker" },
-        })
-        .mockResolvedValueOnce(response);
+  describe("names that differ from the stored plugin name", () => {
+    const listing = (name: string, family: string) => ({
+      package: { name, displayName: name, family },
+      owner: null,
+    });
+    const release = (name: string, version: string) => ({
+      package: { name, displayName: name, family: "bundle-plugin" },
+      version: { version, createdAt: 1, changelog: "", files: [] },
+    });
+    const readiness = (name: string) => ({
+      package: { name, displayName: name, family: "bundle-plugin", isOfficial: false },
+      ready: false,
+      checks: [],
+      blockers: ["official"],
+    });
 
-      await run();
-
-      const paths = httpMocks.apiRequest.mock.calls.map(
-        (call) => (call[1] as { path?: string }).path,
+    function mockRegistry(routes: Record<string, unknown>) {
+      httpMocks.apiRequest.mockImplementation(
+        async (_registry: string, request: { path?: string }) => {
+          const route = request.path?.replace("/api/v1/packages/", "") ?? "";
+          if (route in routes) return routes[route];
+          throw Object.assign(new Error(`Not found: ${route}`), { status: 404 });
+        },
       );
-      expect(paths.slice(misses)).toEqual(["/api/v1/packages/%40maker%2Fdemo", path]);
-      expect(mockLog).toHaveBeenCalledWith(output);
-    },
-  );
+    }
 
-  it("keeps the version error when package metadata returns the typed name", async () => {
-    httpMocks.apiRequest
-      .mockRejectedValueOnce(Object.assign(new Error("Version not found"), { status: 404 }))
-      .mockResolvedValueOnce({
-        package: { name: "@maker/demo", displayName: "Demo", family: "code-plugin" },
-        owner: { handle: "maker" },
+    afterEach(() => {
+      httpMocks.apiRequest.mockReset();
+    });
+
+    it.each([
+      {
+        command: "audit",
+        output: "demo@1.2.3",
+        run: () => cmdPackageAudit(makeOpts(), "@maker/demo", { version: "1.2.3" }),
+      },
+      {
+        command: "publication",
+        output: "demo@1.2.3",
+        run: () => cmdPackagePublication(makeOpts(), "@maker/demo", { version: "1.2.3" }),
+      },
+      {
+        command: "readiness",
+        output: "demo readiness: blocked",
+        run: () => cmdPackageReadiness(makeOpts(), "@maker/demo"),
+      },
+      {
+        command: "migration-status",
+        output: "demo migration: blocked",
+        run: () => cmdPackageMigrationStatus(makeOpts(), "@maker/demo"),
+      },
+    ])(
+      "finds a plugin stored without its publisher for package $command",
+      async ({ output, run }) => {
+        mockRegistry({
+          "%40maker%2Fdemo": listing("demo", "bundle-plugin"),
+          "demo/versions/1.2.3": release("demo", "1.2.3"),
+          "demo/versions/1.2.3/publication": { name: "demo", version: "1.2.3", state: "published" },
+          "demo/readiness": readiness("demo"),
+        });
+
+        await run();
+
+        expect(mockLog).toHaveBeenCalledWith(output);
+      },
+    );
+
+    it("finds an official plugin by its ID when nothing is stored under that name", async () => {
+      mockRegistry({
+        tool: listing("@partner/suite", "code-plugin"),
+        "%40partner%2Fsuite/versions/2.0.0": release("@partner/suite", "2.0.0"),
       });
 
-    await expect(cmdPackageAudit(makeOpts(), "@maker/demo", { version: "9.9.9" })).rejects.toThrow(
-      "Version not found",
-    );
-    expect(httpMocks.apiRequest).toHaveBeenCalledTimes(2);
-  });
+      await cmdPackageAudit(makeOpts(), "tool", { version: "2.0.0" });
 
-  it("keeps the first error when package metadata is missing too", async () => {
-    httpMocks.apiRequest
-      .mockRejectedValueOnce(Object.assign(new Error("Package not found"), { status: 404 }))
-      .mockRejectedValueOnce(Object.assign(new Error("Metadata not found"), { status: 404 }));
+      expect(mockLog).toHaveBeenCalledWith("@partner/suite@2.0.0");
+    });
 
-    await expect(cmdPackageReadiness(makeOpts(), "@maker/missing")).rejects.toThrow(
-      "Package not found",
-    );
-    expect(httpMocks.apiRequest).toHaveBeenCalledTimes(2);
-  });
+    it.each([
+      {
+        command: "audit",
+        run: () => cmdPackageAudit(makeOpts(), "tool", { version: "2.0.0" }),
+      },
+      {
+        command: "publication",
+        run: () => cmdPackagePublication(makeOpts(), "tool", { version: "2.0.0" }),
+      },
+    ])(
+      "keeps the package $command error of a plugin stored under an official ID",
+      async ({ run }) => {
+        mockRegistry({
+          tool: listing("@partner/suite", "code-plugin"),
+          "tool?view=stored-package": listing("tool", "code-plugin"),
+          "%40partner%2Fsuite/versions/2.0.0": release("@partner/suite", "2.0.0"),
+        });
 
-  it("does not look up another name after a registry failure", async () => {
-    httpMocks.apiRequest.mockRejectedValueOnce(
-      Object.assign(new Error("Registry unavailable"), { status: 503 }),
+        await expect(run()).rejects.toThrow("Not found: tool/versions/2.0.0");
+      },
     );
 
-    await expect(cmdPackageAudit(makeOpts(), "@maker/demo", { version: "1.2.3" })).rejects.toThrow(
-      "Registry unavailable",
-    );
-    expect(httpMocks.apiRequest).toHaveBeenCalledTimes(1);
+    it("does not read a plugin that has the current name of a renamed skill", async () => {
+      mockRegistry({
+        "old-tool": listing("tool", "skill"),
+        "tool/readiness": readiness("tool"),
+      });
+
+      await expect(cmdPackageReadiness(makeOpts(), "old-tool")).rejects.toThrow(
+        "Not found: old-tool/readiness",
+      );
+    });
+
+    it("keeps the first error when no plugin has the typed name", async () => {
+      mockRegistry({});
+
+      await expect(cmdPackageReadiness(makeOpts(), "@maker/missing")).rejects.toThrow(
+        "Not found: %40maker%2Fmissing/readiness",
+      );
+    });
+
+    it("does not look up another name after a registry failure", async () => {
+      httpMocks.apiRequest.mockRejectedValue(
+        Object.assign(new Error("Registry unavailable"), { status: 503 }),
+      );
+
+      await expect(
+        cmdPackageAudit(makeOpts(), "@maker/demo", { version: "1.2.3" }),
+      ).rejects.toThrow("Registry unavailable");
+      expect(httpMocks.apiRequest).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("lists package migration rows", async () => {

@@ -2272,26 +2272,44 @@ async function readByPackageName<T>(
     return await read(name);
   } catch (error) {
     if (getHttpErrorStatus(error) !== 404) throw error;
-    const storedName = await findStoredPackageName(registry, name, token);
-    if (!storedName || storedName === name) throw error;
+    const storedName = await findStoredPluginName(registry, name, token);
+    if (!storedName) throw error;
     return await read(storedName);
   }
 }
 
-async function findStoredPackageName(registry: string, name: string, token?: string) {
+async function findStoredPluginName(registry: string, name: string, token?: string) {
+  if (await findPackage(registry, name, token, "stored-package")) return undefined;
+  const found = await findPackage(registry, name, token);
+  if (found?.family !== "code-plugin" && found?.family !== "bundle-plugin") return undefined;
+  return found.name;
+}
+
+async function findPackage(
+  registry: string,
+  name: string,
+  token?: string,
+  view?: "stored-package",
+) {
   try {
-    const detail = await apiRequestPackageDetail(registry, name, token);
-    return detail.package?.name;
+    const detail = await apiRequestPackageDetail(registry, name, token, view);
+    return detail.package;
   } catch (error) {
-    if (getHttpErrorStatus(error) === 404) return undefined;
+    if (getHttpErrorStatus(error) === 404) return null;
     throw error;
   }
 }
 
-async function apiRequestPackageDetail(registry: string, name: string, token?: string) {
+async function apiRequestPackageDetail(
+  registry: string,
+  name: string,
+  token?: string,
+  view?: "stored-package",
+) {
+  const path = `${ApiRoutes.packages}/${encodeURIComponent(name)}`;
   return await apiRequest(
     registry,
-    { method: "GET", path: `${ApiRoutes.packages}/${encodeURIComponent(name)}`, token },
+    { method: "GET", path: view ? `${path}?view=${view}` : path, token },
     ApiV1PackageResponseSchema,
   );
 }
