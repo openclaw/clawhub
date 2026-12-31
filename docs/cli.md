@@ -723,6 +723,10 @@ clawhub package moderation-status @openclaw/example-plugin
 
 - Prints the stored security findings for one exact package version.
 - Calls `GET /api/v1/packages/{name}/versions/{version}`.
+- If that answers `404`, looks the plugin up with `GET /api/v1/packages/{name}`,
+  as `package inspect` does, and retries with the stored name it returns. This
+  finds a plugin listed without its publisher when you pass
+  `@publisher/package`.
 - `--version` is required. The public latest version is a different question.
 - Prints A.I.G, SkillSpector, and the LLM judge when those reports are stored.
   Each finding shows its rule or issue id, severity, file location, and message.
@@ -760,6 +764,7 @@ clawhub package audit @openclaw/example-plugin --version 1.2.3
   `GET /api/v1/packages/{name}/versions/{version}`. A public version is
   reported as published. A response that already has `state` but does not
   match the publication contract still fails.
+- If both answer `404`, the name is looked up as in `package audit`.
 - `recoverable: true` means an authorized publisher may recover the attempt.
   It does not mean the current login can. The text shows
   `clawhub package recover <attempt-id> --manual-override-reason "<reason>"`.
@@ -780,7 +785,8 @@ clawhub package publication @openclaw/example-plugin --version 1.2.3
 - Checks whether a package is ready for future OpenClaw consumption.
 - A community package fails the `official` check here even when its latest
   version is public. Use `package publication` for an exact version.
-- Calls `GET /api/v1/packages/{name}/readiness`.
+- Calls `GET /api/v1/packages/{name}/readiness`. If that answers `404`, the name
+  is looked up as in `package audit`.
 - Reports blockers for official status, ClawPack availability, artifact digest,
   source provenance, OpenClaw compatibility, host targets, environment metadata,
   and scan state.
