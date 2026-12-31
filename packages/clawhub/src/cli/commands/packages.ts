@@ -97,6 +97,7 @@ const DEFAULT_PACKAGE_PUBLISH_WAIT_TIMEOUT_SECONDS = 30 * 60;
 // default upload timeout; 5 minutes matches the front-end function budget.
 const PACKAGE_PUBLISH_REQUEST_TIMEOUT_MS = 5 * 60_000;
 const AUTHOR_REMEDIATION_DOCS_BASE = "https://docs.openclaw.ai/clawhub/plugin-validation-fixes";
+const SCOPED_PLUGIN_NAME_PATTERN = /^@[a-z0-9][a-z0-9._-]*\/(?!publish$)[a-z0-9][a-z0-9._-]*$/i;
 
 type PackageInspectOptions = {
   version?: string;
@@ -2271,9 +2272,9 @@ async function readByPackageName<T>(
   try {
     return await read(name);
   } catch (error) {
-    if (!name.startsWith("@") || getHttpErrorStatus(error) !== 404) throw error;
+    if (!SCOPED_PLUGIN_NAME_PATTERN.test(name) || getHttpErrorStatus(error) !== 404) throw error;
     const storedName = await findStoredPluginName(registry, name, token);
-    if (!storedName || storedName === name) throw error;
+    if (!storedName || storedName === name.toLowerCase()) throw error;
     return await read(storedName);
   }
 }

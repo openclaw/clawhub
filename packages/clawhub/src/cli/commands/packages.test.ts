@@ -1860,6 +1860,28 @@ describe("package commands", () => {
       },
     );
 
+    it("finds a plugin when the typed name has capitals", async () => {
+      mockRegistry({
+        "%40Maker%2FDemo": listing("demo", "bundle-plugin"),
+        "demo/readiness": readiness("demo"),
+      });
+
+      await cmdPackageReadiness(makeOpts(), "@Maker/Demo");
+
+      expect(mockLog).toHaveBeenCalledWith("demo readiness: blocked");
+    });
+
+    it.each([
+      { reason: "a path below a package", typedName: "@maker/demo/detail" },
+      { reason: "an encoded path below a package", typedName: "@maker/demo%2Fdetail" },
+      { reason: "a name the registry reserves", typedName: "@maker/publish" },
+    ])("does not look up $reason", async ({ typedName }) => {
+      mockRegistry({});
+
+      await expect(cmdPackageReadiness(makeOpts(), typedName)).rejects.toThrow("Not found: ");
+      expect(httpMocks.apiRequest).toHaveBeenCalledTimes(1);
+    });
+
     it("keeps the version error of a plugin stored under its qualified name", async () => {
       mockRegistry({ "%40maker%2Fdemo": listing("@maker/demo", "code-plugin") });
 
