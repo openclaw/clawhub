@@ -1657,10 +1657,6 @@ describe("package commands", () => {
     httpMocks.apiRequest.mockRejectedValueOnce(
       Object.assign(new Error("Version not found"), { status: 404 }),
     );
-    httpMocks.apiRequest.mockResolvedValueOnce({
-      package: { name: "demo-plugin", displayName: "Demo", family: "code-plugin" },
-      owner: null,
-    });
 
     await expect(
       cmdPackagePublication(makeOpts(), "demo-plugin", { version: "9.9.9" }),
@@ -1773,7 +1769,7 @@ describe("package commands", () => {
     expect(mockLog).toHaveBeenCalledWith("PASS clawpack: Latest version has a ClawPack artifact.");
   });
 
-  describe("names that differ from the stored plugin name", () => {
+  describe("publisher-qualified names", () => {
     const listing = (name: string, family: string) => ({
       package: { name, displayName: name, family },
       owner: null,
@@ -1840,17 +1836,6 @@ describe("package commands", () => {
       },
     );
 
-    it("finds an official plugin by its ID when nothing is stored under that name", async () => {
-      mockRegistry({
-        tool: listing("@partner/suite", "code-plugin"),
-        "%40partner%2Fsuite/versions/2.0.0": release("@partner/suite", "2.0.0"),
-      });
-
-      await cmdPackageAudit(makeOpts(), "tool", { version: "2.0.0" });
-
-      expect(mockLog).toHaveBeenCalledWith("@partner/suite@2.0.0");
-    });
-
     it.each([
       {
         command: "audit",
@@ -1860,27 +1845,37 @@ describe("package commands", () => {
         command: "publication",
         run: () => cmdPackagePublication(makeOpts(), "tool", { version: "2.0.0" }),
       },
+      { command: "readiness", run: () => cmdPackageReadiness(makeOpts(), "tool") },
+      { command: "migration-status", run: () => cmdPackageMigrationStatus(makeOpts(), "tool") },
     ])(
-      "keeps the package $command error of a plugin stored under an official ID",
+      "does not follow a bare name to an official plugin for package $command",
       async ({ run }) => {
         mockRegistry({
           tool: listing("@partner/suite", "code-plugin"),
-          "tool?view=stored-package": listing("tool", "code-plugin"),
           "%40partner%2Fsuite/versions/2.0.0": release("@partner/suite", "2.0.0"),
+          "%40partner%2Fsuite/readiness": readiness("@partner/suite"),
         });
 
-        await expect(run()).rejects.toThrow("Not found: tool/versions/2.0.0");
+        await expect(run()).rejects.toThrow("Not found: tool/");
       },
     );
 
-    it("does not read a plugin that has the current name of a renamed skill", async () => {
+    it("keeps the version error of a plugin stored under its qualified name", async () => {
+      mockRegistry({ "%40maker%2Fdemo": listing("@maker/demo", "code-plugin") });
+
+      await expect(
+        cmdPackageAudit(makeOpts(), "@maker/demo", { version: "9.9.9" }),
+      ).rejects.toThrow("Not found: %40maker%2Fdemo/versions/9.9.9");
+    });
+
+    it("does not read a plugin that has the name of a skill", async () => {
       mockRegistry({
-        "old-tool": listing("tool", "skill"),
+        "%40maker%2Ftool": listing("tool", "skill"),
         "tool/readiness": readiness("tool"),
       });
 
-      await expect(cmdPackageReadiness(makeOpts(), "old-tool")).rejects.toThrow(
-        "Not found: old-tool/readiness",
+      await expect(cmdPackageReadiness(makeOpts(), "@maker/tool")).rejects.toThrow(
+        "Not found: %40maker%2Ftool/readiness",
       );
     });
 
