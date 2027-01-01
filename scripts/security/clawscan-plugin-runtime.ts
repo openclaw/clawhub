@@ -3,13 +3,13 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { qualifiedNativeCommand, assertQualifiedNativeArtifact } from "./clawscan-native-runtime";
 
-// SkillSpector 2.13.7, bound to native runtime run 46527933418 (attempt 2).
+// Plugin audit reliability from ClawScan #247; native runtime run 53088627131.
 // The matching host binary selects the built-in profile; scanner tools run
 // inside this source-bound immutable image.
 // No mutable image tag or host MCP fallback.
-export const QUALIFIED_PLUGIN_SOURCE = "ab1b3e4918f6006da25e73b32da2e880e3be0edf";
+export const QUALIFIED_PLUGIN_SOURCE = "2488a990530674aa5253aa71dab98c847020d45c";
 export const QUALIFIED_PLUGIN_IMAGE =
-  "ghcr.io/openclaw/clawscan-runtime@sha256:72c4c360b8761d190a60d873528c9e72748cc5a32b907e8dd51d30e7ca37ab53";
+  "ghcr.io/openclaw/clawscan-runtime@sha256:0aa6b23bc2957677608a39e0b0620d8d2ac00bde22c365c81dbc536b6ae0b179";
 
 // Capability discovery is followed by source/binary verification before execution.
 // The old pin has no override, so it keeps its existing scanner/target behavior.

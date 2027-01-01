@@ -21,7 +21,7 @@ describe("reviewed ClawScan installation", () => {
   });
   it("ships a full immutable source lock for the workflow installers", async () => {
     expect(await readFile(join(scripts, "clawscan-source-commit.txt"), "utf8")).toBe(
-      "ab1b3e4918f6006da25e73b32da2e880e3be0edf\n",
+      "2488a990530674aa5253aa71dab98c847020d45c\n",
     );
   });
 
