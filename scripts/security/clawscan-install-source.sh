@@ -1,10 +1,10 @@
 # Shared installer-only qualification binding. Sourced after script_dir is set.
-# Native amd64/arm64 image publication and smoke: runtime run 53144138968.
+# Native amd64/arm64 image publication and smoke: runtime run 53159183410.
 # Verify the matching host and scanner-tools trees before installation.
-qualified_source_commit=8417c29eac96b7a57807841c9bc5265b54a1da30
-qualified_source_tree=76f49b7e43488b5bca61a2acc6ceba2a7a0e4fe7
-qualified_runtime_tree=565cf7c298f7f37ae65f438c3b4837b860882ca3
-qualified_runtime_image=ghcr.io/openclaw/clawscan-runtime@sha256:5346833d99a57818c73e5f49c35976d00feb6cb3f9636268965ea4bbd39f738c
+qualified_source_commit=20ec5368ecc9f5211e19e3fba961af22f03597cf
+qualified_source_tree=742d9e4c48d2b72bc599341c7aa81e09df6f2b60
+qualified_runtime_tree=3b1fd028f454b3c885aed6a1af8f30eca62ccf16
+qualified_runtime_image=ghcr.io/openclaw/clawscan-runtime@sha256:e933e51e70f325f9f5e10cc4fb79d79fe397c2c816289ab25c859a0f0916cb57
 
 select_clawscan_source() {
   default_commit=$(cat "$script_dir/clawscan-source-commit.txt")

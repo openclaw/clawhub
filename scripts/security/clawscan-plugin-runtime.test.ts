@@ -137,7 +137,7 @@ describe("qualified immutable plugin runtime policy", () => {
     expect((await readFile("scripts/security/clawscan-source-commit.txt", "utf8")).trim()).toBe(
       QUALIFIED_PLUGIN_SOURCE,
     );
-    expect(shell).toContain("qualified_source_tree=76f49b7e43488b5bca61a2acc6ceba2a7a0e4fe7");
-    expect(shell).toContain("qualified_runtime_tree=565cf7c298f7f37ae65f438c3b4837b860882ca3");
+    expect(shell).toContain("qualified_source_tree=742d9e4c48d2b72bc599341c7aa81e09df6f2b60");
+    expect(shell).toContain("qualified_runtime_tree=3b1fd028f454b3c885aed6a1af8f30eca62ccf16");
   });
 });
