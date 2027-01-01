@@ -32,14 +32,113 @@ export function reviewedFolderMatches(digest: Digest, review: ReviewedRescan) {
   );
 }
 
+function hasTerminalNonCleanScan(digest: Digest) {
+  return Boolean(
+    digest.scan?.jobId &&
+    isCurrentSkillsShMirrorScan(digest) &&
+    digest.scan.status !== "pending" &&
+    digest.scan.status !== "clean",
+  );
+}
+
+function capturePublishedReview(
+  digest: Digest,
+  commit: string | undefined,
+  readyAt?: number,
+): ReviewedRescan | undefined {
+  const scan = digest.scan;
+  if (
+    !commit ||
+    !isPublicSkillsShMirrorDigest(digest) ||
+    digest.securityHold ||
+    scan?.kind !== "clawscan" ||
+    !scan.jobId ||
+    !digest.githubTreeSha ||
+    !/^[a-f0-9]{40}$/.test(digest.githubTreeSha)
+  )
+    return undefined;
+  const review = {
+    repo: scan.repo,
+    path: scan.path,
+    treeSha: digest.githubTreeSha,
+    commit,
+    sourceContentHash: scan.sourceContentHash,
+    previousCommit: scan.commit,
+    previousRequestId: scan.requestId,
+    previousJobId: scan.jobId,
+    githubContentHash: scan.githubContentHash,
+    markdownSha256: scan.markdownSha256,
+    attempts: 0,
+    readyAt,
+  };
+  return reviewedFolderMatches(digest, review) ? review : undefined;
+}
+
+export function quarantineReviewedRescan(digest: Digest): ReviewedRescan | undefined {
+  if (
+    hasTerminalNonCleanScan(digest) ||
+    (digest.sourceFreshnessStatus === "stale" &&
+      digest.staleQuarantineReason !== "identity-page-fetch-failed")
+  )
+    return undefined;
+  const review = digest.reviewedRescan ?? capturePublishedReview(digest, digest.githubCommit);
+  if (
+    !review ||
+    review.commit !== digest.githubCommit ||
+    !reviewedFolderMatches({ ...digest, sourceFreshnessStatus: "observed-only" }, review)
+  )
+    return undefined;
+  return { ...review, readyAt: undefined };
+}
+
+export function pendingReviewedRescan(
+  digest: Digest,
+  scan: Pick<
+    NonNullable<Digest["scan"]>,
+    "commit" | "githubContentHash" | "markdownSha256" | "jobId"
+  >,
+): ReviewedRescan | undefined {
+  const review = digest.reviewedRescan;
+  if (
+    !review ||
+    hasTerminalNonCleanScan(digest) ||
+    review.commit !== scan.commit ||
+    review.githubContentHash !== scan.githubContentHash ||
+    review.markdownSha256 !== scan.markdownSha256 ||
+    !reviewedFolderMatches(digest, review)
+  )
+    return undefined;
+  // Keep the reservation during file preparation and only the prior receipt once the job exists.
+  return scan.jobId
+    ? {
+        ...review,
+        readyAt: undefined,
+        scheduledAt: undefined,
+        scheduledRunId: undefined,
+        admissionStartedAt: undefined,
+      }
+    : review;
+}
+
 export function planReviewedRescan(
   existing: Digest,
   next: Digest,
   now: number,
 ): ReviewedRescan | undefined {
   const commit = next.githubCommit;
-  if (!commit || (isCurrentSkillsShMirrorScan(next) && next.scan?.jobId)) return undefined;
-  const prior = existing.reviewedRescan;
+  if (!commit) return undefined;
+  if (isCurrentSkillsShMirrorScan(next) && next.scan?.jobId) {
+    return next.scan.status === "pending" ? pendingReviewedRescan(next, next.scan) : undefined;
+  }
+  // A rollback backend can leave the optional receipt behind when it writes a terminal verdict.
+  const prior =
+    !existing.active ||
+    (existing.sourceFreshnessStatus === "stale" &&
+      existing.staleQuarantineReason !== "identity-page-fetch-failed") ||
+    isPublicSkillsShMirrorDigest(existing) ||
+    hasTerminalNonCleanScan(existing)
+      ? undefined
+      : existing.reviewedRescan;
   if (prior && reviewedFolderMatches(next, prior) && commit !== prior.previousCommit) {
     if (prior.failure === "artifact-changed") return { ...prior, commit };
     if (prior.commit !== commit) {
@@ -76,32 +175,9 @@ export function planReviewedRescan(
       return { ...prior, readyAt: now };
     return prior;
   }
-  const scan = existing.scan;
-  if (
-    !isPublicSkillsShMirrorDigest(existing) ||
-    existing.securityHold ||
-    scan?.kind !== "clawscan" ||
-    !scan.jobId ||
-    !existing.githubTreeSha ||
-    !/^[a-f0-9]{40}$/.test(existing.githubTreeSha) ||
-    scan.commit === commit
-  )
-    return undefined;
-  const review = {
-    repo: scan.repo,
-    path: scan.path,
-    treeSha: existing.githubTreeSha,
-    commit,
-    sourceContentHash: scan.sourceContentHash,
-    previousCommit: scan.commit,
-    previousRequestId: scan.requestId,
-    previousJobId: scan.jobId,
-    githubContentHash: scan.githubContentHash,
-    markdownSha256: scan.markdownSha256,
-    attempts: 0,
-    readyAt: now,
-  };
-  return reviewedFolderMatches(next, review) ? review : undefined;
+  if (existing.scan?.commit === commit) return undefined;
+  const review = capturePublishedReview(existing, commit, now);
+  return review && reviewedFolderMatches(next, review) ? review : undefined;
 }
 
 export async function assertScheduledReviewedRescan(

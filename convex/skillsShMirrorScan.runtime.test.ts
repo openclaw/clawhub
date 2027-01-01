@@ -11,6 +11,7 @@ import { getCompletedRolling24HourWindow } from "./lib/skillHourlyStats";
 import { getSkillsShMirrorGithubVersion } from "./lib/skillsShMirrorCooldown";
 import { buildUnclaimedSkillsShInstallResolution } from "./lib/skillsShMirrorPublic";
 import { planReviewedRescan } from "./lib/skillsShMirrorReviewedRescan";
+import { skillsShMirrorFreshObservationFlags } from "./lib/skillsShPublicVisibility";
 import schema from "./schema";
 import { beginSkillsShClaimHandler } from "./skillsShClaims";
 
@@ -808,6 +809,12 @@ describe("skills.sh mirror scan admission", () => {
     "sponsor-lost",
     "sponsor-deactivated",
     "stale",
+    "superseded-pending",
+    "stale-pending-clean",
+    "stale-pending-adverse",
+    "drift-pending",
+    "adverse",
+    "worker-failed",
   ] as const)(
     "bounds scheduled reviewed rescans and rechecks the exact archive and authority (%s)",
     async (variant) => {
@@ -882,7 +889,7 @@ describe("skills.sh mirror scan admission", () => {
         return { leaderboardRunId: runId, trendingRunId };
       });
       let schedule = { actor: "fixture", ...ids };
-      const nextRefresh = async () => {
+      const nextRefresh = async (nextCommit?: string) => {
         ids = await f.t.run(async (ctx) => {
           const run = (await ctx.db.get(ids.leaderboardRunId))!;
           const { _id: _runId, _creationTime: _created, ...fields } = run;
@@ -909,11 +916,22 @@ describe("skills.sh mirror scan admission", () => {
             lastObservedRunId: leaderboardRunId,
             sourceFreshnessStatus: "observed-only" as const,
             staleQuarantineReason: undefined,
+            ...(nextCommit && nextCommit !== digest.githubCommit
+              ? {
+                  githubCommit: nextCommit,
+                  scan: undefined,
+                  publicVisible: false,
+                  installable: false,
+                }
+              : {}),
           };
           await ctx.db.patch(f.digest, {
             lastObservedRunId: leaderboardRunId,
             sourceFreshnessStatus: fresh.sourceFreshnessStatus,
             staleQuarantineReason: undefined,
+            githubCommit: fresh.githubCommit,
+            scan: fresh.scan,
+            ...skillsShMirrorFreshObservationFlags(fresh),
             reviewedRescan: planReviewedRescan(digest, fresh, Date.now()),
           });
           return { leaderboardRunId, trendingRunId };
@@ -1019,7 +1037,13 @@ describe("skills.sh mirror scan admission", () => {
       }
       expect(current.publicVisible).toBe(false);
       if (variant !== "different-bytes") {
-        expect(current.reviewedRescan).toBeUndefined();
+        expect(current.reviewedRescan).toMatchObject({
+          previousRequestId: original.requestId,
+          previousJobId: original.jobId,
+          commit: replacement,
+        });
+        expect(current.reviewedRescan?.readyAt).toBeUndefined();
+        expect(current.reviewedRescan?.scheduledRunId).toBeUndefined();
         expect(current.scan).toMatchObject({
           commit: replacement,
           status: "pending",
@@ -1035,12 +1059,96 @@ describe("skills.sh mirror scan admission", () => {
           requestedJobPriority: 0,
         });
         expect(job).toMatchObject({ source: "backfill", priority: 0, status: "queued" });
-        await f.finish(await f.claim());
-        expect(await f.getDigest()).toMatchObject({
-          publicVisible: true,
-          installable: true,
-          scan: { commit: replacement, status: "clean" },
-        });
+        const lease = await f.claim();
+        if (variant === "superseded-pending") {
+          const successor = "c".repeat(40);
+          await nextRefresh(successor);
+          expect((await f.getDigest())?.reviewedRescan).toMatchObject({
+            commit: successor,
+            previousRequestId: original.requestId,
+            attempts: 0,
+            readyAt: expect.any(Number),
+          });
+          await f.finish(lease);
+          expect(await f.getDetail()).toBeNull();
+          f.fetchArchive({}, successor);
+          await expect(
+            f.t.mutation(internal.skillsShMirror.scheduleReviewedRescansInternal, schedule),
+          ).resolves.toEqual({ enabled: true, scheduled: 1, reused: false });
+          vi.advanceTimersByTime(1);
+          await f.t.finishInProgressScheduledFunctions();
+          expect((await f.getDigest())?.scan).toMatchObject({
+            commit: successor,
+            status: "pending",
+          });
+          expect(await f.getDetail()).toBeNull();
+          await f.finish(await f.claim());
+          expect(await f.getDigest()).toMatchObject({
+            publicVisible: true,
+            installable: true,
+            scan: { commit: successor, status: "clean" },
+          });
+        } else if (
+          variant === "stale-pending-clean" ||
+          variant === "stale-pending-adverse" ||
+          variant === "drift-pending"
+        ) {
+          await f.t.run((ctx) =>
+            ctx.db.patch(f.digest, {
+              sourceFreshnessStatus: "stale",
+              staleQuarantineReason:
+                variant === "drift-pending" ? "same-run-drift" : "identity-page-fetch-failed",
+              publicVisible: false,
+              installable: false,
+            }),
+          );
+          await f.finish(lease, variant === "stale-pending-adverse" ? "suspicious" : "clean");
+          const stale = (await f.getDigest())!;
+          expect(stale.publicVisible).toBe(false);
+          expect(await f.getDetail()).toBeNull();
+          const completed = await f.t.run((ctx) => ctx.db.get(current.scan!.requestId));
+          expect(completed?.writtenBack).toBe(variant !== "drift-pending");
+          if (variant === "stale-pending-clean") {
+            expect(stale.scan?.status).toBe("clean");
+            expect(stale.reviewedRescan?.previousRequestId).toBe(original.requestId);
+            await nextRefresh();
+            expect(await f.getDetail()).toMatchObject({ kind: "external" });
+          } else {
+            expect(stale.scan?.status).toBe(variant === "drift-pending" ? "pending" : "suspicious");
+            await nextRefresh("c".repeat(40));
+            expect(await f.getDetail()).toBeNull();
+          }
+        } else if (variant === "adverse" || variant === "worker-failed") {
+          if (variant === "adverse") {
+            await f.finish(lease, "suspicious");
+          } else {
+            await f.t.run((ctx) => ctx.db.patch(lease._id, { attempts: 3 }));
+            await f.t.action(api.securityScan.failCodexScanJob, {
+              token,
+              jobId: lease._id,
+              leaseToken: lease.leaseToken,
+              error: "fixture worker failure",
+            });
+          }
+          const terminal = (await f.getDigest())!;
+          expect(terminal.scan?.status).toBe(variant === "adverse" ? "suspicious" : "failed");
+          expect(terminal.reviewedRescan).toBeUndefined();
+          // A schema-only rollback can leave this field on a terminal scan.
+          await f.t.run((ctx) =>
+            ctx.db.patch(f.digest, { reviewedRescan: current.reviewedRescan }),
+          );
+          await nextRefresh("c".repeat(40));
+          expect((await f.getDigest())?.reviewedRescan).toBeUndefined();
+          expect(await f.getDetail()).toBeNull();
+        } else {
+          await f.finish(lease);
+          expect(await f.getDigest()).toMatchObject({
+            publicVisible: true,
+            installable: true,
+            scan: { commit: replacement, status: "clean" },
+          });
+        }
+        expect((await f.getDigest())?.reviewedRescan).toBeUndefined();
       } else {
         expect(current.scan).toBeUndefined();
         expect(current.reviewedRescan).toMatchObject({ attempts: 1, failure: "artifact-changed" });

@@ -2389,13 +2389,7 @@ describe("skills.sh mirror version cooldown", () => {
     });
     const stale = (await stored(t)).digest!;
     expect(stale.sourceFreshnessStatus).toBe("stale");
-    expect(stale.reviewedRescan).toEqual(fresh.reviewedRescan);
-    // The post-activation scheduler removes the readiness timestamp while the row is stale.
-    await t.run((ctx) =>
-      ctx.db.patch(stale._id, {
-        reviewedRescan: { ...stale.reviewedRescan!, readyAt: undefined },
-      }),
-    );
+    expect(stale.reviewedRescan).toEqual({ ...fresh.reviewedRescan, readyAt: undefined });
     await sync(t, SECOND_SYNC + 240_000, replacement);
     const restored = (await stored(t)).digest!.reviewedRescan!;
     expect(restored).toEqual({ ...fresh.reviewedRescan, readyAt: expect.any(Number) });
@@ -2405,6 +2399,56 @@ describe("skills.sh mirror version cooldown", () => {
     expect(changed.reviewedRescan).toBeUndefined();
     expect(changed.publicVisible).toBe(false);
     expect(await t.run((ctx) => ctx.db.query("securityScanJobs").collect())).toEqual([]);
+  });
+
+  it("retains a public receipt when identity lookup fails before the first replacement", async () => {
+    startClock();
+    useProductionEnvironment();
+    const t = convexTest(schema, modules);
+    await configureProduction(t);
+    const version = { ...exactGithubRow, githubTreeSha: "3".repeat(40) };
+    await sync(t, FIRST_SYNC, version);
+    await sync(t, SECOND_SYNC, version);
+    await recordCleanScan(t);
+    const previous = (await stored(t)).digest!;
+    expect(previous.publicVisible).toBe(true);
+    vi.setSystemTime(SECOND_SYNC + 60_000);
+    const quarantine = await startRun(t, "unavailable-first-replacement", 1);
+    await processBatch(t, {
+      runId: quarantine.runId,
+      rows: [
+        {
+          quarantined: true,
+          externalId: version.externalId,
+          upstreamSourceType: "github",
+          reason: "identity-page-fetch-failed",
+        },
+      ],
+    });
+    await t.mutation(internal.skillsShMirror.reconcileBatchInternal, {
+      runId: quarantine.runId,
+      limit: 100,
+    });
+    const stale = (await stored(t)).digest!;
+    expect(stale.publicVisible).toBe(false);
+    expect(stale.reviewedRescan).toMatchObject({
+      commit: previous.githubCommit,
+      previousRequestId: previous.scan!.requestId,
+      previousJobId: previous.scan!.jobId,
+    });
+    expect(stale.reviewedRescan?.readyAt).toBeUndefined();
+    const replacement = { ...version, githubCommit: "d".repeat(40) };
+    await sync(t, SECOND_SYNC + 120_000, replacement);
+    const current = (await stored(t)).digest!;
+    expect(current.publicVisible).toBe(false);
+    expect(current.scan).toBeUndefined();
+    expect(current.reviewedRescan).toMatchObject({
+      commit: replacement.githubCommit,
+      previousCommit: previous.githubCommit,
+      previousRequestId: previous.scan!.requestId,
+      attempts: 0,
+      readyAt: expect.any(Number),
+    });
   });
 
   it("keeps the native reference path when the same source loses its GitHub locator", async () => {

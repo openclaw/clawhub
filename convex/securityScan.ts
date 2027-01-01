@@ -64,6 +64,7 @@ import {
 } from "./lib/skillsShMirrorPublic";
 import {
   assertScheduledReviewedRescan,
+  pendingReviewedRescan,
   REVIEWED_RESCAN_ARTIFACT_CHANGED,
 } from "./lib/skillsShMirrorReviewedRescan";
 import {
@@ -1197,6 +1198,7 @@ async function setLinkedMirrorWorkerStatus(
       status,
       completedAt: status === "failed" ? completedAt : undefined,
     },
+    ...(status === "failed" ? { reviewedRescan: undefined } : {}),
     publicVisible: false,
     installable: false,
     updatedAt: now,
@@ -1963,8 +1965,13 @@ export const prepareSkillsShMirrorScanInternal = internalMutation({
             updatedAt: now,
           });
         }
-        if (args.reviewedRescanRunId) {
-          await ctx.db.patch("skillsShMirrorDigests", digest._id, { reviewedRescan: undefined });
+        if (digest.reviewedRescan) {
+          await ctx.db.patch("skillsShMirrorDigests", digest._id, {
+            reviewedRescan:
+              digest.scan.status === "pending" && !terminalWorker
+                ? pendingReviewedRescan(digest, digest.scan)
+                : undefined,
+          });
         }
         return {
           requestId: digest.scan.requestId,
@@ -2018,7 +2025,7 @@ export const prepareSkillsShMirrorScanInternal = internalMutation({
     };
     await ctx.db.patch(digest._id, {
       scan,
-      ...(args.reviewedRescanRunId ? {} : { reviewedRescan: undefined }),
+      reviewedRescan: pendingReviewedRescan(digest, scan),
       displayName: args.displayName,
       ...skillsShMirrorSearchFields(
         {
@@ -2168,7 +2175,7 @@ export const finalizeSkillsShMirrorScanInternal = internalMutation({
     const now = Date.now();
     await ctx.db.patch(digest._id, {
       scan: { ...scan, jobId },
-      reviewedRescan: undefined,
+      reviewedRescan: pendingReviewedRescan(digest, { ...scan, jobId }),
       updatedAt: now,
     });
     await ctx.db.insert("auditLogs", {
@@ -2640,13 +2647,20 @@ export const completeMirrorSkillScanJobInternal = internalMutation({
     }
     const now = Date.now();
     const digest = await ctx.db.get(request.skillsShMirrorDigestId);
+    // A temporary identity lookup failure hides the row but leaves the reviewed immutable pin intact.
+    const staleReview =
+      digest?.sourceFreshnessStatus === "stale" &&
+      digest.staleQuarantineReason === "identity-page-fetch-failed" &&
+      digest.scan
+        ? pendingReviewedRescan({ ...digest, sourceFreshnessStatus: "observed-only" }, digest.scan)
+        : undefined;
     const current = Boolean(
       digest?.scan &&
       digest.scan.requestId === args.scanId &&
       digest.scan.jobId === args.jobId &&
       digest.scan.status === "pending" &&
       digest.scan.githubContentHash === request.sha256hash &&
-      getSkillsShMirrorScanTarget(digest) &&
+      (getSkillsShMirrorScanTarget(digest) || staleReview) &&
       isCurrentSkillsShMirrorScan(digest),
     );
     const assessment = assessSkillsShMirrorScan(args);
@@ -2678,6 +2692,7 @@ export const completeMirrorSkillScanJobInternal = internalMutation({
       await scheduleSkillsShMirrorMaturity(ctx, digest, publication.versionCooldownDueAt);
       await ctx.db.patch(digest._id, {
         scan,
+        reviewedRescan: assessment.status === "clean" ? staleReview : undefined,
         ...publication,
         updatedAt: now,
       });

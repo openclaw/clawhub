@@ -33,7 +33,9 @@ import {
 import {
   assertScheduledReviewedRescan,
   MAX_REVIEWED_RESCAN_ATTEMPTS,
+  pendingReviewedRescan,
   planReviewedRescan,
+  quarantineReviewedRescan,
   REVIEWED_RESCAN_ALREADY_STARTED,
   reviewedFolderMatches,
 } from "./lib/skillsShMirrorReviewedRescan";
@@ -1178,6 +1180,7 @@ async function upsertHydratedMirrorRow(
       securityHold: observedSecurityHold(existing, args.row),
       sourceFreshnessStatus: "stale",
       staleQuarantineReason: "same-run-drift",
+      reviewedRescan: undefined,
       publicVisible: false,
       installable: false,
       updatedAt: args.now,
@@ -1502,22 +1505,25 @@ export const scheduleReviewedRescansInternal = internalMutation({
       if (
         digest.sourceFreshnessStatus === "stale" &&
         digest.staleQuarantineReason &&
-        PRESERVE_EXISTING_QUARANTINE_REASONS.has(digest.staleQuarantineReason) &&
-        review.commit === digest.githubCommit &&
-        reviewedFolderMatches({ ...digest, sourceFreshnessStatus: "observed-only" }, review)
+        PRESERVE_EXISTING_QUARANTINE_REASONS.has(digest.staleQuarantineReason)
       ) {
         // Keep the evidence dormant until a later fresh observation verifies the same pin.
         await ctx.db.patch("skillsShMirrorDigests", digest._id, {
-          reviewedRescan: { ...review, readyAt: undefined },
+          reviewedRescan: quarantineReviewedRescan(digest),
         });
         continue;
       }
-      if (
-        review.commit !== digest.githubCommit ||
-        !reviewedFolderMatches(digest, review) ||
-        (isCurrentSkillsShMirrorScan(digest) && digest.scan?.jobId)
-      ) {
+      if (review.commit !== digest.githubCommit || !reviewedFolderMatches(digest, review)) {
         await ctx.db.patch("skillsShMirrorDigests", digest._id, { reviewedRescan: undefined });
+        continue;
+      }
+      if (isCurrentSkillsShMirrorScan(digest) && digest.scan?.jobId) {
+        await ctx.db.patch("skillsShMirrorDigests", digest._id, {
+          reviewedRescan:
+            digest.scan.status === "pending"
+              ? pendingReviewedRescan(digest, digest.scan)
+              : undefined,
+        });
         continue;
       }
       await ctx.db.patch("skillsShMirrorDigests", digest._id, {
@@ -2105,6 +2111,7 @@ export const processBatchInternal = internalMutation({
               lastObservedRunId: run._id,
               sourceFreshnessStatus: "stale",
               staleQuarantineReason: row.reason,
+              reviewedRescan: quarantineReviewedRescan(existing),
               publicVisible: false,
               installable: false,
               updatedAt: now,
@@ -2186,6 +2193,7 @@ export const processBatchInternal = internalMutation({
           securityHold: observedSecurityHold(existing, row),
           sourceFreshnessStatus: "stale",
           staleQuarantineReason: "same-run-drift",
+          reviewedRescan: undefined,
           publicVisible: false,
           installable: false,
           updatedAt: now,
@@ -2650,6 +2658,7 @@ export const reconcileBatchInternal = internalMutation({
         publicVisible: false,
         installable: false,
         tombstonedAt: now,
+        reviewedRescan: undefined,
         updatedAt: now,
       });
       counts.tombstoned += 1;

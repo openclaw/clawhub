@@ -218,8 +218,16 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
   hash and Markdown hash before admission. Hash disagreement requires operator
   review. The three-attempt budget per commit starts with actual admission.
   A callback deferred before admission keeps its budget. A temporary identity
-  lookup failure keeps prior evidence dormant until a fresh matching observation.
-  Completed or adverse scanner outcomes follow the existing worker rules. The
+  lookup failure captures any previously public receipt before hiding the row and
+  keeps the evidence dormant until a fresh matching observation. While a replacement
+  scan is pending, the prior clean receipt stays dormant and can follow another
+  freshly observed commit with the same verified folder. Each replacement needs its
+  own scan. A current terminal verdict clears the prior receipt, including adverse
+  outcomes and worker failures. If only the identity lookup is temporarily unavailable,
+  a worker can record a result for the exact reviewed pin while the listing stays hidden.
+  A clean result keeps the prior evidence dormant until a fresh source observation.
+  Superseded worker results retain their existing request-only writeback. Keep ingestion
+  paused through any runtime rollback until already admitted reviewed jobs settle. The
   workflow reports a separate scheduling result, including sponsor loss or an
   unconfirmed request. These conditions preserve the verified publication and
   leave the broad catalog scan controls disabled.
