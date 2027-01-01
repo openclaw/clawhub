@@ -107,7 +107,7 @@
   },
   "dependencies": {
     "arktype": "3.0.11",
-    "croner": "11.2.0",
+    "croner": "11.2.1",
     "json5": "2.2.3",
     "unicode-case-folding": "2.1.0",
     "yaml": "2.9.1"
