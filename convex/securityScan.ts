@@ -63,6 +63,10 @@ import {
   isCurrentSkillsShMirrorScan,
 } from "./lib/skillsShMirrorPublic";
 import {
+  assertScheduledReviewedRescan,
+  REVIEWED_RESCAN_ARTIFACT_CHANGED,
+} from "./lib/skillsShMirrorReviewedRescan";
+import {
   assessSkillsShMirrorScan,
   readSkillsShMirrorScanAssessment,
 } from "./lib/skillsShMirrorScan";
@@ -1800,7 +1804,7 @@ export const finalizeGitHubSkillScanRequestInternal = internalMutation({
   },
 });
 
-// This entry point is only reached by an explicit operator request after resolving a pinned Git tree.
+// Explicit operator admissions and bounded reviewed rescans both resolve the exact pinned Git tree.
 export const prepareSkillsShMirrorScanInternal = internalMutation({
   args: {
     actorUserId: v.id("users"),
@@ -1814,6 +1818,7 @@ export const prepareSkillsShMirrorScanInternal = internalMutation({
     markdownSha256: v.string(),
     force: v.optional(v.boolean()),
     background: v.optional(v.boolean()),
+    reviewedRescanRunId: v.optional(v.id("skillsShMirrorRuns")),
     markdown: v.string(),
     markdownBytes: v.number(),
     truncated: v.boolean(),
@@ -1838,6 +1843,22 @@ export const prepareSkillsShMirrorScanInternal = internalMutation({
       target.sourceContentHash !== args.sourceContentHash
     ) {
       throw new ConvexError("skills.sh mirror scan source changed or is ineligible");
+    }
+    if (args.reviewedRescanRunId) {
+      if (!args.background || args.force) throw new ConvexError("Invalid reviewed rescan priority");
+      const review = await assertScheduledReviewedRescan(
+        ctx,
+        digest,
+        args.actorUserId,
+        args.reviewedRescanRunId,
+        args.commit,
+      );
+      if (
+        review.githubContentHash !== args.githubContentHash ||
+        review.markdownSha256 !== args.markdownSha256
+      ) {
+        throw new ConvexError(REVIEWED_RESCAN_ARTIFACT_CHANGED);
+      }
     }
     if (
       !args.markdownPath.startsWith(`${args.path}/`) ||
@@ -1942,6 +1963,9 @@ export const prepareSkillsShMirrorScanInternal = internalMutation({
             updatedAt: now,
           });
         }
+        if (args.reviewedRescanRunId) {
+          await ctx.db.patch("skillsShMirrorDigests", digest._id, { reviewedRescan: undefined });
+        }
         return {
           requestId: digest.scan.requestId,
           jobId: digest.scan.jobId,
@@ -1960,6 +1984,7 @@ export const prepareSkillsShMirrorScanInternal = internalMutation({
       actorUserId: args.actorUserId,
       sourceKind: "upload",
       skillsShMirrorDigestId: digest._id,
+      skillsShReviewedRescanRunId: args.reviewedRescanRunId,
       requestedJobSource: args.background ? "backfill" : "manual",
       requestedJobPriority: args.background ? 0 : 100,
       update: false,
@@ -1993,6 +2018,7 @@ export const prepareSkillsShMirrorScanInternal = internalMutation({
     };
     await ctx.db.patch(digest._id, {
       scan,
+      ...(args.reviewedRescanRunId ? {} : { reviewedRescan: undefined }),
       displayName: args.displayName,
       ...skillsShMirrorSearchFields(
         {
@@ -2066,6 +2092,27 @@ export const finalizeSkillsShMirrorScanInternal = internalMutation({
     ) {
       throw new ConvexError("skills.sh mirror scan request is no longer current");
     }
+    let reviewedRescan = digest.reviewedRescan;
+    if (request.skillsShReviewedRescanRunId && !request.securityScanJobId) {
+      const actor = await ctx.db.get("users", request.actorUserId);
+      if (!actor || actor.deletedAt !== undefined || actor.deactivatedAt !== undefined) {
+        throw new ConvexError("Active admin actor is required");
+      }
+      assertAdmin(actor);
+      reviewedRescan = await assertScheduledReviewedRescan(
+        ctx,
+        digest,
+        request.actorUserId,
+        request.skillsShReviewedRescanRunId,
+        scan.commit,
+      );
+      if (
+        reviewedRescan.githubContentHash !== scan.githubContentHash ||
+        reviewedRescan.markdownSha256 !== scan.markdownSha256
+      ) {
+        throw new ConvexError(REVIEWED_RESCAN_ARTIFACT_CHANGED);
+      }
+    }
     if (request.securityScanJobId) {
       if (scan.jobId !== request.securityScanJobId)
         throw new ConvexError("skills.sh mirror scan job linkage mismatch");
@@ -2119,7 +2166,11 @@ export const finalizeSkillsShMirrorScanInternal = internalMutation({
       priority: request.requestedJobPriority ?? (source === "backfill" ? 0 : 100),
     });
     const now = Date.now();
-    await ctx.db.patch(digest._id, { scan: { ...scan, jobId }, updatedAt: now });
+    await ctx.db.patch(digest._id, {
+      scan: { ...scan, jobId },
+      reviewedRescan: undefined,
+      updatedAt: now,
+    });
     await ctx.db.insert("auditLogs", {
       actorUserId: request.actorUserId,
       action: "skills-sh.mirror.admit_scan",
@@ -2133,6 +2184,14 @@ export const finalizeSkillsShMirrorScanInternal = internalMutation({
         path: scan.path,
         commit: scan.commit,
         githubContentHash: scan.githubContentHash,
+        ...(request.skillsShReviewedRescanRunId && reviewedRescan
+          ? {
+              reviewedRescanRunId: request.skillsShReviewedRescanRunId,
+              previousRequestId: reviewedRescan.previousRequestId,
+              previousJobId: reviewedRescan.previousJobId,
+              previousCommit: reviewedRescan.previousCommit,
+            }
+          : {}),
       },
       createdAt: now,
     });

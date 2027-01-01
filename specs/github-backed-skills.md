@@ -201,6 +201,25 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
   `force` refreshes a completed scan or supersedes an interrupted preparation.
   Beginning a new scan hides the previous result. Mirror sync and the controlled
   Test-only scanner admission controls remain independent.
+- An active admin can enable a separate background rescan step through
+  `skillsShMirror:configureReviewedRescansInternal`. The default is disabled.
+  A fresh observation can retain the prior clean ClawScan receipt as evidence
+  for a replacement commit only when the previous version met public eligibility
+  and the canonical repository, folder path, Git tree, and upstream content
+  hash still match. The replacement stays hidden until its own scan succeeds.
+  An effective incident hold, any manual review hold, a pending different
+  folder, or a changed or missing folder identity excludes this automated path.
+  Existing rows without retained evidence require an operator admission.
+- After verified publication and ingestion shutdown, the workflow can schedule
+  up to 64 reviewed rescans once per completed refresh, five seconds apart.
+  The durable receipt identifies the exact leaderboard and Trending runs.
+  The active admin who enabled the step sponsors these ordinary backfill jobs.
+  The scanner rechecks the control, sponsor, current pin, full installed-folder
+  hash and Markdown hash before admission. Hash disagreement requires operator
+  review. A failed admission can retry on a later refresh, up to three attempts
+  per commit. Completed or adverse scanner outcomes follow the existing worker
+  rules. The workflow reports the separate scheduling count and keeps the
+  broad catalog scan controls disabled.
 - The worker authenticates with its existing token and lease. Completion checks
   linked request, job, digest, newest scan, and source identity in a single
   mutation. A missing, incomplete, failed, suspicious, malicious, canceled, or
@@ -376,6 +395,11 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
   `trending24hInstalls` therefore remains unavailable; lifetime totals,
   snapshot deltas, and weekly sparklines must not be relabeled as that metric.
 - Trending pages within the mirror window are captured immutably before application.
+  If the source total changes during measurement, the workflow discards that
+  measurement and starts again from page zero after a short delay. It permits
+  two retries and reports a failed refresh if all three measurements drift.
+  Other failures retain their existing handling. A measurement writes no
+  source pages until its pagination and consistency checks pass.
   Older observations cannot overwrite newer fields, identical replays are
   idempotent, and a same-timestamp payload drift is rejected. Trending rows
   absent from the mirrored leaderboard window are expected (the views rank

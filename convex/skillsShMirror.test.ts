@@ -2337,6 +2337,46 @@ describe("skills.sh mirror version cooldown", () => {
     return { reconciled, observedAt };
   }
 
+  it("records a reviewed rescan only for a new commit with the same previously published folder", async () => {
+    startClock();
+    useProductionEnvironment();
+    const t = convexTest(schema, modules);
+    await configureProduction(t);
+    const version = { ...exactGithubRow, githubTreeSha: "3".repeat(40) };
+    await sync(t, FIRST_SYNC, version);
+    await sync(t, SECOND_SYNC, version);
+    await recordCleanScan(t);
+    const previous = (await stored(t)).digest!;
+    expect(previous.publicVisible).toBe(true);
+    const replacement = { ...version, githubCommit: "d".repeat(40) };
+    await sync(t, SECOND_SYNC + 60_000, replacement);
+    const fresh = (await stored(t)).digest!;
+    expect(fresh).toMatchObject({
+      githubCommit: replacement.githubCommit,
+      publicVisible: false,
+      installable: false,
+      reviewedRescan: {
+        previousCommit: previous.githubCommit,
+        previousRequestId: previous.scan!.requestId,
+        previousJobId: previous.scan!.jobId,
+        commit: replacement.githubCommit,
+        treeSha: version.githubTreeSha,
+        githubContentHash: previous.scan!.githubContentHash,
+        markdownSha256: previous.scan!.markdownSha256,
+        attempts: 0,
+        readyAt: expect.any(Number),
+      },
+    });
+    expect(fresh.scan).toBeUndefined();
+    await sync(t, SECOND_SYNC + 120_000, replacement);
+    expect((await stored(t)).digest?.reviewedRescan).toEqual(fresh.reviewedRescan);
+    await sync(t, THIRD_SYNC, { ...replacement, githubTreeSha: "4".repeat(40) });
+    const changed = (await stored(t)).digest!;
+    expect(changed.reviewedRescan).toBeUndefined();
+    expect(changed.publicVisible).toBe(false);
+    expect(await t.run((ctx) => ctx.db.query("securityScanJobs").collect())).toEqual([]);
+  });
+
   it("keeps the native reference path when the same source loses its GitHub locator", async () => {
     startClock();
     useProductionEnvironment();

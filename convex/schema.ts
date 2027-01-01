@@ -2100,6 +2100,7 @@ const skillScanRequests = defineTable({
   githubSkillScanId: v.optional(v.id("githubSkillScans")),
   skillsShCatalogAttemptId: v.optional(v.id("skillsShCatalogScanAttempts")),
   skillsShMirrorDigestId: v.optional(v.id("skillsShMirrorDigests")),
+  skillsShReviewedRescanRunId: v.optional(v.id("skillsShMirrorRuns")),
   files: packageFilesValidator,
   fileChunkCount: v.optional(v.number()),
   fileManifestBytes: v.optional(v.number()),
@@ -3331,6 +3332,7 @@ const skillsShMirrorControls = defineTable({
   maxRowsPerBatch: v.number(),
   maxDetailBytes: v.number(),
   latestCompletedLeaderboardRunId: v.optional(v.id("skillsShMirrorRuns")),
+  reviewedRescanActorUserId: v.optional(v.id("users")),
   workflowRun: v.optional(skillsShMirrorWorkflowRunValidator),
   activationLockToken: v.optional(v.string()),
   activationLockedAt: v.optional(v.number()),
@@ -3404,6 +3406,8 @@ const skillsShMirrorRuns = defineTable({
   activatedTrendingRunId: v.optional(v.id("skillsShMirrorRuns")),
   activationSnapshotId: v.optional(v.string()),
   activatedAt: v.optional(v.number()),
+  reviewedRescansScheduledAt: v.optional(v.number()),
+  reviewedRescansScheduled: v.optional(v.number()),
   startedAt: v.number(),
   completedAt: v.optional(v.number()),
   updatedAt: v.number(),
@@ -3449,6 +3453,25 @@ const skillsShMirrorDigests = defineTable({
       requestId: v.id("skillScanRequests"),
       jobId: v.id("securityScanJobs"),
       githubContentHash: v.string(),
+    }),
+  ),
+  reviewedRescan: v.optional(
+    v.object({
+      repo: v.string(),
+      path: v.string(),
+      treeSha: v.string(),
+      commit: v.string(),
+      sourceContentHash: v.string(),
+      previousCommit: v.string(),
+      previousRequestId: v.id("skillScanRequests"),
+      previousJobId: v.id("securityScanJobs"),
+      githubContentHash: v.string(),
+      markdownSha256: v.string(),
+      attempts: v.number(),
+      readyAt: v.optional(v.number()),
+      scheduledRunId: v.optional(v.id("skillsShMirrorRuns")),
+      scheduledAt: v.optional(v.number()),
+      failure: v.optional(v.union(v.literal("artifact-changed"), v.literal("admission-failed"))),
     }),
   ),
   scan: v.optional(
@@ -3530,6 +3553,7 @@ const skillsShMirrorDigests = defineTable({
   updatedAt: v.number(),
 })
   .index("by_external_id", ["externalId"])
+  .index("by_reviewed_rescan_ready_at", ["reviewedRescan.readyAt"])
   .index("by_active_visible_installable_fresh_slug", {
     fields: ["active", "publicVisible", "installable", "sourceFreshnessStatus", "normalizedSlug"],
   })

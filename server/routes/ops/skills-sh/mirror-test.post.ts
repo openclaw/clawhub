@@ -8,6 +8,7 @@ import {
   getSkillsShCatalogTestSourcePolicy,
   measureSkillsShMirrorProofSource,
   measureSkillsShTrendingSource,
+  SkillsShTrendingSourceTotalChangedError,
   skillsShSourceRetryAfterSeconds,
 } from "../../../skillsShCatalogSource";
 import {
@@ -51,6 +52,7 @@ const BATCH_LEASE_HEARTBEAT_INTERVAL_MS = 60_000;
 type MirrorRequest = {
   operation?:
     | "configure"
+    | "schedule-reviewed-rescans"
     | "verify-activate"
     | "prepare-native-trending"
     | "deactivate"
@@ -86,6 +88,8 @@ type MirrorRequest = {
   pageLength?: number;
   reason?: string;
   runId?: string;
+  leaderboardRunId?: string;
+  trendingRunId?: string;
   snapshotHash?: string;
   sourceMeasuredAt?: string;
   sourcePageSize?: number;
@@ -317,6 +321,15 @@ export function createSkillsShMirrorRoute(target: keyof typeof ROUTE_CONFIG) {
             maxRowsPerRun: MAX_TEST_SOURCE_ROWS,
             maxRowsPerBatch: MIRROR_BATCH_SIZE,
             maxDetailBytes: MAX_DETAIL_BYTES,
+          }),
+        );
+      }
+      if (operation === "schedule-reviewed-rescans") {
+        return jsonResponse(
+          await callConvexOperator(authorization, {
+            operation: "mirror-schedule-reviewed-rescans",
+            leaderboardRunId: requireString(body.leaderboardRunId, "leaderboardRunId"),
+            trendingRunId: requireString(body.trendingRunId, "trendingRunId"),
           }),
         );
       }
@@ -1012,6 +1025,12 @@ export function createSkillsShMirrorRoute(target: keyof typeof ROUTE_CONFIG) {
       }
       return jsonResponse({ error: "unknown_operation" }, 400);
     } catch (error) {
+      if (error instanceof SkillsShTrendingSourceTotalChangedError) {
+        return jsonResponse(
+          { error: "skills_sh_trending_source_total_changed", message: error.message },
+          502,
+        );
+      }
       const retryAfterSeconds = skillsShSourceRetryAfterSeconds(error);
       if (retryAfterSeconds !== null) {
         return jsonResponse(

@@ -10,6 +10,7 @@ import { sha256Hex } from "./lib/hash";
 import { getCompletedRolling24HourWindow } from "./lib/skillHourlyStats";
 import { getSkillsShMirrorGithubVersion } from "./lib/skillsShMirrorCooldown";
 import { buildUnclaimedSkillsShInstallResolution } from "./lib/skillsShMirrorPublic";
+import { planReviewedRescan } from "./lib/skillsShMirrorReviewedRescan";
 import schema from "./schema";
 import { beginSkillsShClaimHandler } from "./skillsShClaims";
 
@@ -799,6 +800,160 @@ describe("skills.sh mirror scan admission", () => {
     expect((await f.getDigest())?.scan?.status).toBe("failed");
     expect(await f.getDetail()).toBeNull();
   });
+
+  it.each(["same", "different-bytes", "disabled"] as const)(
+    "bounds scheduled reviewed rescans and rechecks the exact archive and authority (%s)",
+    async (variant) => {
+      vi.useFakeTimers();
+      vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
+      vi.stubEnv("CONVEX_SITE_URL", "http://127.0.0.1:3211");
+      const f = await setup();
+      const treeSha = "f".repeat(40);
+      await f.t.run(async (ctx) => {
+        const digest = (await ctx.db.get(f.digest))!;
+        await ctx.db.patch(f.digest, {
+          githubTreeSha: treeSha,
+          versionGithubIdentity: getSkillsShMirrorGithubVersion({
+            ...digest,
+            githubTreeSha: treeSha,
+          }),
+        });
+      });
+      f.fetchArchive();
+      const original = await f.admit();
+      await f.finish(await f.claim());
+      const before = (await f.getDigest())!;
+      expect(before.publicVisible).toBe(true);
+      const replacement = "b".repeat(40);
+      const updated = {
+        ...before,
+        githubCommit: replacement,
+        scan: undefined,
+        publicVisible: false,
+        installable: false,
+      };
+      const reviewedRescan = planReviewedRescan(before, updated, Date.now());
+      expect(reviewedRescan?.previousRequestId).toBe(original.requestId);
+      const configure = {
+        actorUserId: f.admin,
+        enabled: true,
+        confirm: "configure-skills-sh-reviewed-rescans-local",
+        reason: "fixture",
+      };
+      const ids = await f.t.run(async (ctx) => {
+        const run = (await ctx.db.get(before.lastObservedRunId))!;
+        const { _id: runId, _creationTime: _created, ...fields } = run;
+        const trendingRunId = await ctx.db.insert("skillsShMirrorRuns", {
+          ...fields,
+          sourceView: "trending",
+          snapshotId: "reviewed-rescan-trending",
+        });
+        await ctx.db.patch(runId, {
+          activatedTrendingRunId: trendingRunId,
+          activatedAt: Date.now(),
+        });
+        await ctx.db.insert("skillsShMirrorControls", {
+          key: "global",
+          enabled: false,
+          paused: true,
+          maxRowsPerRun: 100,
+          maxRowsPerBatch: 50,
+          maxDetailBytes: 65536,
+          latestCompletedLeaderboardRunId: runId,
+          updatedBy: "fixture",
+          reason: "reviewed rescan fixture",
+          updatedAt: 1,
+        });
+        await ctx.db.patch(f.digest, {
+          githubCommit: replacement,
+          scan: undefined,
+          reviewedRescan,
+          publicVisible: false,
+          installable: false,
+        });
+        return { leaderboardRunId: runId, trendingRunId };
+      });
+      const schedule = { actor: "fixture", ...ids };
+      await expect(
+        f.t.mutation(internal.skillsShMirror.scheduleReviewedRescansInternal, schedule),
+      ).resolves.toEqual({ enabled: false, scheduled: 0, reused: false });
+      await expect(
+        f.t.mutation(internal.skillsShMirror.configureReviewedRescansInternal, {
+          ...configure,
+          actorUserId: f.reader,
+        }),
+      ).rejects.toThrow("Forbidden");
+      await f.t.mutation(internal.skillsShMirror.configureReviewedRescansInternal, configure);
+      await expect(
+        f.t.mutation(internal.skillsShMirror.scheduleReviewedRescansInternal, {
+          ...schedule,
+          trendingRunId: ids.leaderboardRunId,
+        }),
+      ).rejects.toThrow("exact completed public refresh");
+      await expect(
+        f.t.mutation(internal.skillsShMirror.scheduleReviewedRescansInternal, schedule),
+      ).resolves.toEqual({ enabled: true, scheduled: 1, reused: false });
+      await expect(
+        f.t.mutation(internal.skillsShMirror.scheduleReviewedRescansInternal, schedule),
+      ).resolves.toEqual({ enabled: true, scheduled: 1, reused: true });
+      const scheduled = await f.t.run((ctx) =>
+        ctx.db.system.query("_scheduled_functions").collect(),
+      );
+      expect(
+        scheduled.filter((row) => row.name.includes("admitSkillsShMirrorScanInternal")),
+      ).toHaveLength(1);
+      expect((await f.getDigest())?.reviewedRescan).toMatchObject({
+        attempts: 1,
+        scheduledRunId: ids.leaderboardRunId,
+        commit: replacement,
+      });
+      if (variant === "disabled") {
+        await f.t.mutation(internal.skillsShMirror.configureReviewedRescansInternal, {
+          ...configure,
+          enabled: false,
+        });
+      }
+      const fetcher = f.fetchArchive(
+        variant === "different-bytes" ? { "skills/html/changed.txt": encode("changed bytes") } : {},
+        replacement,
+      );
+      vi.advanceTimersByTime(1);
+      await f.t.finishInProgressScheduledFunctions();
+      const current = (await f.getDigest())!;
+      expect(current.publicVisible).toBe(false);
+      if (variant === "same") {
+        expect(current.reviewedRescan).toBeUndefined();
+        expect(current.scan).toMatchObject({
+          commit: replacement,
+          status: "pending",
+          githubContentHash: before.scan!.githubContentHash,
+          markdownSha256: before.scan!.markdownSha256,
+        });
+        const request = await f.t.run((ctx) => ctx.db.get(current.scan!.requestId));
+        const job = await f.t.run((ctx) => ctx.db.get(current.scan!.jobId!));
+        expect(request).toMatchObject({
+          skillsShReviewedRescanRunId: ids.leaderboardRunId,
+          actorUserId: f.admin,
+          requestedJobSource: "backfill",
+          requestedJobPriority: 0,
+        });
+        expect(job).toMatchObject({ source: "backfill", priority: 0, status: "queued" });
+        await f.finish(await f.claim());
+        expect(await f.getDigest()).toMatchObject({
+          publicVisible: true,
+          installable: true,
+          scan: { commit: replacement, status: "clean" },
+        });
+      } else {
+        expect(current.scan).toBeUndefined();
+        expect(current.reviewedRescan).toMatchObject({
+          failure: variant === "different-bytes" ? "artifact-changed" : "admission-failed",
+        });
+        if (variant === "different-bytes") expect(current.reviewedRescan?.readyAt).toBeUndefined();
+        if (variant === "disabled") expect(fetcher).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it("promotes queued background scans on manual admission and preserves running leases", async () => {
     const f = await setup();

@@ -227,6 +227,7 @@ import type * as lib_publisherAbuseScoring from "../lib/publisherAbuseScoring.js
 import type * as lib_publisherCatalogDisplay from "../lib/publisherCatalogDisplay.js";
 import type * as lib_publisherDailyInventory from "../lib/publisherDailyInventory.js";
 import type * as lib_publisherPluginRoutes from "../lib/publisherPluginRoutes.js";
+import type * as lib_publisherReportScope from "../lib/publisherReportScope.js";
 import type * as lib_publisherStats from "../lib/publisherStats.js";
 import type * as lib_publishers from "../lib/publishers.js";
 import type * as lib_rankingMetricsImportLock from "../lib/rankingMetricsImportLock.js";
@@ -305,6 +306,7 @@ import type * as lib_skillsShMirrorClassification from "../lib/skillsShMirrorCla
 import type * as lib_skillsShMirrorContract from "../lib/skillsShMirrorContract.js";
 import type * as lib_skillsShMirrorCooldown from "../lib/skillsShMirrorCooldown.js";
 import type * as lib_skillsShMirrorPublic from "../lib/skillsShMirrorPublic.js";
+import type * as lib_skillsShMirrorReviewedRescan from "../lib/skillsShMirrorReviewedRescan.js";
 import type * as lib_skillsShMirrorScan from "../lib/skillsShMirrorScan.js";
 import type * as lib_skillsShPublicVisibility from "../lib/skillsShPublicVisibility.js";
 import type * as lib_skillsShSecurityHold from "../lib/skillsShSecurityHold.js";
@@ -652,6 +654,7 @@ declare const fullApi: ApiFromModules<{
   "lib/publisherCatalogDisplay": typeof lib_publisherCatalogDisplay;
   "lib/publisherDailyInventory": typeof lib_publisherDailyInventory;
   "lib/publisherPluginRoutes": typeof lib_publisherPluginRoutes;
+  "lib/publisherReportScope": typeof lib_publisherReportScope;
   "lib/publisherStats": typeof lib_publisherStats;
   "lib/publishers": typeof lib_publishers;
   "lib/rankingMetricsImportLock": typeof lib_rankingMetricsImportLock;
@@ -730,6 +733,7 @@ declare const fullApi: ApiFromModules<{
   "lib/skillsShMirrorContract": typeof lib_skillsShMirrorContract;
   "lib/skillsShMirrorCooldown": typeof lib_skillsShMirrorCooldown;
   "lib/skillsShMirrorPublic": typeof lib_skillsShMirrorPublic;
+  "lib/skillsShMirrorReviewedRescan": typeof lib_skillsShMirrorReviewedRescan;
   "lib/skillsShMirrorScan": typeof lib_skillsShMirrorScan;
   "lib/skillsShPublicVisibility": typeof lib_skillsShPublicVisibility;
   "lib/skillsShSecurityHold": typeof lib_skillsShSecurityHold;

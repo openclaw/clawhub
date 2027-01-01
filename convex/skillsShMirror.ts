@@ -5,9 +5,11 @@ import {
 } from "clawhub-schema/catalogMetadata";
 import { paginationOptsValidator } from "convex/server";
 import { ConvexError, type Infer, v } from "convex/values";
+import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery } from "./functions";
+import { assertAdmin } from "./lib/access";
 import { toHex } from "./lib/hash";
 import { getMirrorFirstSearchToken } from "./lib/skillSearchDigestProjection";
 import { assertSkillsShMirrorEnvironmentAllowed } from "./lib/skillsShCatalogEnvironment";
@@ -28,6 +30,12 @@ import {
   buildSkillsShCanonicalGitHubRepo,
   isCurrentSkillsShMirrorScan,
 } from "./lib/skillsShMirrorPublic";
+import {
+  assertScheduledReviewedRescan,
+  MAX_REVIEWED_RESCAN_ATTEMPTS,
+  planReviewedRescan,
+  reviewedFolderMatches,
+} from "./lib/skillsShMirrorReviewedRescan";
 import {
   skillsShMirrorFreshObservationFlags,
   skillsShMirrorMaturedPublicationPatch,
@@ -65,6 +73,8 @@ const MAX_INFERENCE_METADATA_LENGTH = 128;
 const BATCH_LEASE_DURATION_MS = 5 * 60 * 1_000;
 const MAX_BATCH_LEASE_TOKEN_LENGTH = 128;
 const MAX_TRENDING_HYDRATIONS_PER_RUN = MAX_ROWS_PER_BATCH;
+const MAX_REVIEWED_RESCANS_PER_REFRESH = 64;
+const REVIEWED_RESCAN_SPACING_MS = 5_000;
 const MAX_LEGACY_LEADERBOARD_CAPTURES = 100;
 const SKILLS_SH_PROOF_SNAPSHOT_PREFIX = "skills-sh:proof:";
 const PRESERVE_EXISTING_QUARANTINE_REASONS = new Set(["identity-page-fetch-failed"]);
@@ -701,7 +711,7 @@ function mirrorDigestPatch(
         ...skillsShMirrorSearchFields({ ...row, displayName: scan.displayName }, scan.summary),
       }
     : {};
-  return {
+  const patch = {
     ...digest,
     ...verified,
     scan,
@@ -715,6 +725,7 @@ function mirrorDigestPatch(
       installable: false,
     }),
   };
+  return { ...patch, reviewedRescan: planReviewedRescan(existing, { ...existing, ...patch }, now) };
 }
 
 // The published version stays exactly as stored while newer upstream content
@@ -731,6 +742,8 @@ function heldMirrorDigestPatch(
 ) {
   const digest = {
     securityHold: observedSecurityHold(existing, row),
+    // The fresh source differs from the retained version. Its folder needs a new review.
+    reviewedRescan: undefined,
     githubPublicationLookup: row.githubPublicationLookup,
     upstreamSourceType: row.upstreamSourceType,
     upstreamInstalls: row.upstreamInstalls,
@@ -1268,6 +1281,8 @@ type SummarizableMirrorRun = Pick<
   | "activatedTrendingRunId"
   | "activationSnapshotId"
   | "activatedAt"
+  | "reviewedRescansScheduledAt"
+  | "reviewedRescansScheduled"
   | "startedAt"
   | "completedAt"
   | "updatedAt"
@@ -1293,6 +1308,12 @@ function summarizeRun(run: SummarizableMirrorRun) {
     activatedTrendingRunId: run.activatedTrendingRunId ?? null,
     activationSnapshotId: run.activationSnapshotId ?? null,
     activatedAt: run.activatedAt ?? null,
+    ...(run.reviewedRescansScheduledAt !== undefined
+      ? {
+          reviewedRescansScheduledAt: run.reviewedRescansScheduledAt,
+          reviewedRescansScheduled: run.reviewedRescansScheduled ?? 0,
+        }
+      : {}),
     startedAt: run.startedAt,
     completedAt: run.completedAt ?? null,
     updatedAt: run.updatedAt,
@@ -1361,6 +1382,203 @@ export const configureInternal = internalMutation({
       scanPlanningEnabled: false as const,
       scanAdmissionEnabled: false as const,
     };
+  },
+});
+
+export const configureReviewedRescansInternal = internalMutation({
+  args: {
+    actorUserId: v.id("users"),
+    enabled: v.boolean(),
+    reason: v.string(),
+    confirm: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const { environment } = assertSkillsShMirrorEnvironmentAllowed();
+    if (
+      args.confirm !== `configure-skills-sh-reviewed-rescans-${environment}` ||
+      !args.reason.trim()
+    ) {
+      throw new ConvexError("Invalid skills.sh reviewed rescan configuration");
+    }
+    const [actor, control] = await Promise.all([
+      ctx.db.get("users", args.actorUserId),
+      getControl(ctx),
+    ]);
+    if (!actor || actor.deletedAt !== undefined || actor.deactivatedAt !== undefined) {
+      throw new ConvexError("Active admin actor is required");
+    }
+    assertAdmin(actor);
+    if (!control || control.enabled || !control.paused || control.activationLockToken) {
+      throw new ConvexError("Reviewed rescan configuration requires paused mirror ingestion");
+    }
+    const next = args.enabled ? args.actorUserId : undefined;
+    if (control.reviewedRescanActorUserId !== next) {
+      const now = Date.now();
+      await ctx.db.patch("skillsShMirrorControls", control._id, {
+        reviewedRescanActorUserId: next,
+      });
+      await ctx.db.insert("auditLogs", {
+        actorUserId: args.actorUserId,
+        action: "skills-sh.mirror.configure_reviewed_rescans",
+        targetType: "skillsShMirrorControl",
+        targetId: String(control._id),
+        metadata: { enabled: args.enabled, reason: args.reason.trim() },
+        createdAt: now,
+      });
+    }
+    return { enabled: args.enabled, maxPerRefresh: MAX_REVIEWED_RESCANS_PER_REFRESH };
+  },
+});
+
+export const scheduleReviewedRescansInternal = internalMutation({
+  args: {
+    actor: v.string(),
+    leaderboardRunId: v.id("skillsShMirrorRuns"),
+    trendingRunId: v.id("skillsShMirrorRuns"),
+    workflowRun: v.optional(skillsShMirrorWorkflowRunValidator),
+  },
+  handler: async (ctx, args) => {
+    assertSkillsShMirrorEnvironmentAllowed();
+    const [control, catalog, run] = await Promise.all([
+      getControl(ctx),
+      ctx.db
+        .query("skillsShCatalogControls")
+        .withIndex("by_key", (q) => q.eq("key", CONTROL_KEY))
+        .unique(),
+      ctx.db.get("skillsShMirrorRuns", args.leaderboardRunId),
+    ]);
+    if (
+      args.workflowRun &&
+      (!control?.workflowRun || compareWorkflowRuns(args.workflowRun, control.workflowRun) !== 0)
+    ) {
+      throw new ConvexError("Superseded skills.sh workflow run");
+    }
+    const actorUserId = control?.reviewedRescanActorUserId;
+    if (!actorUserId) return { enabled: false, scheduled: 0, reused: false };
+    const actor = await ctx.db.get("users", actorUserId);
+    if (!actor || actor.deletedAt !== undefined || actor.deactivatedAt !== undefined) {
+      throw new ConvexError("Active admin actor is required");
+    }
+    assertAdmin(actor);
+    if (
+      control.enabled ||
+      !control.paused ||
+      control.activationLockToken ||
+      control.latestCompletedLeaderboardRunId !== args.leaderboardRunId ||
+      !catalog?.mirrorPublicVisibilityEnabled ||
+      catalog.writesEnabled ||
+      catalog.scanPlanningEnabled ||
+      catalog.scanAdmissionEnabled ||
+      run?.status !== "completed" ||
+      (run.sourceView ?? "leaderboard") !== "leaderboard" ||
+      run.activatedTrendingRunId !== args.trendingRunId ||
+      run.activatedAt === undefined
+    )
+      throw new ConvexError("Reviewed rescans require an exact completed public refresh");
+    if (run.reviewedRescansScheduledAt !== undefined) {
+      return { enabled: true, scheduled: run.reviewedRescansScheduled ?? 0, reused: true };
+    }
+    const now = Date.now();
+    const candidates = await ctx.db
+      .query("skillsShMirrorDigests")
+      .withIndex("by_reviewed_rescan_ready_at", (q) =>
+        q.gt("reviewedRescan.readyAt", 0).lte("reviewedRescan.readyAt", now),
+      )
+      .take(MAX_REVIEWED_RESCANS_PER_REFRESH * 2);
+    let scheduled = 0;
+    for (const digest of candidates) {
+      const review = digest.reviewedRescan;
+      if (!review) continue;
+      if (
+        review.commit !== digest.githubCommit ||
+        !reviewedFolderMatches(digest, review) ||
+        (isCurrentSkillsShMirrorScan(digest) && digest.scan?.jobId)
+      ) {
+        await ctx.db.patch("skillsShMirrorDigests", digest._id, { reviewedRescan: undefined });
+        continue;
+      }
+      await ctx.db.patch("skillsShMirrorDigests", digest._id, {
+        reviewedRescan: {
+          ...review,
+          attempts: review.attempts + 1,
+          readyAt: undefined,
+          scheduledRunId: run._id,
+          scheduledAt: now,
+          failure: undefined,
+        },
+      });
+      await ctx.scheduler.runAfter(
+        scheduled * REVIEWED_RESCAN_SPACING_MS,
+        internal.githubSkillSyncNode.admitSkillsShMirrorScanInternal,
+        {
+          externalId: digest.externalId,
+          actorUserId,
+          background: true,
+          reviewedRescan: { runId: run._id, commit: review.commit },
+        },
+      );
+      scheduled += 1;
+      if (scheduled >= MAX_REVIEWED_RESCANS_PER_REFRESH) break;
+    }
+    await ctx.db.patch("skillsShMirrorRuns", run._id, {
+      reviewedRescansScheduledAt: now,
+      reviewedRescansScheduled: scheduled,
+    });
+    await ctx.db.insert("auditLogs", {
+      actorUserId,
+      action: "skills-sh.mirror.schedule_reviewed_rescans",
+      targetType: "skillsShMirrorRun",
+      targetId: String(run._id),
+      metadata: { actor: args.actor, scheduled, maxPerRefresh: MAX_REVIEWED_RESCANS_PER_REFRESH },
+      createdAt: now,
+    });
+    return { enabled: true, scheduled, reused: false };
+  },
+});
+
+export const getReviewedRescanTargetInternal = internalQuery({
+  args: {
+    externalId: v.string(),
+    actorUserId: v.id("users"),
+    runId: v.id("skillsShMirrorRuns"),
+    commit: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const digest = await ctx.db
+      .query("skillsShMirrorDigests")
+      .withIndex("by_external_id", (q) => q.eq("externalId", args.externalId))
+      .unique();
+    if (!digest) throw new ConvexError("skills.sh reviewed rescan target is missing");
+    await assertScheduledReviewedRescan(ctx, digest, args.actorUserId, args.runId, args.commit);
+    return digest;
+  },
+});
+
+export const recordReviewedRescanFailureInternal = internalMutation({
+  args: {
+    externalId: v.string(),
+    runId: v.id("skillsShMirrorRuns"),
+    commit: v.string(),
+    artifactChanged: v.boolean(),
+  },
+  handler: async (ctx, args) => {
+    const digest = await ctx.db
+      .query("skillsShMirrorDigests")
+      .withIndex("by_external_id", (q) => q.eq("externalId", args.externalId))
+      .unique();
+    const review = digest?.reviewedRescan;
+    if (!digest || !review || review.scheduledRunId !== args.runId || review.commit !== args.commit)
+      return;
+    const retry = !args.artifactChanged && review.attempts < MAX_REVIEWED_RESCAN_ATTEMPTS;
+    await ctx.db.patch("skillsShMirrorDigests", digest._id, {
+      reviewedRescan: {
+        ...review,
+        scheduledRunId: undefined,
+        scheduledAt: undefined,
+        readyAt: retry ? Date.now() : undefined,
+        failure: args.artifactChanged ? "artifact-changed" : "admission-failed",
+      },
+    });
   },
 });
 
@@ -2798,6 +3016,7 @@ export const getStatusInternal = internalQuery({
         installable: publicCatalogEnabled,
         scanPlanningEnabled: Boolean(catalogControl?.scanPlanningEnabled),
         scanAdmissionEnabled: Boolean(catalogControl?.scanAdmissionEnabled),
+        reviewedRescansEnabled: Boolean(control?.reviewedRescanActorUserId),
         publisherAttachmentEnabled: false,
       },
     };
