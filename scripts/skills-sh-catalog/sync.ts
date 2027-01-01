@@ -17,6 +17,8 @@ const MAX_RATE_LIMIT_RETRIES = 30;
 const MAX_RATE_LIMIT_WAIT_MS = 30 * 60 * 1_000;
 const MAX_TRANSPORT_TIMEOUTS = 3;
 const MAX_AUTHORIZATION_RETRIES = 3;
+const MAX_TRENDING_MEASUREMENT_RETRIES = 2;
+const TRENDING_MEASUREMENT_RETRY_MS = 5_000;
 const BATCH_LEASE_RECONCILE_POLL_MS = 5_000;
 const MAX_BATCH_LEASE_RECONCILE_POLLS = 360;
 const MAX_BATCH_LEASE_RECONCILE_WAIT_MS = 30 * 60 * 1_000;
@@ -101,6 +103,7 @@ function publicStatusReceipt(status: MirrorRun) {
       "installable",
       "scanPlanningEnabled",
       "scanAdmissionEnabled",
+      "reviewedRescansEnabled",
     ]),
   };
 }
@@ -420,8 +423,24 @@ export async function runSkillsShSync(options: {
       /operator returned HTTP 401\b/i.test(message)
     );
   };
+  let trendingMeasurementRetries = 0;
   const call = async (body: Record<string, unknown>) => {
-    const result = await callRaw(body);
+    let result = await callRaw(body);
+    while (
+      body.operation === "start-trending" &&
+      result.response.status === 502 &&
+      result.payload.error === "skills_sh_trending_source_total_changed"
+    ) {
+      if (trendingMeasurementRetries >= MAX_TRENDING_MEASUREMENT_RETRIES) {
+        throw new Error(
+          `start-trending source total changed across ${trendingMeasurementRetries + 1} fresh measurements`,
+        );
+      }
+      // This typed failure occurs before any source page or run is persisted.
+      trendingMeasurementRetries += 1;
+      await sleep(TRENDING_MEASUREMENT_RETRY_MS * trendingMeasurementRetries);
+      result = await callRaw(body);
+    }
     if (!result.response.ok) {
       throw new Error(
         `${String(body.operation)} returned HTTP ${result.response.status}: ${JSON.stringify(result.payload)}`,
@@ -751,6 +770,22 @@ export async function runSkillsShSync(options: {
     await call({ operation: "configure", enabled: false, reason: `${options.reason} complete` });
     const after = await call({ operation: "status" });
     if (importOnly) assertImportOnlyState(after, true);
+    let reviewedRescans: Record<string, unknown> | null = null;
+    if (!importOnly && optionalRecord(after.invariants)?.reviewedRescansEnabled === true) {
+      try {
+        reviewedRescans = receiptFields(
+          await call({
+            operation: "schedule-reviewed-rescans",
+            leaderboardRunId: requiredString((leaderboard as MirrorRun).runId, "leaderboard.runId"),
+            trendingRunId: requiredString((trending as MirrorRun).runId, "trending.runId"),
+          }),
+          ["enabled", "scheduled", "reused", "skipped"],
+        );
+      } catch {
+        // Publication and ingestion shutdown are durable even if the scheduling outcome is unknown.
+        reviewedRescans = { enabled: true, scheduled: null, error: "scheduling-unconfirmed" };
+      }
+    }
     return {
       ok: true as const,
       publicationMode,
@@ -769,6 +804,8 @@ export async function runSkillsShSync(options: {
       ...(recovered ? { recovered: publicRunReceipt(recovered) } : {}),
       leaderboard: publicRunReceipt(leaderboard),
       trending: publicRunReceipt(trending),
+      trendingMeasurementRetries,
+      ...(reviewedRescans ? { reviewedRescans } : {}),
       activation: publicActivationReceipt(activation),
       after: publicStatusReceipt(after),
       scansPlanned: 0 as const,
@@ -820,6 +857,10 @@ if (import.meta.main) {
       throw new Error("Invalid CLAWHUB_SKILLS_SH_SYNC_PUBLICATION_MODE");
     }
     proof = await runSkillsShSync({ targetUrl, authorization, reason, publicationMode });
+    const rescans = optionalRecord(proof.reviewedRescans);
+    if (rescans?.skipped || rescans?.error) {
+      console.warn("::warning::Catalog publication completed with deferred reviewed rescans.");
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     proof = {

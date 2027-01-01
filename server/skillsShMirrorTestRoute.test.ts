@@ -60,7 +60,8 @@ vi.mock("./skillsShMirrorProof", () => ({
   parseSkillsShMirrorProofSnapshotId: (...args: unknown[]) => parseProofSnapshotIdMock(...args),
 }));
 
-vi.mock("./skillsShCatalogSource", () => ({
+vi.mock("./skillsShCatalogSource", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./skillsShCatalogSource")>()),
   fetchSkillsShCatalogPage: (...args: unknown[]) => fetchPageMock(...args),
   fetchSkillsShMirrorBatch: (...args: unknown[]) => fetchBatchMock(...args),
   fetchSkillsShMirrorControlledBatch: (...args: unknown[]) => fetchControlledBatchMock(...args),
@@ -127,6 +128,22 @@ describe("skills.sh permanent Test mirror route", () => {
         },
       },
     });
+  });
+
+  it("returns a retryable Trending drift response before storing a capture or starting a run", async () => {
+    const { SkillsShTrendingSourceTotalChangedError } = await import("./skillsShCatalogSource");
+    readBodyMock.mockResolvedValue({ operation: "start-trending", reason: "refresh" });
+    measureTrendingSourceMock.mockRejectedValue(new SkillsShTrendingSourceTotalChangedError());
+    const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
+      expect(JSON.parse(String(init.body))).toEqual({ operation: "mirror-status" });
+      return Response.json({ control: { enabled: true }, runs: [] });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const handler = (await import("./routes/ops/skills-sh/mirror-test.post")).default;
+    const result = (await handler({} as never)) as Response;
+    expect(result.status).toBe(502);
+    expect(await result.json()).toMatchObject({ error: "skills_sh_trending_source_total_changed" });
+    expect(fetcher).toHaveBeenCalledOnce();
   });
 
   afterEach(() => {

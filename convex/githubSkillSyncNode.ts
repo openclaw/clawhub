@@ -1,6 +1,7 @@
 "use node";
 
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
+import { internal } from "./_generated/api";
 import { internalAction } from "./functions";
 import {
   admitSkillsShMirrorScanHandler,
@@ -9,6 +10,11 @@ import {
 } from "./githubSkillSync";
 import { getGitHubSyncErrorMessage as getErrorMessage } from "./lib/githubSkillSync";
 import { Events, logErrorEvent } from "./lib/observabilityEvents";
+import { skillsShMirrorWorkflowRunValidator } from "./lib/skillsShMirrorContract";
+import {
+  REVIEWED_RESCAN_ALREADY_STARTED,
+  REVIEWED_RESCAN_ARTIFACT_CHANGED,
+} from "./lib/skillsShMirrorReviewedRescan";
 
 export const syncGitHubSkillSourcesInternal = internalAction({
   args: {
@@ -40,6 +46,30 @@ export const admitSkillsShMirrorScanInternal = internalAction({
     actorUserId: v.id("users"),
     force: v.optional(v.boolean()),
     background: v.optional(v.boolean()),
+    reviewedRescan: v.optional(
+      v.object({
+        runId: v.id("skillsShMirrorRuns"),
+        commit: v.string(),
+        workflowRun: v.optional(skillsShMirrorWorkflowRunValidator),
+      }),
+    ),
   },
-  handler: admitSkillsShMirrorScanHandler,
+  handler: async (ctx, args) => {
+    try {
+      return await admitSkillsShMirrorScanHandler(ctx, args);
+    } catch (error) {
+      if (
+        args.reviewedRescan &&
+        !(error instanceof ConvexError && error.data === REVIEWED_RESCAN_ALREADY_STARTED)
+      ) {
+        await ctx.runMutation(internal.skillsShMirror.recordReviewedRescanFailureInternal, {
+          externalId: args.externalId,
+          ...args.reviewedRescan,
+          artifactChanged:
+            error instanceof ConvexError && error.data === REVIEWED_RESCAN_ARTIFACT_CHANGED,
+        });
+      }
+      throw error;
+    }
+  },
 });

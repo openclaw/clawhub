@@ -85,6 +85,7 @@ const internalRefs = internal as unknown as {
     processTrendingBatchInternal: unknown;
     reconcileBatchInternal: unknown;
     releaseBatchLeaseInternal: unknown;
+    scheduleReviewedRescansInternal: unknown;
     setPausedInternal: unknown;
     startRunInternal: unknown;
     storeSourcePageInternal: unknown;
@@ -928,6 +929,18 @@ export async function skillsShCatalogTestV1Handler(ctx: ActionCtx, request: Requ
           maxRowsPerRun: requireNumber(body, "maxRowsPerRun"),
           maxRowsPerBatch: requireNumber(body, "maxRowsPerBatch"),
           maxDetailBytes: requireNumber(body, "maxDetailBytes"),
+        }),
+        200,
+        rate.headers,
+      );
+    }
+    if (operation === "mirror-schedule-reviewed-rescans") {
+      return json(
+        await runMutationRef(ctx, internalRefs.skillsShMirror.scheduleReviewedRescansInternal, {
+          actor,
+          ...(workflowRun ? { workflowRun } : {}),
+          leaderboardRunId: requireString(body, "leaderboardRunId"),
+          trendingRunId: requireString(body, "trendingRunId"),
         }),
         200,
         rate.headers,

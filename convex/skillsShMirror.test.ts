@@ -2337,6 +2337,199 @@ describe("skills.sh mirror version cooldown", () => {
     return { reconciled, observedAt };
   }
 
+  it("records a reviewed rescan only for a new commit with the same previously published folder", async () => {
+    startClock();
+    useProductionEnvironment();
+    const t = convexTest(schema, modules);
+    await configureProduction(t);
+    const version = { ...exactGithubRow, githubTreeSha: "3".repeat(40) };
+    await sync(t, FIRST_SYNC, version);
+    await sync(t, SECOND_SYNC, version);
+    await recordCleanScan(t);
+    const previous = (await stored(t)).digest!;
+    expect(previous.publicVisible).toBe(true);
+    const replacement = { ...version, githubCommit: "d".repeat(40) };
+    await sync(t, SECOND_SYNC + 60_000, replacement);
+    const fresh = (await stored(t)).digest!;
+    expect(fresh).toMatchObject({
+      githubCommit: replacement.githubCommit,
+      publicVisible: false,
+      installable: false,
+      reviewedRescan: {
+        previousCommit: previous.githubCommit,
+        previousRequestId: previous.scan!.requestId,
+        previousJobId: previous.scan!.jobId,
+        commit: replacement.githubCommit,
+        treeSha: version.githubTreeSha,
+        githubContentHash: previous.scan!.githubContentHash,
+        markdownSha256: previous.scan!.markdownSha256,
+        attempts: 0,
+        readyAt: expect.any(Number),
+      },
+    });
+    expect(fresh.scan).toBeUndefined();
+    await sync(t, SECOND_SYNC + 120_000, replacement);
+    expect((await stored(t)).digest?.reviewedRescan).toEqual(fresh.reviewedRescan);
+    vi.setSystemTime(SECOND_SYNC + 180_000);
+    const quarantine = await startRun(t, "transient-identity-quarantine", 1);
+    await processBatch(t, {
+      runId: quarantine.runId,
+      rows: [
+        {
+          quarantined: true,
+          externalId: replacement.externalId,
+          upstreamSourceType: "github",
+          reason: "identity-page-fetch-failed",
+        },
+      ],
+    });
+    await t.mutation(internal.skillsShMirror.reconcileBatchInternal, {
+      runId: quarantine.runId,
+      limit: 100,
+    });
+    const stale = (await stored(t)).digest!;
+    expect(stale.sourceFreshnessStatus).toBe("stale");
+    expect(stale.reviewedRescan).toEqual({ ...fresh.reviewedRescan, readyAt: undefined });
+    await sync(t, SECOND_SYNC + 240_000, replacement);
+    const restored = (await stored(t)).digest!.reviewedRescan!;
+    expect(restored).toEqual({ ...fresh.reviewedRescan, readyAt: expect.any(Number) });
+    expect(Math.abs(restored.readyAt! - (SECOND_SYNC + 240_000))).toBeLessThan(1_000);
+    await sync(t, THIRD_SYNC, { ...replacement, githubTreeSha: "4".repeat(40) });
+    const changed = (await stored(t)).digest!;
+    expect(changed.reviewedRescan).toBeUndefined();
+    expect(changed.publicVisible).toBe(false);
+    expect(await t.run((ctx) => ctx.db.query("securityScanJobs").collect())).toEqual([]);
+  });
+
+  it("retains a public receipt when identity lookup fails before the first replacement", async () => {
+    startClock();
+    useProductionEnvironment();
+    const t = convexTest(schema, modules);
+    await configureProduction(t);
+    const version = { ...exactGithubRow, githubTreeSha: "3".repeat(40) };
+    await sync(t, FIRST_SYNC, version);
+    await sync(t, SECOND_SYNC, version);
+    await recordCleanScan(t);
+    const previous = (await stored(t)).digest!;
+    expect(previous.publicVisible).toBe(true);
+    vi.setSystemTime(SECOND_SYNC + 60_000);
+    const quarantine = await startRun(t, "unavailable-first-replacement", 1);
+    await processBatch(t, {
+      runId: quarantine.runId,
+      rows: [
+        {
+          quarantined: true,
+          externalId: version.externalId,
+          upstreamSourceType: "github",
+          reason: "identity-page-fetch-failed",
+        },
+      ],
+    });
+    await t.mutation(internal.skillsShMirror.reconcileBatchInternal, {
+      runId: quarantine.runId,
+      limit: 100,
+    });
+    const stale = (await stored(t)).digest!;
+    expect(stale.publicVisible).toBe(false);
+    expect(stale.reviewedRescan).toMatchObject({
+      commit: previous.githubCommit,
+      previousRequestId: previous.scan!.requestId,
+      previousJobId: previous.scan!.jobId,
+    });
+    expect(stale.reviewedRescan?.readyAt).toBeUndefined();
+    const replacement = { ...version, githubCommit: "d".repeat(40) };
+    await sync(t, SECOND_SYNC + 120_000, replacement);
+    const current = (await stored(t)).digest!;
+    expect(current.publicVisible).toBe(false);
+    expect(current.scan).toBeUndefined();
+    expect(current.reviewedRescan).toMatchObject({
+      commit: replacement.githubCommit,
+      previousCommit: previous.githubCommit,
+      previousRequestId: previous.scan!.requestId,
+      attempts: 0,
+      readyAt: expect.any(Number),
+    });
+  });
+
+  it.each(["public", "waiting", "unpinned", "partial", "changed", "held"] as const)(
+    "retains a dormant receipt through an incomplete GitHub locator (%s)",
+    async (variant) => {
+      startClock();
+      useProductionEnvironment();
+      const t = convexTest(schema, modules);
+      await configureProduction(t);
+      const version = { ...exactGithubRow, githubTreeSha: "3".repeat(40) };
+      await sync(t, FIRST_SYNC, version);
+      await sync(t, SECOND_SYNC, version);
+      await recordCleanScan(t);
+      const previous = (await stored(t)).digest!;
+      const replacement = { ...version, githubCommit: "d".repeat(40) };
+      if (variant === "waiting") await sync(t, SECOND_SYNC + 30_000, replacement);
+      const unresolved =
+        variant === "partial"
+          ? { ...githubRow, githubPath: version.githubPath, githubCommit: replacement.githubCommit }
+          : githubRow;
+      await sync(t, SECOND_SYNC + 60_000, unresolved);
+      await sync(t, SECOND_SYNC + 120_000, unresolved);
+      let dormant = (await stored(t)).digest!;
+      expect(dormant.reviewedRescan).toMatchObject({
+        previousCommit: previous.githubCommit,
+        previousRequestId: previous.scan!.requestId,
+        previousJobId: previous.scan!.jobId,
+      });
+      expect(dormant.reviewedRescan?.readyAt).toBeUndefined();
+      expect(dormant.publicVisible).toBe(variant !== "waiting");
+      if (variant === "unpinned") {
+        await sync(t, THIRD_SYNC + 120_000, unresolved);
+        await sync(t, THIRD_SYNC + 180_000, unresolved);
+        dormant = (await stored(t)).digest!;
+        expect(dormant.githubCommit).toBeUndefined();
+        expect(dormant.reviewedRescan?.previousRequestId).toBe(previous.scan!.requestId);
+        expect(dormant.reviewedRescan?.readyAt).toBeUndefined();
+        expect(dormant.publicVisible).toBe(false);
+      }
+      const recovered =
+        variant === "changed"
+          ? { ...replacement, githubTreeSha: "4".repeat(40) }
+          : variant === "held"
+            ? {
+                ...replacement,
+                canonicalRepoUrl: "https://github.com/buruviqis88/agent-skills-kit",
+              }
+            : replacement;
+      await sync(
+        t,
+        variant === "unpinned" ? THIRD_SYNC + 240_000 : SECOND_SYNC + 180_000,
+        recovered,
+      );
+      if (variant === "unpinned") {
+        const waiting = (await stored(t)).digest!;
+        expect(waiting.reviewedRescan?.previousRequestId).toBe(previous.scan!.requestId);
+        expect(waiting.reviewedRescan?.readyAt).toBeUndefined();
+        await sync(t, THIRD_SYNC + WEEK_MS + 300_000, recovered);
+      }
+      const current = (await stored(t)).digest!;
+      if (variant === "changed" || variant === "held") {
+        expect(current.reviewedRescan).toBeUndefined();
+        expect(current.publicVisible).toBe(variant === "changed");
+      } else {
+        expect(current).toMatchObject({
+          githubCommit: replacement.githubCommit,
+          publicVisible: false,
+          installable: false,
+          reviewedRescan: {
+            commit: replacement.githubCommit,
+            previousRequestId: previous.scan!.requestId,
+            previousJobId: previous.scan!.jobId,
+            readyAt: expect.any(Number),
+          },
+        });
+        expect(current.scan).toBeUndefined();
+      }
+      expect(await t.run((ctx) => ctx.db.query("securityScanJobs").collect())).toEqual([]);
+    },
+  );
+
   it("keeps the native reference path when the same source loses its GitHub locator", async () => {
     startClock();
     useProductionEnvironment();

@@ -16,6 +16,7 @@ import {
   getSkillsShCatalogTestSourcePolicy,
   measureSkillsShMirrorProofSource,
   measureSkillsShTrendingSource,
+  SkillsShTrendingSourceTotalChangedError,
   resolveSkillsShMirrorGitHubPublication,
   resolveSkillsShMirrorGitHubLocators,
   skillsShSourceRetryAfterSeconds,
@@ -191,6 +192,37 @@ describe("skills.sh Vercel source boundary", () => {
     });
     expect(fetchImpl).toHaveBeenCalledTimes(3);
   });
+
+  it.each([false, true])(
+    "types source-total drift before persisting a Trending capture (beyond-end %s)",
+    async (beyondEnd) => {
+      const rows = Array.from({ length: beyondEnd ? 1 : 501 }, (_, index) =>
+        makeProofCatalogRow({ id: `owner/repo/item-${index}`, slug: `item-${index}` }),
+      );
+      const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+        const url = new URL(
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+        );
+        const page = Number(url.searchParams.get("page"));
+        return Response.json({
+          data: page === 0 ? rows.slice(0, 500) : rows.slice(500),
+          pagination: {
+            page,
+            perPage: 500,
+            total: rows.length + (page === 0 ? 0 : 1),
+            hasMore: !beyondEnd && page === 0,
+          },
+        });
+      });
+      await expect(
+        measureSkillsShTrendingSource({
+          fetchImpl: fetchImpl as typeof fetch,
+          oidcToken: "fixture",
+        }),
+      ).rejects.toBeInstanceOf(SkillsShTrendingSourceTotalChangedError);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it("captures only the top window of an oversized trending feed", async () => {
     const upstreamTotal = 93_032;

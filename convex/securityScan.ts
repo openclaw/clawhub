@@ -57,11 +57,18 @@ import {
   isExactSkillsShCatalogAttempt,
   shouldPublishSkillsShCatalogEntry,
 } from "./lib/skillsShCatalogPublication";
+import { skillsShMirrorWorkflowRunValidator } from "./lib/skillsShMirrorContract";
 import { getSkillsShMirrorCooldownDays } from "./lib/skillsShMirrorCooldown";
 import {
   getSkillsShMirrorScanTarget,
   isCurrentSkillsShMirrorScan,
 } from "./lib/skillsShMirrorPublic";
+import {
+  assertScheduledReviewedRescan,
+  hasUnresolvedReviewedLocator,
+  pendingReviewedRescan,
+  REVIEWED_RESCAN_ARTIFACT_CHANGED,
+} from "./lib/skillsShMirrorReviewedRescan";
 import {
   assessSkillsShMirrorScan,
   readSkillsShMirrorScanAssessment,
@@ -1193,6 +1200,7 @@ async function setLinkedMirrorWorkerStatus(
       status,
       completedAt: status === "failed" ? completedAt : undefined,
     },
+    ...(status === "failed" ? { reviewedRescan: undefined } : {}),
     publicVisible: false,
     installable: false,
     updatedAt: now,
@@ -1800,7 +1808,7 @@ export const finalizeGitHubSkillScanRequestInternal = internalMutation({
   },
 });
 
-// This entry point is only reached by an explicit operator request after resolving a pinned Git tree.
+// Explicit operator admissions and bounded reviewed rescans both resolve the exact pinned Git tree.
 export const prepareSkillsShMirrorScanInternal = internalMutation({
   args: {
     actorUserId: v.id("users"),
@@ -1814,6 +1822,8 @@ export const prepareSkillsShMirrorScanInternal = internalMutation({
     markdownSha256: v.string(),
     force: v.optional(v.boolean()),
     background: v.optional(v.boolean()),
+    reviewedRescanRunId: v.optional(v.id("skillsShMirrorRuns")),
+    reviewedRescanWorkflowRun: v.optional(skillsShMirrorWorkflowRunValidator),
     markdown: v.string(),
     markdownBytes: v.number(),
     truncated: v.boolean(),
@@ -1838,6 +1848,23 @@ export const prepareSkillsShMirrorScanInternal = internalMutation({
       target.sourceContentHash !== args.sourceContentHash
     ) {
       throw new ConvexError("skills.sh mirror scan source changed or is ineligible");
+    }
+    if (args.reviewedRescanRunId) {
+      if (!args.background || args.force) throw new ConvexError("Invalid reviewed rescan priority");
+      const review = await assertScheduledReviewedRescan(
+        ctx,
+        digest,
+        args.actorUserId,
+        args.reviewedRescanRunId,
+        args.commit,
+        args.reviewedRescanWorkflowRun,
+      );
+      if (
+        review.githubContentHash !== args.githubContentHash ||
+        review.markdownSha256 !== args.markdownSha256
+      ) {
+        throw new ConvexError(REVIEWED_RESCAN_ARTIFACT_CHANGED);
+      }
     }
     if (
       !args.markdownPath.startsWith(`${args.path}/`) ||
@@ -1942,6 +1969,14 @@ export const prepareSkillsShMirrorScanInternal = internalMutation({
             updatedAt: now,
           });
         }
+        if (digest.reviewedRescan) {
+          await ctx.db.patch("skillsShMirrorDigests", digest._id, {
+            reviewedRescan:
+              digest.scan.status === "pending" && !terminalWorker
+                ? pendingReviewedRescan(digest, digest.scan)
+                : undefined,
+          });
+        }
         return {
           requestId: digest.scan.requestId,
           jobId: digest.scan.jobId,
@@ -1960,6 +1995,7 @@ export const prepareSkillsShMirrorScanInternal = internalMutation({
       actorUserId: args.actorUserId,
       sourceKind: "upload",
       skillsShMirrorDigestId: digest._id,
+      skillsShReviewedRescanRunId: args.reviewedRescanRunId,
       requestedJobSource: args.background ? "backfill" : "manual",
       requestedJobPriority: args.background ? 0 : 100,
       update: false,
@@ -1993,6 +2029,7 @@ export const prepareSkillsShMirrorScanInternal = internalMutation({
     };
     await ctx.db.patch(digest._id, {
       scan,
+      reviewedRescan: pendingReviewedRescan(digest, scan),
       displayName: args.displayName,
       ...skillsShMirrorSearchFields(
         {
@@ -2045,7 +2082,10 @@ export const prepareSkillsShMirrorScanInternal = internalMutation({
 });
 
 export const finalizeSkillsShMirrorScanInternal = internalMutation({
-  args: { requestId: v.id("skillScanRequests") },
+  args: {
+    requestId: v.id("skillScanRequests"),
+    reviewedRescanWorkflowRun: v.optional(skillsShMirrorWorkflowRunValidator),
+  },
   handler: async (ctx, args) => {
     const request = await ctx.db.get(args.requestId);
     const digest = request?.skillsShMirrorDigestId
@@ -2065,6 +2105,28 @@ export const finalizeSkillsShMirrorScanInternal = internalMutation({
       !isCurrentSkillsShMirrorScan(digest)
     ) {
       throw new ConvexError("skills.sh mirror scan request is no longer current");
+    }
+    let reviewedRescan = digest.reviewedRescan;
+    if (request.skillsShReviewedRescanRunId && !request.securityScanJobId) {
+      const actor = await ctx.db.get("users", request.actorUserId);
+      if (!actor || actor.deletedAt !== undefined || actor.deactivatedAt !== undefined) {
+        throw new ConvexError("Active admin actor is required");
+      }
+      assertAdmin(actor);
+      reviewedRescan = await assertScheduledReviewedRescan(
+        ctx,
+        digest,
+        request.actorUserId,
+        request.skillsShReviewedRescanRunId,
+        scan.commit,
+        args.reviewedRescanWorkflowRun,
+      );
+      if (
+        reviewedRescan.githubContentHash !== scan.githubContentHash ||
+        reviewedRescan.markdownSha256 !== scan.markdownSha256
+      ) {
+        throw new ConvexError(REVIEWED_RESCAN_ARTIFACT_CHANGED);
+      }
     }
     if (request.securityScanJobId) {
       if (scan.jobId !== request.securityScanJobId)
@@ -2119,7 +2181,11 @@ export const finalizeSkillsShMirrorScanInternal = internalMutation({
       priority: request.requestedJobPriority ?? (source === "backfill" ? 0 : 100),
     });
     const now = Date.now();
-    await ctx.db.patch(digest._id, { scan: { ...scan, jobId }, updatedAt: now });
+    await ctx.db.patch(digest._id, {
+      scan: { ...scan, jobId },
+      reviewedRescan: pendingReviewedRescan(digest, { ...scan, jobId }),
+      updatedAt: now,
+    });
     await ctx.db.insert("auditLogs", {
       actorUserId: request.actorUserId,
       action: "skills-sh.mirror.admit_scan",
@@ -2133,6 +2199,14 @@ export const finalizeSkillsShMirrorScanInternal = internalMutation({
         path: scan.path,
         commit: scan.commit,
         githubContentHash: scan.githubContentHash,
+        ...(request.skillsShReviewedRescanRunId && reviewedRescan
+          ? {
+              reviewedRescanRunId: request.skillsShReviewedRescanRunId,
+              previousRequestId: reviewedRescan.previousRequestId,
+              previousJobId: reviewedRescan.previousJobId,
+              previousCommit: reviewedRescan.previousCommit,
+            }
+          : {}),
       },
       createdAt: now,
     });
@@ -2581,13 +2655,22 @@ export const completeMirrorSkillScanJobInternal = internalMutation({
     }
     const now = Date.now();
     const digest = await ctx.db.get(request.skillsShMirrorDigestId);
+    // A temporary lookup gap can leave the reviewed immutable pin intact.
+    const staleReview =
+      digest?.scan &&
+      ((digest.sourceFreshnessStatus === "stale" &&
+        digest.staleQuarantineReason === "identity-page-fetch-failed") ||
+        (digest.sourceFreshnessStatus === "observed-only" &&
+          (hasUnresolvedReviewedLocator(digest) || !digest.githubTreeSha)))
+        ? pendingReviewedRescan({ ...digest, sourceFreshnessStatus: "observed-only" }, digest.scan)
+        : undefined;
     const current = Boolean(
       digest?.scan &&
       digest.scan.requestId === args.scanId &&
       digest.scan.jobId === args.jobId &&
       digest.scan.status === "pending" &&
       digest.scan.githubContentHash === request.sha256hash &&
-      getSkillsShMirrorScanTarget(digest) &&
+      (getSkillsShMirrorScanTarget(digest) || staleReview) &&
       isCurrentSkillsShMirrorScan(digest),
     );
     const assessment = assessSkillsShMirrorScan(args);
@@ -2619,6 +2702,7 @@ export const completeMirrorSkillScanJobInternal = internalMutation({
       await scheduleSkillsShMirrorMaturity(ctx, digest, publication.versionCooldownDueAt);
       await ctx.db.patch(digest._id, {
         scan,
+        reviewedRescan: assessment.status === "clean" ? staleReview : undefined,
         ...publication,
         updatedAt: now,
       });

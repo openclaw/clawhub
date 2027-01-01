@@ -288,6 +288,12 @@ class SkillsShSourceHttpError extends Error {
   }
 }
 
+export class SkillsShTrendingSourceTotalChangedError extends Error {
+  constructor() {
+    super("skills.sh trending source total changed during measurement");
+  }
+}
+
 export function skillsShSourceRetryAfterSeconds(error: unknown) {
   return error instanceof SkillsShSourceHttpError && error.status === 429
     ? error.retryAfterSeconds
@@ -1699,7 +1705,7 @@ export async function measureSkillsShTrendingSource(
       );
     }
     if (response.pagination.total !== upstreamTotal) {
-      throw new Error("skills.sh trending source total changed during measurement");
+      throw new SkillsShTrendingSourceTotalChangedError();
     }
     const windowed = windowSkillsShSourcePage(response, observedRows, {
       upstreamTotal,
@@ -1777,11 +1783,14 @@ export async function measureSkillsShTrendingSource(
     });
     if (
       beyondEnd.pagination.page !== beyondEndPage ||
-      beyondEnd.pagination.perPage !== MAX_SOURCE_PAGE_SIZE ||
-      beyondEnd.pagination.total !== catalogTotal ||
-      beyondEnd.pagination.hasMore ||
-      beyondEnd.data.length !== 0
+      beyondEnd.pagination.perPage !== MAX_SOURCE_PAGE_SIZE
     ) {
+      throw new Error("skills.sh trending source did not return an empty beyond-end page");
+    }
+    if (beyondEnd.pagination.total !== upstreamTotal) {
+      throw new SkillsShTrendingSourceTotalChangedError();
+    }
+    if (beyondEnd.pagination.hasMore || beyondEnd.data.length !== 0) {
       throw new Error("skills.sh trending source did not return an empty beyond-end page");
     }
   }

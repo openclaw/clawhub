@@ -10,6 +10,8 @@ import { sha256Hex } from "./lib/hash";
 import { getCompletedRolling24HourWindow } from "./lib/skillHourlyStats";
 import { getSkillsShMirrorGithubVersion } from "./lib/skillsShMirrorCooldown";
 import { buildUnclaimedSkillsShInstallResolution } from "./lib/skillsShMirrorPublic";
+import { planReviewedRescan } from "./lib/skillsShMirrorReviewedRescan";
+import { skillsShMirrorFreshObservationFlags } from "./lib/skillsShPublicVisibility";
 import schema from "./schema";
 import { beginSkillsShClaimHandler } from "./skillsShClaims";
 
@@ -799,6 +801,497 @@ describe("skills.sh mirror scan admission", () => {
     expect((await f.getDigest())?.scan?.status).toBe("failed");
     expect(await f.getDetail()).toBeNull();
   });
+
+  it.each([
+    "same",
+    "different-bytes",
+    "disabled",
+    "sponsor-lost",
+    "sponsor-deactivated",
+    "workflow-new-run",
+    "workflow-new-attempt",
+    "workflow-before-finalize",
+    "stale",
+    "superseded-pending",
+    "stale-pending-clean",
+    "locator-stale-pending-clean",
+    "stale-pending-adverse",
+    "drift-pending",
+    "adverse",
+    "worker-failed",
+  ] as const)(
+    "bounds scheduled reviewed rescans and rechecks the exact archive and authority (%s)",
+    async (variant) => {
+      vi.useFakeTimers();
+      vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
+      vi.stubEnv("CONVEX_SITE_URL", "http://127.0.0.1:3211");
+      const f = await setup();
+      const treeSha = "f".repeat(40);
+      await f.t.run(async (ctx) => {
+        const digest = (await ctx.db.get(f.digest))!;
+        await ctx.db.patch(f.digest, {
+          githubTreeSha: treeSha,
+          versionGithubIdentity: getSkillsShMirrorGithubVersion({
+            ...digest,
+            githubTreeSha: treeSha,
+          }),
+        });
+      });
+      f.fetchArchive();
+      const original = await f.admit();
+      await f.finish(await f.claim());
+      const before = (await f.getDigest())!;
+      expect(before.publicVisible).toBe(true);
+      const replacement = "b".repeat(40);
+      const updated = {
+        ...before,
+        githubCommit: replacement,
+        scan: undefined,
+        publicVisible: false,
+        installable: false,
+      };
+      const reviewedRescan = planReviewedRescan(before, updated, Date.now());
+      expect(reviewedRescan?.previousRequestId).toBe(original.requestId);
+      const workflowCase = variant.startsWith("workflow-");
+      let workflowRun = workflowCase ? { id: "100", number: 1, attempt: 1 } : undefined;
+      const configure = {
+        actorUserId: f.admin,
+        enabled: true,
+        confirm: workflowCase
+          ? "configure-skills-sh-reviewed-rescans-production"
+          : "configure-skills-sh-reviewed-rescans-local",
+        reason: "fixture",
+      };
+      let ids = await f.t.run(async (ctx) => {
+        const run = (await ctx.db.get(before.lastObservedRunId))!;
+        const { _id: runId, _creationTime: _created, ...fields } = run;
+        const trendingRunId = await ctx.db.insert("skillsShMirrorRuns", {
+          ...fields,
+          sourceView: "trending",
+          snapshotId: "reviewed-rescan-trending",
+        });
+        await ctx.db.patch(runId, {
+          activatedTrendingRunId: trendingRunId,
+          activatedAt: Date.now(),
+        });
+        await ctx.db.insert("skillsShMirrorControls", {
+          key: "global",
+          enabled: false,
+          paused: true,
+          maxRowsPerRun: 100,
+          maxRowsPerBatch: 50,
+          maxDetailBytes: 65536,
+          latestCompletedLeaderboardRunId: runId,
+          workflowRun,
+          updatedBy: "fixture",
+          reason: "reviewed rescan fixture",
+          updatedAt: 1,
+        });
+        await ctx.db.patch(f.digest, {
+          githubCommit: replacement,
+          scan: undefined,
+          reviewedRescan:
+            variant === "disabled" ? { ...reviewedRescan!, attempts: 2 } : reviewedRescan,
+          publicVisible: false,
+          installable: false,
+        });
+        return { leaderboardRunId: runId, trendingRunId };
+      });
+      if (workflowCase) {
+        vi.stubEnv("CLAWHUB_ENV", "production");
+        vi.stubEnv("CLAWHUB_DEPLOYMENT_NAME", "wry-manatee-359");
+        vi.stubEnv("CLAWHUB_SKILLS_SH_ROLLOUT_MODE", "production");
+        vi.stubEnv("CONVEX_CLOUD_URL", "https://wry-manatee-359.convex.cloud");
+        vi.stubEnv("CONVEX_SITE_URL", "https://wry-manatee-359.convex.site");
+      }
+      let schedule = { actor: "fixture", ...ids, workflowRun };
+      const nextRefresh = async (nextCommit?: string) => {
+        ids = await f.t.run(async (ctx) => {
+          const run = (await ctx.db.get(ids.leaderboardRunId))!;
+          const { _id: _runId, _creationTime: _created, ...fields } = run;
+          const trendingRunId = await ctx.db.insert("skillsShMirrorRuns", {
+            ...fields,
+            sourceView: "trending",
+            snapshotId: "next-reviewed-trending",
+            reviewedRescansScheduled: undefined,
+            reviewedRescansScheduledAt: undefined,
+          });
+          const leaderboardRunId = await ctx.db.insert("skillsShMirrorRuns", {
+            ...fields,
+            sourceView: "leaderboard",
+            snapshotId: "next-reviewed-leaderboard",
+            activatedTrendingRunId: trendingRunId,
+            reviewedRescansScheduled: undefined,
+            reviewedRescansScheduledAt: undefined,
+          });
+          const control = (await ctx.db.query("skillsShMirrorControls").first())!;
+          await ctx.db.patch(control._id, { latestCompletedLeaderboardRunId: leaderboardRunId });
+          const digest = (await ctx.db.get(f.digest))!;
+          const fresh = {
+            ...digest,
+            lastObservedRunId: leaderboardRunId,
+            sourceFreshnessStatus: "observed-only" as const,
+            staleQuarantineReason: undefined,
+            pendingContentHash: undefined,
+            ...(nextCommit && nextCommit !== digest.githubCommit
+              ? {
+                  githubCommit: nextCommit,
+                  scan: undefined,
+                  publicVisible: false,
+                  installable: false,
+                }
+              : {}),
+          };
+          await ctx.db.patch(f.digest, {
+            lastObservedRunId: leaderboardRunId,
+            sourceFreshnessStatus: fresh.sourceFreshnessStatus,
+            staleQuarantineReason: undefined,
+            pendingContentHash: undefined,
+            githubCommit: fresh.githubCommit,
+            scan: fresh.scan,
+            ...skillsShMirrorFreshObservationFlags(fresh),
+            reviewedRescan: planReviewedRescan(digest, fresh, Date.now()),
+          });
+          return { leaderboardRunId, trendingRunId };
+        });
+        schedule = { actor: "fixture", ...ids, workflowRun };
+      };
+      await expect(
+        f.t.mutation(internal.skillsShMirror.scheduleReviewedRescansInternal, schedule),
+      ).resolves.toEqual({ enabled: false, scheduled: 0, reused: false });
+      await expect(
+        f.t.mutation(internal.skillsShMirror.configureReviewedRescansInternal, {
+          ...configure,
+          actorUserId: f.reader,
+        }),
+      ).rejects.toThrow("Forbidden");
+      await f.t.mutation(internal.skillsShMirror.configureReviewedRescansInternal, configure);
+      if (workflowCase) {
+        await expect(
+          f.t.mutation(internal.skillsShMirror.scheduleReviewedRescansInternal, {
+            ...schedule,
+            workflowRun: undefined,
+          }),
+        ).rejects.toThrow("Superseded skills.sh workflow run");
+      }
+      await expect(
+        f.t.mutation(internal.skillsShMirror.scheduleReviewedRescansInternal, {
+          ...schedule,
+          trendingRunId: ids.leaderboardRunId,
+        }),
+      ).rejects.toThrow("exact completed public refresh");
+      if (variant === "sponsor-lost" || variant === "sponsor-deactivated") {
+        await f.t.run((ctx) =>
+          ctx.db.patch(
+            f.admin,
+            variant === "sponsor-lost" ? { role: "user" } : { deactivatedAt: Date.now() },
+          ),
+        );
+        await expect(
+          f.t.mutation(internal.skillsShMirror.scheduleReviewedRescansInternal, schedule),
+        ).resolves.toEqual({
+          enabled: false,
+          scheduled: 0,
+          reused: false,
+          skipped: "sponsor-unavailable",
+        });
+        expect((await f.getDigest())?.reviewedRescan).toMatchObject({
+          attempts: 0,
+          readyAt: expect.any(Number),
+        });
+        await f.t.run((ctx) => ctx.db.patch(f.admin, { role: "admin", deactivatedAt: undefined }));
+      }
+      if (variant === "stale") {
+        await f.t.run((ctx) =>
+          ctx.db.patch(f.digest, {
+            sourceFreshnessStatus: "stale",
+            staleQuarantineReason: "identity-page-fetch-failed",
+          }),
+        );
+        await expect(
+          f.t.mutation(internal.skillsShMirror.scheduleReviewedRescansInternal, schedule),
+        ).resolves.toEqual({ enabled: true, scheduled: 0, reused: false });
+        const dormant = (await f.getDigest())!.reviewedRescan!;
+        expect(dormant).toMatchObject({ attempts: 0, previousRequestId: original.requestId });
+        expect(dormant.readyAt).toBeUndefined();
+        await nextRefresh();
+        expect((await f.getDigest())?.reviewedRescan?.readyAt).toEqual(expect.any(Number));
+      }
+      await expect(
+        f.t.mutation(internal.skillsShMirror.scheduleReviewedRescansInternal, schedule),
+      ).resolves.toEqual({ enabled: true, scheduled: 1, reused: false });
+      await expect(
+        f.t.mutation(internal.skillsShMirror.scheduleReviewedRescansInternal, schedule),
+      ).resolves.toEqual({ enabled: true, scheduled: 1, reused: true });
+      const scheduled = await f.t.run((ctx) =>
+        ctx.db.system.query("_scheduled_functions").collect(),
+      );
+      expect(
+        scheduled.filter((row) => row.name.includes("admitSkillsShMirrorScanInternal")),
+      ).toHaveLength(1);
+      if (workflowCase) {
+        const callback = scheduled.find((row) =>
+          row.name.includes("admitSkillsShMirrorScanInternal"),
+        );
+        expect(callback?.args).toEqual([
+          expect.objectContaining({
+            reviewedRescan: { runId: ids.leaderboardRunId, commit: replacement, workflowRun },
+          }),
+        ]);
+      }
+      expect((await f.getDigest())?.reviewedRescan).toMatchObject({
+        attempts: variant === "disabled" ? 2 : 0,
+        scheduledRunId: ids.leaderboardRunId,
+        commit: replacement,
+      });
+      if (variant === "disabled") {
+        await f.t.mutation(internal.skillsShMirror.configureReviewedRescansInternal, {
+          ...configure,
+          enabled: false,
+        });
+      }
+      if (workflowCase) {
+        const reservedWorkflow = workflowRun!;
+        const previous = before.scan!;
+        const preparation = {
+          actorUserId: f.admin,
+          digestId: f.digest,
+          repo: previous.repo,
+          path: previous.path,
+          commit: replacement,
+          sourceContentHash: previous.sourceContentHash,
+          githubContentHash: previous.githubContentHash,
+          markdownPath: previous.markdownPath,
+          markdownSha256: previous.markdownSha256,
+          markdown,
+          markdownBytes: encode(markdown).byteLength,
+          truncated: false,
+          displayName: previous.displayName,
+          summary: previous.summary,
+          fileCount: 3,
+          background: true,
+          reviewedRescanRunId: ids.leaderboardRunId,
+          reviewedRescanWorkflowRun: reservedWorkflow,
+        };
+        let prepared: { requestId: Id<"skillScanRequests"> } | undefined;
+        if (variant === "workflow-before-finalize") {
+          await f.t.mutation(internal.skillsShMirror.beginReviewedRescanInternal, {
+            externalId,
+            actorUserId: f.admin,
+            runId: ids.leaderboardRunId,
+            commit: replacement,
+            workflowRun: reservedWorkflow,
+          });
+          prepared = await f.t.mutation(
+            internal.securityScan.prepareSkillsShMirrorScanInternal,
+            preparation,
+          );
+          const chunks = await f.t.run((ctx) =>
+            ctx.db
+              .query("skillScanRequestFileChunks")
+              .withIndex("by_skill_scan_request_id_and_chunk_index", (q) =>
+                q.eq("skillScanRequestId", original.requestId),
+              )
+              .collect(),
+          );
+          for (const chunk of chunks) {
+            await f.t.mutation(internal.securityScan.appendGitHubSkillScanRequestFilesInternal, {
+              requestId: prepared!.requestId,
+              chunkIndex: chunk.chunkIndex,
+              files: chunk.files,
+            });
+          }
+        }
+        workflowRun =
+          variant === "workflow-new-attempt"
+            ? { ...reservedWorkflow, attempt: reservedWorkflow.attempt + 1 }
+            : { id: "200", number: 2, attempt: 1 };
+        await expect(
+          f.t.mutation(internal.skillsShMirror.acceptWorkflowRunInternal, { workflowRun }),
+        ).resolves.toEqual({ status: "accepted" });
+        const control = await f.t.run((ctx) => ctx.db.query("skillsShMirrorControls").first());
+        expect(control?.latestCompletedLeaderboardRunId).toBe(ids.leaderboardRunId);
+        await expect(
+          f.t.mutation(internal.securityScan.prepareSkillsShMirrorScanInternal, preparation),
+        ).rejects.toThrow("no longer authorized");
+        if (prepared) {
+          for (const reviewedRescanWorkflowRun of [reservedWorkflow, undefined]) {
+            await expect(
+              f.t.mutation(internal.securityScan.finalizeSkillsShMirrorScanInternal, {
+                requestId: prepared.requestId,
+                reviewedRescanWorkflowRun,
+              }),
+            ).rejects.toThrow("no longer authorized");
+          }
+          expect(
+            (await f.t.run((ctx) => ctx.db.get(prepared!.requestId)))?.securityScanJobId,
+          ).toBeUndefined();
+          await f.t.mutation(internal.securityScan.abortSkillsShMirrorScanPreparationInternal, {
+            requestId: prepared.requestId,
+          });
+        }
+      }
+      const fetcher = f.fetchArchive(
+        variant === "different-bytes" ? { "skills/html/changed.txt": encode("changed bytes") } : {},
+        replacement,
+      );
+      vi.advanceTimersByTime(1);
+      await f.t.finishInProgressScheduledFunctions();
+      let current = (await f.getDigest())!;
+      if (workflowCase) {
+        expect(fetcher).not.toHaveBeenCalled();
+        expect(current.scan?.jobId).toBeUndefined();
+        expect(current.reviewedRescan).toMatchObject({
+          attempts: variant === "workflow-before-finalize" ? 1 : 0,
+          scheduledRunId: ids.leaderboardRunId,
+        });
+        expect(current.publicVisible).toBe(false);
+        await nextRefresh();
+        await expect(
+          f.t.mutation(internal.skillsShMirror.scheduleReviewedRescansInternal, schedule),
+        ).resolves.toEqual({ enabled: true, scheduled: 1, reused: false });
+        vi.advanceTimersByTime(1);
+        await f.t.finishInProgressScheduledFunctions();
+        current = (await f.getDigest())!;
+      }
+      if (variant === "disabled") {
+        expect(fetcher).not.toHaveBeenCalled();
+        expect(current.scan).toBeUndefined();
+        expect(current.reviewedRescan).toMatchObject({ attempts: 2, readyAt: expect.any(Number) });
+        expect(current.reviewedRescan?.failure).toBeUndefined();
+        await f.t.mutation(internal.skillsShMirror.configureReviewedRescansInternal, configure);
+        await nextRefresh();
+        await expect(
+          f.t.mutation(internal.skillsShMirror.scheduleReviewedRescansInternal, schedule),
+        ).resolves.toEqual({ enabled: true, scheduled: 1, reused: false });
+        vi.advanceTimersByTime(1);
+        await f.t.finishInProgressScheduledFunctions();
+        current = (await f.getDigest())!;
+      }
+      expect(current.publicVisible).toBe(false);
+      if (variant !== "different-bytes") {
+        expect(current.reviewedRescan).toMatchObject({
+          previousRequestId: original.requestId,
+          previousJobId: original.jobId,
+          commit: replacement,
+        });
+        expect(current.reviewedRescan?.readyAt).toBeUndefined();
+        expect(current.reviewedRescan?.scheduledRunId).toBeUndefined();
+        expect(current.scan).toMatchObject({
+          commit: replacement,
+          status: "pending",
+          githubContentHash: before.scan!.githubContentHash,
+          markdownSha256: before.scan!.markdownSha256,
+        });
+        const request = await f.t.run((ctx) => ctx.db.get(current.scan!.requestId));
+        const job = await f.t.run((ctx) => ctx.db.get(current.scan!.jobId!));
+        expect(request).toMatchObject({
+          skillsShReviewedRescanRunId: ids.leaderboardRunId,
+          actorUserId: f.admin,
+          requestedJobSource: "backfill",
+          requestedJobPriority: 0,
+        });
+        expect(job).toMatchObject({ source: "backfill", priority: 0, status: "queued" });
+        const lease = await f.claim();
+        if (variant === "superseded-pending") {
+          const successor = "c".repeat(40);
+          await nextRefresh(successor);
+          expect((await f.getDigest())?.reviewedRescan).toMatchObject({
+            commit: successor,
+            previousRequestId: original.requestId,
+            attempts: 0,
+            readyAt: expect.any(Number),
+          });
+          await f.finish(lease);
+          expect(await f.getDetail()).toBeNull();
+          f.fetchArchive({}, successor);
+          await expect(
+            f.t.mutation(internal.skillsShMirror.scheduleReviewedRescansInternal, schedule),
+          ).resolves.toEqual({ enabled: true, scheduled: 1, reused: false });
+          vi.advanceTimersByTime(1);
+          await f.t.finishInProgressScheduledFunctions();
+          expect((await f.getDigest())?.scan).toMatchObject({
+            commit: successor,
+            status: "pending",
+          });
+          expect(await f.getDetail()).toBeNull();
+          await f.finish(await f.claim());
+          expect(await f.getDigest()).toMatchObject({
+            publicVisible: true,
+            installable: true,
+            scan: { commit: successor, status: "clean" },
+          });
+        } else if (
+          variant === "stale-pending-clean" ||
+          variant === "locator-stale-pending-clean" ||
+          variant === "stale-pending-adverse" ||
+          variant === "drift-pending"
+        ) {
+          await f.t.run((ctx) =>
+            ctx.db.patch(f.digest, {
+              sourceFreshnessStatus: "stale",
+              staleQuarantineReason:
+                variant === "drift-pending" ? "same-run-drift" : "identity-page-fetch-failed",
+              pendingContentHash:
+                variant === "locator-stale-pending-clean" ? before.sourceContentHash : undefined,
+              publicVisible: false,
+              installable: false,
+            }),
+          );
+          await f.finish(lease, variant === "stale-pending-adverse" ? "suspicious" : "clean");
+          const stale = (await f.getDigest())!;
+          expect(stale.publicVisible).toBe(false);
+          expect(await f.getDetail()).toBeNull();
+          const completed = await f.t.run((ctx) => ctx.db.get(current.scan!.requestId));
+          expect(completed?.writtenBack).toBe(variant !== "drift-pending");
+          if (variant === "stale-pending-clean" || variant === "locator-stale-pending-clean") {
+            expect(stale.scan?.status).toBe("clean");
+            expect(stale.reviewedRescan?.previousRequestId).toBe(original.requestId);
+            await nextRefresh();
+            expect(await f.getDetail()).toMatchObject({ kind: "external" });
+          } else {
+            expect(stale.scan?.status).toBe(variant === "drift-pending" ? "pending" : "suspicious");
+            await nextRefresh("c".repeat(40));
+            expect(await f.getDetail()).toBeNull();
+          }
+        } else if (variant === "adverse" || variant === "worker-failed") {
+          if (variant === "adverse") {
+            await f.finish(lease, "suspicious");
+          } else {
+            await f.t.run((ctx) => ctx.db.patch(lease._id, { attempts: 3 }));
+            await f.t.action(api.securityScan.failCodexScanJob, {
+              token,
+              jobId: lease._id,
+              leaseToken: lease.leaseToken,
+              error: "fixture worker failure",
+            });
+          }
+          const terminal = (await f.getDigest())!;
+          expect(terminal.scan?.status).toBe(variant === "adverse" ? "suspicious" : "failed");
+          expect(terminal.reviewedRescan).toBeUndefined();
+          // A schema-only rollback can leave this field on a terminal scan.
+          await f.t.run((ctx) =>
+            ctx.db.patch(f.digest, { reviewedRescan: current.reviewedRescan }),
+          );
+          await nextRefresh("c".repeat(40));
+          expect((await f.getDigest())?.reviewedRescan).toBeUndefined();
+          expect(await f.getDetail()).toBeNull();
+        } else {
+          await f.finish(lease);
+          expect(await f.getDigest()).toMatchObject({
+            publicVisible: true,
+            installable: true,
+            scan: { commit: replacement, status: "clean" },
+          });
+        }
+        expect((await f.getDigest())?.reviewedRescan).toBeUndefined();
+      } else {
+        expect(current.scan).toBeUndefined();
+        expect(current.reviewedRescan).toMatchObject({ attempts: 1, failure: "artifact-changed" });
+        expect(current.reviewedRescan?.readyAt).toBeUndefined();
+      }
+    },
+  );
 
   it("promotes queued background scans on manual admission and preserves running leases", async () => {
     const f = await setup();

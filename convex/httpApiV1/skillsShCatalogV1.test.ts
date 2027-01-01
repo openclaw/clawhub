@@ -174,6 +174,24 @@ describe("skills.sh catalog Test HTTP API", () => {
     expect(requireApiTokenUserOrResponse).not.toHaveBeenCalled();
     expect(requireAdminOrResponse).not.toHaveBeenCalled();
 
+    const scheduled = await invoke({
+      operation: "mirror-schedule-reviewed-rescans",
+      leaderboardRunId: "leaderboard",
+      trendingRunId: "trending",
+      workflowRun: { id: "999", number: 9999, attempt: 99 },
+      actor: "untrusted-request-body",
+    });
+    expect(scheduled.status).toBe(200);
+    expect(runMutation).toHaveBeenLastCalledWith(
+      internal.skillsShMirror.scheduleReviewedRescansInternal,
+      {
+        actor: "github-actions:603:1",
+        workflowRun: { id: "603", number: 1986, attempt: 1 },
+        leaderboardRunId: "leaderboard",
+        trendingRunId: "trending",
+      },
+    );
+
     for (const [operation, actionRef, confirm] of mirrorVisibilityActions) {
       const activation = await invoke({
         operation,

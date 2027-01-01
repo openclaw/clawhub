@@ -94,6 +94,129 @@ function closedMirrorStatus() {
 }
 
 describe("skills.sh synchronization runner", () => {
+  it.each(["success", "exhausted", "different-error"] as const)(
+    "restarts only a drifting Trending measurement and bounds its retries (%s)",
+    async (outcome) => {
+      let measurements = 0;
+      const requests: Array<Record<string, unknown>> = [];
+      const sleep = vi.fn(async () => undefined);
+      const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        requests.push(body);
+        if (body.operation === "status")
+          return response({
+            runs: [],
+            invariants: { publicVisible: true, reviewedRescansEnabled: true },
+            control: { enabled: false, paused: true },
+          });
+        if (body.operation === "configure" || body.operation === "verify-activate")
+          return response({ ok: true });
+        if (body.operation === "start") return response(completedRun("leaderboard"));
+        if (body.operation === "start-trending") {
+          measurements += 1;
+          if (outcome === "success" && measurements === 3)
+            return response(completedRun("trending"));
+          const error =
+            outcome === "different-error"
+              ? "skills_sh_mirror_test_failed"
+              : "skills_sh_trending_source_total_changed";
+          return response({ error, message: "fixture source changed" }, 502);
+        }
+        if (body.operation === "schedule-reviewed-rescans") {
+          expect(body).toMatchObject({
+            leaderboardRunId: "run-leaderboard",
+            trendingRunId: "run-trending",
+          });
+          return response({
+            enabled: true,
+            scheduled: 2,
+            reused: false,
+            hiddenIds: ["private-fixture"],
+          });
+        }
+        throw new Error(`unexpected operation ${String(body.operation)}`);
+      });
+      const run = runSkillsShSync({
+        targetUrl: "https://clawhub.ai/ops/skills-sh/mirror",
+        authorization: "github-oidc",
+        reason: "scheduled refresh",
+        fetchImpl,
+        sleep,
+      });
+      if (outcome === "success") {
+        const proof = await run;
+        expect(proof).toMatchObject({
+          trendingMeasurementRetries: 2,
+          reviewedRescans: { enabled: true, scheduled: 2, reused: false },
+        });
+        expect(JSON.stringify(proof)).not.toContain("private-fixture");
+        expect(requests.at(-3)).toMatchObject({ operation: "configure", enabled: false });
+        expect(requests.at(-1)?.operation).toBe("schedule-reviewed-rescans");
+      } else {
+        await expect(run).rejects.toThrow(
+          outcome === "exhausted"
+            ? "across 3 fresh measurements"
+            : "start-trending returned HTTP 502",
+        );
+        expect(requests.at(-1)).toMatchObject({ operation: "configure", enabled: false });
+        expect(requests.some((request) => request.operation === "deactivate")).toBe(false);
+      }
+      expect(measurements).toBe(outcome === "different-error" ? 1 : 3);
+      expect(sleep.mock.calls).toEqual(outcome === "different-error" ? [] : [[5_000], [10_000]]);
+      expect(requests.filter((request) => request.operation === "start")).toHaveLength(1);
+    },
+  );
+
+  it.each(["sponsor-unavailable", "transport-error"] as const)(
+    "preserves verified publication when reviewed rescans are deferred (%s)",
+    async (outcome) => {
+      const operations: string[] = [];
+      const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        operations.push(String(body.operation));
+        if (body.operation === "status")
+          return response({
+            runs: [],
+            invariants: { publicVisible: true, reviewedRescansEnabled: true },
+            control: { enabled: false, paused: true },
+          });
+        if (body.operation === "configure") return response({ ok: true });
+        if (body.operation === "verify-activate") return response({ activated: true });
+        if (body.operation === "start") return response(completedRun("leaderboard"));
+        if (body.operation === "start-trending") return response(completedRun("trending"));
+        if (body.operation === "schedule-reviewed-rescans") {
+          if (outcome === "transport-error") throw new Error("private transport detail");
+          return response({
+            enabled: false,
+            scheduled: 0,
+            reused: false,
+            skipped: "sponsor-unavailable",
+            private: "private sponsor detail",
+          });
+        }
+        throw new Error("unexpected operation");
+      });
+      const proof = await runSkillsShSync({
+        targetUrl: "https://clawhub.ai/ops/skills-sh/mirror",
+        authorization: "github-oidc",
+        reason: "scheduled refresh",
+        fetchImpl,
+      });
+      expect(proof).toMatchObject({
+        ok: true,
+        activation: { activated: true },
+        after: { control: { enabled: false, paused: true } },
+        reviewedRescans:
+          outcome === "transport-error"
+            ? { enabled: true, scheduled: null, error: "scheduling-unconfirmed" }
+            : { enabled: false, scheduled: 0, reused: false, skipped: "sponsor-unavailable" },
+      });
+      expect(operations.at(-1)).toBe("schedule-reviewed-rescans");
+      expect(operations).not.toContain("deactivate");
+      expect(JSON.stringify(proof)).not.toContain("private");
+    },
+  );
+
   it("refreshes GitHub OIDC authorization before the cached token expires", async () => {
     let now = 1_000_000;
     const token = (value: string, expiresAt: number) => {

@@ -63,7 +63,9 @@ import {
 import { syncSkillSearchDigestForSkill } from "./lib/skillSearchDigest";
 import { assertValidSkillSlug } from "./lib/skillSlugValidator";
 import { getSkillsShFixtureEnvironmentPolicy } from "./lib/skillsShCatalogEnvironment";
+import type { SkillsShMirrorWorkflowRun } from "./lib/skillsShMirrorContract";
 import { getSkillsShMirrorScanTarget } from "./lib/skillsShMirrorPublic";
+import { REVIEWED_RESCAN_ARTIFACT_CHANGED } from "./lib/skillsShMirrorReviewedRescan";
 import { getGitHubRepositorySecurityHold } from "./lib/skillsShSecurityHold";
 import { createInitialSkillStats } from "./lib/skillStats";
 import { enqueueNvidiaSkillEvaluation } from "./skillEvaluations";
@@ -2472,12 +2474,40 @@ export const applyGitHubSkillVerificationResultInternal = internalMutation({
 
 export async function admitSkillsShMirrorScanHandler(
   ctx: ActionCtx,
-  args: { externalId: string; actorUserId: Id<"users">; force?: boolean; background?: boolean },
+  args: {
+    externalId: string;
+    actorUserId: Id<"users">;
+    force?: boolean;
+    background?: boolean;
+    reviewedRescan?: {
+      runId: Id<"skillsShMirrorRuns">;
+      commit: string;
+      workflowRun?: SkillsShMirrorWorkflowRun;
+    };
+  },
 ): Promise<{ requestId: Id<"skillScanRequests">; jobId: Id<"securityScanJobs">; reused: boolean }> {
-  const [actor, digest] = (await Promise.all([
-    ctx.runQuery(internal.users.getByIdInternal, { userId: args.actorUserId }),
-    ctx.runQuery(internal.skillsShMirror.getByExternalIdInternal, { externalId: args.externalId }),
-  ])) as [Doc<"users"> | null, Doc<"skillsShMirrorDigests"> | null];
+  if (args.reviewedRescan && (!args.background || args.force)) {
+    throw new ConvexError("Reviewed rescans require ordinary background admission");
+  }
+  let actor: Doc<"users"> | null;
+  let digest: Doc<"skillsShMirrorDigests"> | null;
+  if (args.reviewedRescan) {
+    ({ actor, digest } = await ctx.runMutation(
+      internal.skillsShMirror.beginReviewedRescanInternal,
+      {
+        externalId: args.externalId,
+        actorUserId: args.actorUserId,
+        ...args.reviewedRescan,
+      },
+    ));
+  } else {
+    [actor, digest] = await Promise.all([
+      ctx.runQuery(internal.users.getByIdInternal, { userId: args.actorUserId }),
+      ctx.runQuery(internal.skillsShMirror.getByExternalIdInternal, {
+        externalId: args.externalId,
+      }),
+    ]);
+  }
   if (!actor || actor.deletedAt || actor.deactivatedAt) throw new ConvexError("Unauthorized");
   assertAdmin(actor);
   const target = digest && getSkillsShMirrorScanTarget(digest);
@@ -2532,6 +2562,13 @@ export async function admitSkillsShMirrorScanHandler(
   const markdownBytes = entries[skill.skillMarkdownPath];
   if (!markdownBytes) throw new ConvexError("skills.sh pinned SKILL.md is missing");
   const markdownSha256 = await sha256Hex(markdownBytes);
+  if (
+    args.reviewedRescan &&
+    (digest.reviewedRescan?.githubContentHash !== skill.contentHash ||
+      digest.reviewedRescan.markdownSha256 !== markdownSha256)
+  ) {
+    throw new ConvexError(REVIEWED_RESCAN_ARTIFACT_CHANGED);
+  }
   const truncated = markdownBytes.byteLength > 64 * 1024;
   const markdown = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
     markdownBytes.subarray(0, 64 * 1024),
@@ -2556,6 +2593,8 @@ export async function admitSkillsShMirrorScanHandler(
     truncated,
     force: args.force,
     background: args.background,
+    reviewedRescanRunId: args.reviewedRescan?.runId,
+    reviewedRescanWorkflowRun: args.reviewedRescan?.workflowRun,
     displayName: skill.displayName,
     summary: skill.summary,
     fileCount: paths.length,
@@ -2576,6 +2615,7 @@ export async function admitSkillsShMirrorScanHandler(
     });
     return (await ctx.runMutation(internal.securityScan.finalizeSkillsShMirrorScanInternal, {
       requestId: prepared.requestId,
+      reviewedRescanWorkflowRun: args.reviewedRescan?.workflowRun,
     })) as { requestId: Id<"skillScanRequests">; jobId: Id<"securityScanJobs">; reused: boolean };
   } catch (error) {
     await ctx.runMutation(internal.securityScan.abortSkillsShMirrorScanPreparationInternal, {
