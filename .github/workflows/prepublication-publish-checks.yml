@@ -206,6 +206,10 @@ jobs:
             exit 1
           fi
           if [[ "$GITHUB_REF" == "refs/heads/next" ]]; then
+            if [[ ! "$PREPUBLICATION_CHECK_ATTEMPT_ID" =~ ^[a-z0-9]{32}$ ]]; then
+              echo "::error::Pre-merge Test worker requires one canonical publish attempt ID"
+              exit 1
+            fi
             build_json="$(bunx convex run --no-push appMeta:getDeploymentInfo --prod)"
             build_sha="$(jq -r '.appBuildSha // empty' <<< "$build_json")"
             if [[ "$GITHUB_REF_PROTECTED" != "true" || "$build_sha" != "$GITHUB_SHA" ]]; then
