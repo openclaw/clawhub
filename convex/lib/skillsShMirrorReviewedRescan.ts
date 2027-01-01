@@ -12,6 +12,8 @@ type ReviewedRescan = NonNullable<Digest["reviewedRescan"]>;
 
 export const MAX_REVIEWED_RESCAN_ATTEMPTS = 3;
 export const REVIEWED_RESCAN_ARTIFACT_CHANGED = "skills.sh reviewed folder bytes changed";
+export const REVIEWED_RESCAN_ALREADY_STARTED =
+  "skills.sh reviewed rescan admission already started";
 const REVIEWED_RESCAN_LEASE_MS = 60 * 60_000;
 
 export function reviewedFolderMatches(digest: Digest, review: ReviewedRescan) {
@@ -48,6 +50,7 @@ export function planReviewedRescan(
         readyAt: now,
         scheduledAt: undefined,
         scheduledRunId: undefined,
+        admissionStartedAt: undefined,
         failure: undefined,
       };
     }
@@ -61,9 +64,16 @@ export function planReviewedRescan(
         readyAt: prior.attempts < MAX_REVIEWED_RESCAN_ATTEMPTS ? now : undefined,
         scheduledAt: undefined,
         scheduledRunId: undefined,
-        failure: "admission-failed",
+        admissionStartedAt: undefined,
+        failure: prior.admissionStartedAt === undefined ? undefined : "admission-failed",
       };
     }
+    if (
+      prior.readyAt === undefined &&
+      prior.scheduledAt === undefined &&
+      prior.attempts < MAX_REVIEWED_RESCAN_ATTEMPTS
+    )
+      return { ...prior, readyAt: now };
     return prior;
   }
   const scan = existing.scan;

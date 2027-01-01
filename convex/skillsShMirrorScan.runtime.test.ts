@@ -801,7 +801,14 @@ describe("skills.sh mirror scan admission", () => {
     expect(await f.getDetail()).toBeNull();
   });
 
-  it.each(["same", "different-bytes", "disabled"] as const)(
+  it.each([
+    "same",
+    "different-bytes",
+    "disabled",
+    "sponsor-lost",
+    "sponsor-deactivated",
+    "stale",
+  ] as const)(
     "bounds scheduled reviewed rescans and rechecks the exact archive and authority (%s)",
     async (variant) => {
       vi.useFakeTimers();
@@ -840,7 +847,7 @@ describe("skills.sh mirror scan admission", () => {
         confirm: "configure-skills-sh-reviewed-rescans-local",
         reason: "fixture",
       };
-      const ids = await f.t.run(async (ctx) => {
+      let ids = await f.t.run(async (ctx) => {
         const run = (await ctx.db.get(before.lastObservedRunId))!;
         const { _id: runId, _creationTime: _created, ...fields } = run;
         const trendingRunId = await ctx.db.insert("skillsShMirrorRuns", {
@@ -867,13 +874,52 @@ describe("skills.sh mirror scan admission", () => {
         await ctx.db.patch(f.digest, {
           githubCommit: replacement,
           scan: undefined,
-          reviewedRescan,
+          reviewedRescan:
+            variant === "disabled" ? { ...reviewedRescan!, attempts: 2 } : reviewedRescan,
           publicVisible: false,
           installable: false,
         });
         return { leaderboardRunId: runId, trendingRunId };
       });
-      const schedule = { actor: "fixture", ...ids };
+      let schedule = { actor: "fixture", ...ids };
+      const nextRefresh = async () => {
+        ids = await f.t.run(async (ctx) => {
+          const run = (await ctx.db.get(ids.leaderboardRunId))!;
+          const { _id: _runId, _creationTime: _created, ...fields } = run;
+          const trendingRunId = await ctx.db.insert("skillsShMirrorRuns", {
+            ...fields,
+            sourceView: "trending",
+            snapshotId: "next-reviewed-trending",
+            reviewedRescansScheduled: undefined,
+            reviewedRescansScheduledAt: undefined,
+          });
+          const leaderboardRunId = await ctx.db.insert("skillsShMirrorRuns", {
+            ...fields,
+            sourceView: "leaderboard",
+            snapshotId: "next-reviewed-leaderboard",
+            activatedTrendingRunId: trendingRunId,
+            reviewedRescansScheduled: undefined,
+            reviewedRescansScheduledAt: undefined,
+          });
+          const control = (await ctx.db.query("skillsShMirrorControls").first())!;
+          await ctx.db.patch(control._id, { latestCompletedLeaderboardRunId: leaderboardRunId });
+          const digest = (await ctx.db.get(f.digest))!;
+          const fresh = {
+            ...digest,
+            lastObservedRunId: leaderboardRunId,
+            sourceFreshnessStatus: "observed-only" as const,
+            staleQuarantineReason: undefined,
+          };
+          await ctx.db.patch(f.digest, {
+            lastObservedRunId: leaderboardRunId,
+            sourceFreshnessStatus: fresh.sourceFreshnessStatus,
+            staleQuarantineReason: undefined,
+            reviewedRescan: planReviewedRescan(digest, fresh, Date.now()),
+          });
+          return { leaderboardRunId, trendingRunId };
+        });
+        schedule = { actor: "fixture", ...ids };
+      };
       await expect(
         f.t.mutation(internal.skillsShMirror.scheduleReviewedRescansInternal, schedule),
       ).resolves.toEqual({ enabled: false, scheduled: 0, reused: false });
@@ -890,6 +936,43 @@ describe("skills.sh mirror scan admission", () => {
           trendingRunId: ids.leaderboardRunId,
         }),
       ).rejects.toThrow("exact completed public refresh");
+      if (variant === "sponsor-lost" || variant === "sponsor-deactivated") {
+        await f.t.run((ctx) =>
+          ctx.db.patch(
+            f.admin,
+            variant === "sponsor-lost" ? { role: "user" } : { deactivatedAt: Date.now() },
+          ),
+        );
+        await expect(
+          f.t.mutation(internal.skillsShMirror.scheduleReviewedRescansInternal, schedule),
+        ).resolves.toEqual({
+          enabled: false,
+          scheduled: 0,
+          reused: false,
+          skipped: "sponsor-unavailable",
+        });
+        expect((await f.getDigest())?.reviewedRescan).toMatchObject({
+          attempts: 0,
+          readyAt: expect.any(Number),
+        });
+        await f.t.run((ctx) => ctx.db.patch(f.admin, { role: "admin", deactivatedAt: undefined }));
+      }
+      if (variant === "stale") {
+        await f.t.run((ctx) =>
+          ctx.db.patch(f.digest, {
+            sourceFreshnessStatus: "stale",
+            staleQuarantineReason: "identity-page-fetch-failed",
+          }),
+        );
+        await expect(
+          f.t.mutation(internal.skillsShMirror.scheduleReviewedRescansInternal, schedule),
+        ).resolves.toEqual({ enabled: true, scheduled: 0, reused: false });
+        const dormant = (await f.getDigest())!.reviewedRescan!;
+        expect(dormant).toMatchObject({ attempts: 0, previousRequestId: original.requestId });
+        expect(dormant.readyAt).toBeUndefined();
+        await nextRefresh();
+        expect((await f.getDigest())?.reviewedRescan?.readyAt).toEqual(expect.any(Number));
+      }
       await expect(
         f.t.mutation(internal.skillsShMirror.scheduleReviewedRescansInternal, schedule),
       ).resolves.toEqual({ enabled: true, scheduled: 1, reused: false });
@@ -903,7 +986,7 @@ describe("skills.sh mirror scan admission", () => {
         scheduled.filter((row) => row.name.includes("admitSkillsShMirrorScanInternal")),
       ).toHaveLength(1);
       expect((await f.getDigest())?.reviewedRescan).toMatchObject({
-        attempts: 1,
+        attempts: variant === "disabled" ? 2 : 0,
         scheduledRunId: ids.leaderboardRunId,
         commit: replacement,
       });
@@ -919,9 +1002,23 @@ describe("skills.sh mirror scan admission", () => {
       );
       vi.advanceTimersByTime(1);
       await f.t.finishInProgressScheduledFunctions();
-      const current = (await f.getDigest())!;
+      let current = (await f.getDigest())!;
+      if (variant === "disabled") {
+        expect(fetcher).not.toHaveBeenCalled();
+        expect(current.scan).toBeUndefined();
+        expect(current.reviewedRescan).toMatchObject({ attempts: 2, readyAt: expect.any(Number) });
+        expect(current.reviewedRescan?.failure).toBeUndefined();
+        await f.t.mutation(internal.skillsShMirror.configureReviewedRescansInternal, configure);
+        await nextRefresh();
+        await expect(
+          f.t.mutation(internal.skillsShMirror.scheduleReviewedRescansInternal, schedule),
+        ).resolves.toEqual({ enabled: true, scheduled: 1, reused: false });
+        vi.advanceTimersByTime(1);
+        await f.t.finishInProgressScheduledFunctions();
+        current = (await f.getDigest())!;
+      }
       expect(current.publicVisible).toBe(false);
-      if (variant === "same") {
+      if (variant !== "different-bytes") {
         expect(current.reviewedRescan).toBeUndefined();
         expect(current.scan).toMatchObject({
           commit: replacement,
@@ -946,11 +1043,8 @@ describe("skills.sh mirror scan admission", () => {
         });
       } else {
         expect(current.scan).toBeUndefined();
-        expect(current.reviewedRescan).toMatchObject({
-          failure: variant === "different-bytes" ? "artifact-changed" : "admission-failed",
-        });
-        if (variant === "different-bytes") expect(current.reviewedRescan?.readyAt).toBeUndefined();
-        if (variant === "disabled") expect(fetcher).not.toHaveBeenCalled();
+        expect(current.reviewedRescan).toMatchObject({ attempts: 1, failure: "artifact-changed" });
+        expect(current.reviewedRescan?.readyAt).toBeUndefined();
       }
     },
   );

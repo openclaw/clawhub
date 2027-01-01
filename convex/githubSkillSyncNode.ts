@@ -10,7 +10,10 @@ import {
 } from "./githubSkillSync";
 import { getGitHubSyncErrorMessage as getErrorMessage } from "./lib/githubSkillSync";
 import { Events, logErrorEvent } from "./lib/observabilityEvents";
-import { REVIEWED_RESCAN_ARTIFACT_CHANGED } from "./lib/skillsShMirrorReviewedRescan";
+import {
+  REVIEWED_RESCAN_ALREADY_STARTED,
+  REVIEWED_RESCAN_ARTIFACT_CHANGED,
+} from "./lib/skillsShMirrorReviewedRescan";
 
 export const syncGitHubSkillSourcesInternal = internalAction({
   args: {
@@ -48,7 +51,10 @@ export const admitSkillsShMirrorScanInternal = internalAction({
     try {
       return await admitSkillsShMirrorScanHandler(ctx, args);
     } catch (error) {
-      if (args.reviewedRescan) {
+      if (
+        args.reviewedRescan &&
+        !(error instanceof ConvexError && error.data === REVIEWED_RESCAN_ALREADY_STARTED)
+      ) {
         await ctx.runMutation(internal.skillsShMirror.recordReviewedRescanFailureInternal, {
           externalId: args.externalId,
           ...args.reviewedRescan,

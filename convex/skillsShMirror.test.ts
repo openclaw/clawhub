@@ -2370,6 +2370,36 @@ describe("skills.sh mirror version cooldown", () => {
     expect(fresh.scan).toBeUndefined();
     await sync(t, SECOND_SYNC + 120_000, replacement);
     expect((await stored(t)).digest?.reviewedRescan).toEqual(fresh.reviewedRescan);
+    vi.setSystemTime(SECOND_SYNC + 180_000);
+    const quarantine = await startRun(t, "transient-identity-quarantine", 1);
+    await processBatch(t, {
+      runId: quarantine.runId,
+      rows: [
+        {
+          quarantined: true,
+          externalId: replacement.externalId,
+          upstreamSourceType: "github",
+          reason: "identity-page-fetch-failed",
+        },
+      ],
+    });
+    await t.mutation(internal.skillsShMirror.reconcileBatchInternal, {
+      runId: quarantine.runId,
+      limit: 100,
+    });
+    const stale = (await stored(t)).digest!;
+    expect(stale.sourceFreshnessStatus).toBe("stale");
+    expect(stale.reviewedRescan).toEqual(fresh.reviewedRescan);
+    // The post-activation scheduler removes the readiness timestamp while the row is stale.
+    await t.run((ctx) =>
+      ctx.db.patch(stale._id, {
+        reviewedRescan: { ...stale.reviewedRescan!, readyAt: undefined },
+      }),
+    );
+    await sync(t, SECOND_SYNC + 240_000, replacement);
+    const restored = (await stored(t)).digest!.reviewedRescan!;
+    expect(restored).toEqual({ ...fresh.reviewedRescan, readyAt: expect.any(Number) });
+    expect(Math.abs(restored.readyAt! - (SECOND_SYNC + 240_000))).toBeLessThan(1_000);
     await sync(t, THIRD_SYNC, { ...replacement, githubTreeSha: "4".repeat(40) });
     const changed = (await stored(t)).digest!;
     expect(changed.reviewedRescan).toBeUndefined();

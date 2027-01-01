@@ -34,6 +34,7 @@ import {
   assertScheduledReviewedRescan,
   MAX_REVIEWED_RESCAN_ATTEMPTS,
   planReviewedRescan,
+  REVIEWED_RESCAN_ALREADY_STARTED,
   reviewedFolderMatches,
 } from "./lib/skillsShMirrorReviewedRescan";
 import {
@@ -1456,10 +1457,19 @@ export const scheduleReviewedRescansInternal = internalMutation({
     const actorUserId = control?.reviewedRescanActorUserId;
     if (!actorUserId) return { enabled: false, scheduled: 0, reused: false };
     const actor = await ctx.db.get("users", actorUserId);
-    if (!actor || actor.deletedAt !== undefined || actor.deactivatedAt !== undefined) {
-      throw new ConvexError("Active admin actor is required");
+    if (
+      !actor ||
+      actor.deletedAt !== undefined ||
+      actor.deactivatedAt !== undefined ||
+      actor.role !== "admin"
+    ) {
+      return {
+        enabled: false,
+        scheduled: 0,
+        reused: false,
+        skipped: "sponsor-unavailable" as const,
+      };
     }
-    assertAdmin(actor);
     if (
       control.enabled ||
       !control.paused ||
@@ -1490,6 +1500,19 @@ export const scheduleReviewedRescansInternal = internalMutation({
       const review = digest.reviewedRescan;
       if (!review) continue;
       if (
+        digest.sourceFreshnessStatus === "stale" &&
+        digest.staleQuarantineReason &&
+        PRESERVE_EXISTING_QUARANTINE_REASONS.has(digest.staleQuarantineReason) &&
+        review.commit === digest.githubCommit &&
+        reviewedFolderMatches({ ...digest, sourceFreshnessStatus: "observed-only" }, review)
+      ) {
+        // Keep the evidence dormant until a later fresh observation verifies the same pin.
+        await ctx.db.patch("skillsShMirrorDigests", digest._id, {
+          reviewedRescan: { ...review, readyAt: undefined },
+        });
+        continue;
+      }
+      if (
         review.commit !== digest.githubCommit ||
         !reviewedFolderMatches(digest, review) ||
         (isCurrentSkillsShMirrorScan(digest) && digest.scan?.jobId)
@@ -1500,10 +1523,10 @@ export const scheduleReviewedRescansInternal = internalMutation({
       await ctx.db.patch("skillsShMirrorDigests", digest._id, {
         reviewedRescan: {
           ...review,
-          attempts: review.attempts + 1,
           readyAt: undefined,
           scheduledRunId: run._id,
           scheduledAt: now,
+          admissionStartedAt: undefined,
           failure: undefined,
         },
       });
@@ -1536,7 +1559,7 @@ export const scheduleReviewedRescansInternal = internalMutation({
   },
 });
 
-export const getReviewedRescanTargetInternal = internalQuery({
+export const beginReviewedRescanInternal = internalMutation({
   args: {
     externalId: v.string(),
     actorUserId: v.id("users"),
@@ -1549,8 +1572,31 @@ export const getReviewedRescanTargetInternal = internalQuery({
       .withIndex("by_external_id", (q) => q.eq("externalId", args.externalId))
       .unique();
     if (!digest) throw new ConvexError("skills.sh reviewed rescan target is missing");
-    await assertScheduledReviewedRescan(ctx, digest, args.actorUserId, args.runId, args.commit);
-    return digest;
+    const actor = await ctx.db.get("users", args.actorUserId);
+    if (!actor || actor.deletedAt !== undefined || actor.deactivatedAt !== undefined) {
+      throw new ConvexError("Active admin actor is required");
+    }
+    assertAdmin(actor);
+    const review = await assertScheduledReviewedRescan(
+      ctx,
+      digest,
+      args.actorUserId,
+      args.runId,
+      args.commit,
+    );
+    if (review.admissionStartedAt !== undefined) {
+      throw new ConvexError(REVIEWED_RESCAN_ALREADY_STARTED);
+    }
+    if (review.attempts >= MAX_REVIEWED_RESCAN_ATTEMPTS) {
+      throw new ConvexError("skills.sh reviewed rescan attempts exhausted");
+    }
+    const reviewedRescan = {
+      ...review,
+      attempts: review.attempts + 1,
+      admissionStartedAt: Date.now(),
+    };
+    await ctx.db.patch("skillsShMirrorDigests", digest._id, { reviewedRescan });
+    return { actor, digest: { ...digest, reviewedRescan } };
   },
 });
 
@@ -1575,8 +1621,13 @@ export const recordReviewedRescanFailureInternal = internalMutation({
         ...review,
         scheduledRunId: undefined,
         scheduledAt: undefined,
+        admissionStartedAt: undefined,
         readyAt: retry ? Date.now() : undefined,
-        failure: args.artifactChanged ? "artifact-changed" : "admission-failed",
+        failure: args.artifactChanged
+          ? "artifact-changed"
+          : review.admissionStartedAt !== undefined
+            ? "admission-failed"
+            : undefined,
       },
     });
   },

@@ -227,7 +227,6 @@ import type * as lib_publisherAbuseScoring from "../lib/publisherAbuseScoring.js
 import type * as lib_publisherCatalogDisplay from "../lib/publisherCatalogDisplay.js";
 import type * as lib_publisherDailyInventory from "../lib/publisherDailyInventory.js";
 import type * as lib_publisherPluginRoutes from "../lib/publisherPluginRoutes.js";
-import type * as lib_publisherReportScope from "../lib/publisherReportScope.js";
 import type * as lib_publisherStats from "../lib/publisherStats.js";
 import type * as lib_publishers from "../lib/publishers.js";
 import type * as lib_rankingMetricsImportLock from "../lib/rankingMetricsImportLock.js";
@@ -654,7 +653,6 @@ declare const fullApi: ApiFromModules<{
   "lib/publisherCatalogDisplay": typeof lib_publisherCatalogDisplay;
   "lib/publisherDailyInventory": typeof lib_publisherDailyInventory;
   "lib/publisherPluginRoutes": typeof lib_publisherPluginRoutes;
-  "lib/publisherReportScope": typeof lib_publisherReportScope;
   "lib/publisherStats": typeof lib_publisherStats;
   "lib/publishers": typeof lib_publishers;
   "lib/rankingMetricsImportLock": typeof lib_rankingMetricsImportLock;

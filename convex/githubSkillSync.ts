@@ -2484,18 +2484,25 @@ export async function admitSkillsShMirrorScanHandler(
   if (args.reviewedRescan && (!args.background || args.force)) {
     throw new ConvexError("Reviewed rescans require ordinary background admission");
   }
-  const [actor, digest] = (await Promise.all([
-    ctx.runQuery(internal.users.getByIdInternal, { userId: args.actorUserId }),
-    args.reviewedRescan
-      ? ctx.runQuery(internal.skillsShMirror.getReviewedRescanTargetInternal, {
-          externalId: args.externalId,
-          actorUserId: args.actorUserId,
-          ...args.reviewedRescan,
-        })
-      : ctx.runQuery(internal.skillsShMirror.getByExternalIdInternal, {
-          externalId: args.externalId,
-        }),
-  ])) as [Doc<"users"> | null, Doc<"skillsShMirrorDigests"> | null];
+  let actor: Doc<"users"> | null;
+  let digest: Doc<"skillsShMirrorDigests"> | null;
+  if (args.reviewedRescan) {
+    ({ actor, digest } = await ctx.runMutation(
+      internal.skillsShMirror.beginReviewedRescanInternal,
+      {
+        externalId: args.externalId,
+        actorUserId: args.actorUserId,
+        ...args.reviewedRescan,
+      },
+    ));
+  } else {
+    [actor, digest] = await Promise.all([
+      ctx.runQuery(internal.users.getByIdInternal, { userId: args.actorUserId }),
+      ctx.runQuery(internal.skillsShMirror.getByExternalIdInternal, {
+        externalId: args.externalId,
+      }),
+    ]);
+  }
   if (!actor || actor.deletedAt || actor.deactivatedAt) throw new ConvexError("Unauthorized");
   assertAdmin(actor);
   const target = digest && getSkillsShMirrorScanTarget(digest);

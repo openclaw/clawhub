@@ -216,10 +216,13 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
   The active admin who enabled the step sponsors these ordinary backfill jobs.
   The scanner rechecks the control, sponsor, current pin, full installed-folder
   hash and Markdown hash before admission. Hash disagreement requires operator
-  review. A failed admission can retry on a later refresh, up to three attempts
-  per commit. Completed or adverse scanner outcomes follow the existing worker
-  rules. The workflow reports the separate scheduling count and keeps the
-  broad catalog scan controls disabled.
+  review. The three-attempt budget per commit starts with actual admission.
+  A callback deferred before admission keeps its budget. A temporary identity
+  lookup failure keeps prior evidence dormant until a fresh matching observation.
+  Completed or adverse scanner outcomes follow the existing worker rules. The
+  workflow reports a separate scheduling result, including sponsor loss or an
+  unconfirmed request. These conditions preserve the verified publication and
+  leave the broad catalog scan controls disabled.
 - The worker authenticates with its existing token and lease. Completion checks
   linked request, job, digest, newest scan, and source identity in a single
   mutation. A missing, incomplete, failed, suspicious, malicious, canceled, or

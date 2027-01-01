@@ -3471,6 +3471,7 @@ const skillsShMirrorDigests = defineTable({
       readyAt: v.optional(v.number()),
       scheduledRunId: v.optional(v.id("skillsShMirrorRuns")),
       scheduledAt: v.optional(v.number()),
+      admissionStartedAt: v.optional(v.number()),
       failure: v.optional(v.union(v.literal("artifact-changed"), v.literal("admission-failed"))),
     }),
   ),

@@ -770,14 +770,22 @@ export async function runSkillsShSync(options: {
     await call({ operation: "configure", enabled: false, reason: `${options.reason} complete` });
     const after = await call({ operation: "status" });
     if (importOnly) assertImportOnlyState(after, true);
-    const reviewedRescans =
-      !importOnly && optionalRecord(after.invariants)?.reviewedRescansEnabled === true
-        ? await call({
+    let reviewedRescans: Record<string, unknown> | null = null;
+    if (!importOnly && optionalRecord(after.invariants)?.reviewedRescansEnabled === true) {
+      try {
+        reviewedRescans = receiptFields(
+          await call({
             operation: "schedule-reviewed-rescans",
             leaderboardRunId: requiredString((leaderboard as MirrorRun).runId, "leaderboard.runId"),
             trendingRunId: requiredString((trending as MirrorRun).runId, "trending.runId"),
-          })
-        : null;
+          }),
+          ["enabled", "scheduled", "reused", "skipped"],
+        );
+      } catch {
+        // Publication and ingestion shutdown are durable even if the scheduling outcome is unknown.
+        reviewedRescans = { enabled: true, scheduled: null, error: "scheduling-unconfirmed" };
+      }
+    }
     return {
       ok: true as const,
       publicationMode,
@@ -797,9 +805,7 @@ export async function runSkillsShSync(options: {
       leaderboard: publicRunReceipt(leaderboard),
       trending: publicRunReceipt(trending),
       trendingMeasurementRetries,
-      ...(reviewedRescans
-        ? { reviewedRescans: receiptFields(reviewedRescans, ["enabled", "scheduled", "reused"]) }
-        : {}),
+      ...(reviewedRescans ? { reviewedRescans } : {}),
       activation: publicActivationReceipt(activation),
       after: publicStatusReceipt(after),
       scansPlanned: 0 as const,
@@ -851,6 +857,10 @@ if (import.meta.main) {
       throw new Error("Invalid CLAWHUB_SKILLS_SH_SYNC_PUBLICATION_MODE");
     }
     proof = await runSkillsShSync({ targetUrl, authorization, reason, publicationMode });
+    const rescans = optionalRecord(proof.reviewedRescans);
+    if (rescans?.skipped || rescans?.error) {
+      console.warn("::warning::Catalog publication completed with deferred reviewed rescans.");
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     proof = {
