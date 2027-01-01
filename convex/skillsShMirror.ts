@@ -738,8 +738,6 @@ function heldMirrorDigestPatch(
 ) {
   const digest = {
     securityHold: observedSecurityHold(existing, row),
-    // The fresh source differs from the retained version. Its folder needs a new review.
-    reviewedRescan: undefined,
     githubPublicationLookup: row.githubPublicationLookup,
     upstreamSourceType: row.upstreamSourceType,
     upstreamInstalls: row.upstreamInstalls,
@@ -753,13 +751,17 @@ function heldMirrorDigestPatch(
     updatedAt: now,
     ...cooldown,
   };
-  return {
+  const patch = {
     ...digest,
     ...skillsShMirrorFreshObservationFlags({
       ...existing,
       ...digest,
       active: true,
     }),
+  };
+  return {
+    ...patch,
+    reviewedRescan: planReviewedRescan(existing, { ...existing, ...patch }, now, row),
   };
 }
 

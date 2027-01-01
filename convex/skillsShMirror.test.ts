@@ -2451,6 +2451,85 @@ describe("skills.sh mirror version cooldown", () => {
     });
   });
 
+  it.each(["public", "waiting", "unpinned", "partial", "changed", "held"] as const)(
+    "retains a dormant receipt through an incomplete GitHub locator (%s)",
+    async (variant) => {
+      startClock();
+      useProductionEnvironment();
+      const t = convexTest(schema, modules);
+      await configureProduction(t);
+      const version = { ...exactGithubRow, githubTreeSha: "3".repeat(40) };
+      await sync(t, FIRST_SYNC, version);
+      await sync(t, SECOND_SYNC, version);
+      await recordCleanScan(t);
+      const previous = (await stored(t)).digest!;
+      const replacement = { ...version, githubCommit: "d".repeat(40) };
+      if (variant === "waiting") await sync(t, SECOND_SYNC + 30_000, replacement);
+      const unresolved =
+        variant === "partial"
+          ? { ...githubRow, githubPath: version.githubPath, githubCommit: replacement.githubCommit }
+          : githubRow;
+      await sync(t, SECOND_SYNC + 60_000, unresolved);
+      await sync(t, SECOND_SYNC + 120_000, unresolved);
+      let dormant = (await stored(t)).digest!;
+      expect(dormant.reviewedRescan).toMatchObject({
+        previousCommit: previous.githubCommit,
+        previousRequestId: previous.scan!.requestId,
+        previousJobId: previous.scan!.jobId,
+      });
+      expect(dormant.reviewedRescan?.readyAt).toBeUndefined();
+      expect(dormant.publicVisible).toBe(variant !== "waiting");
+      if (variant === "unpinned") {
+        await sync(t, THIRD_SYNC + 120_000, unresolved);
+        await sync(t, THIRD_SYNC + 180_000, unresolved);
+        dormant = (await stored(t)).digest!;
+        expect(dormant.githubCommit).toBeUndefined();
+        expect(dormant.reviewedRescan?.previousRequestId).toBe(previous.scan!.requestId);
+        expect(dormant.reviewedRescan?.readyAt).toBeUndefined();
+        expect(dormant.publicVisible).toBe(false);
+      }
+      const recovered =
+        variant === "changed"
+          ? { ...replacement, githubTreeSha: "4".repeat(40) }
+          : variant === "held"
+            ? {
+                ...replacement,
+                canonicalRepoUrl: "https://github.com/buruviqis88/agent-skills-kit",
+              }
+            : replacement;
+      await sync(
+        t,
+        variant === "unpinned" ? THIRD_SYNC + 240_000 : SECOND_SYNC + 180_000,
+        recovered,
+      );
+      if (variant === "unpinned") {
+        const waiting = (await stored(t)).digest!;
+        expect(waiting.reviewedRescan?.previousRequestId).toBe(previous.scan!.requestId);
+        expect(waiting.reviewedRescan?.readyAt).toBeUndefined();
+        await sync(t, THIRD_SYNC + WEEK_MS + 300_000, recovered);
+      }
+      const current = (await stored(t)).digest!;
+      if (variant === "changed" || variant === "held") {
+        expect(current.reviewedRescan).toBeUndefined();
+        expect(current.publicVisible).toBe(variant === "changed");
+      } else {
+        expect(current).toMatchObject({
+          githubCommit: replacement.githubCommit,
+          publicVisible: false,
+          installable: false,
+          reviewedRescan: {
+            commit: replacement.githubCommit,
+            previousRequestId: previous.scan!.requestId,
+            previousJobId: previous.scan!.jobId,
+            readyAt: expect.any(Number),
+          },
+        });
+        expect(current.scan).toBeUndefined();
+      }
+      expect(await t.run((ctx) => ctx.db.query("securityScanJobs").collect())).toEqual([]);
+    },
+  );
+
   it("keeps the native reference path when the same source loses its GitHub locator", async () => {
     startClock();
     useProductionEnvironment();

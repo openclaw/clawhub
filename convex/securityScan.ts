@@ -65,6 +65,7 @@ import {
 } from "./lib/skillsShMirrorPublic";
 import {
   assertScheduledReviewedRescan,
+  hasUnresolvedReviewedLocator,
   pendingReviewedRescan,
   REVIEWED_RESCAN_ARTIFACT_CHANGED,
 } from "./lib/skillsShMirrorReviewedRescan";
@@ -2654,11 +2655,13 @@ export const completeMirrorSkillScanJobInternal = internalMutation({
     }
     const now = Date.now();
     const digest = await ctx.db.get(request.skillsShMirrorDigestId);
-    // A temporary identity lookup failure hides the row but leaves the reviewed immutable pin intact.
+    // A temporary lookup gap can leave the reviewed immutable pin intact.
     const staleReview =
-      digest?.sourceFreshnessStatus === "stale" &&
-      digest.staleQuarantineReason === "identity-page-fetch-failed" &&
-      digest.scan
+      digest?.scan &&
+      ((digest.sourceFreshnessStatus === "stale" &&
+        digest.staleQuarantineReason === "identity-page-fetch-failed") ||
+        (digest.sourceFreshnessStatus === "observed-only" &&
+          (hasUnresolvedReviewedLocator(digest) || !digest.githubTreeSha)))
         ? pendingReviewedRescan({ ...digest, sourceFreshnessStatus: "observed-only" }, digest.scan)
         : undefined;
     const current = Boolean(

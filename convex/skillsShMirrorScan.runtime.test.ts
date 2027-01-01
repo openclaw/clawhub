@@ -814,6 +814,7 @@ describe("skills.sh mirror scan admission", () => {
     "stale",
     "superseded-pending",
     "stale-pending-clean",
+    "locator-stale-pending-clean",
     "stale-pending-adverse",
     "drift-pending",
     "adverse",
@@ -931,6 +932,7 @@ describe("skills.sh mirror scan admission", () => {
             lastObservedRunId: leaderboardRunId,
             sourceFreshnessStatus: "observed-only" as const,
             staleQuarantineReason: undefined,
+            pendingContentHash: undefined,
             ...(nextCommit && nextCommit !== digest.githubCommit
               ? {
                   githubCommit: nextCommit,
@@ -944,6 +946,7 @@ describe("skills.sh mirror scan admission", () => {
             lastObservedRunId: leaderboardRunId,
             sourceFreshnessStatus: fresh.sourceFreshnessStatus,
             staleQuarantineReason: undefined,
+            pendingContentHash: undefined,
             githubCommit: fresh.githubCommit,
             scan: fresh.scan,
             ...skillsShMirrorFreshObservationFlags(fresh),
@@ -1220,6 +1223,7 @@ describe("skills.sh mirror scan admission", () => {
           });
         } else if (
           variant === "stale-pending-clean" ||
+          variant === "locator-stale-pending-clean" ||
           variant === "stale-pending-adverse" ||
           variant === "drift-pending"
         ) {
@@ -1228,6 +1232,8 @@ describe("skills.sh mirror scan admission", () => {
               sourceFreshnessStatus: "stale",
               staleQuarantineReason:
                 variant === "drift-pending" ? "same-run-drift" : "identity-page-fetch-failed",
+              pendingContentHash:
+                variant === "locator-stale-pending-clean" ? before.sourceContentHash : undefined,
               publicVisible: false,
               installable: false,
             }),
@@ -1238,7 +1244,7 @@ describe("skills.sh mirror scan admission", () => {
           expect(await f.getDetail()).toBeNull();
           const completed = await f.t.run((ctx) => ctx.db.get(current.scan!.requestId));
           expect(completed?.writtenBack).toBe(variant !== "drift-pending");
-          if (variant === "stale-pending-clean") {
+          if (variant === "stale-pending-clean" || variant === "locator-stale-pending-clean") {
             expect(stale.scan?.status).toBe("clean");
             expect(stale.reviewedRescan?.previousRequestId).toBe(original.requestId);
             await nextRefresh();

@@ -224,8 +224,12 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
   hash and Markdown hash before admission. Hash disagreement requires operator
   review. The three-attempt budget per commit starts with actual admission.
   A callback deferred before admission keeps its budget. A temporary identity
-  lookup failure captures any previously public receipt before hiding the row and
-  keeps the evidence dormant until a fresh matching observation. While a replacement
+  page or GitHub locator failure captures any previously public receipt and
+  keeps the evidence dormant until a fresh matching observation. An incomplete
+  locator can retain the existing published pin under the normal cooldown, or
+  leave the listing hidden when its pin is unavailable. The receipt survives
+  repeated incomplete observations and never authorizes a scan on its own.
+  A confirmed different folder or upstream hash clears it. While a replacement
   scan is pending, the prior clean receipt stays dormant and can follow another
   freshly observed commit with the same verified folder. Each replacement needs its
   own scan. A current terminal verdict clears the prior receipt, including adverse
