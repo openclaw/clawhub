@@ -45,9 +45,37 @@ including #5010 (SkillSpector 2.13.7 `complete_with_caveats`).
   semantic-analyzer accounting; until it exists, a pin bump needs a manual trial
   on real uploads in the Test environment before merge.
 
+## MCP request-policy binding
+
+The active binding selects source `d6a040c4002fc479155428bd96fa1eaa923d4759`
+([ClawScan #248](https://github.com/openclaw/clawscan/pull/248)), source tree
+`90e6cdbc46d833aad42b70f87d0645b039d2dd5f`, runtime tree
+`8a9db939c8edec0d08af196c13a79028ed730291`.
+Immutable image: `ghcr.io/openclaw/clawscan-runtime@sha256:7e8fdb53f18a07fc02470b263485562315365d0e8b7dbebb6d0c485d41515b34`.
+
+MCP now sends the trimmed, nonempty `REASONING_EFFORT` already configured by the
+profile and worker on every model request. Unset and empty values leave the wire
+field absent. The previous response-budget, pre-scan and static-step fixes below
+remain intact. No model, deadline, tool, sandbox, moderation, publisher authority
+or verdict rule changes.
+
+The preceding binding was adopted by five eligible recovery uploads, but all five
+still timed out in the native model audit without a security verdict. A small
+benign canary had passed; that was mechanical proof, not evidence those larger
+uploads could finish. Further production retries require this repaired source and
+a representative real public-upload trial in Test, followed by an observed
+production completion before retrying the remaining eligible uploads.
+
+Both native architectures and [image publication](https://github.com/openclaw/clawscan/actions/runs/53099426529)
+passed, and independent registry readback verified the index, platform manifests,
+configs, and source revision. The [source-change PR](https://github.com/openclaw/clawscan/pull/248)
+links the adoption pull requests, which record exact Test deployment, live
+real-upload proof, execution differences, and subsequent recovery outcomes.
+Image publication alone does not prove affected uploads are recovered.
+
 ## Plugin audit reliability binding
 
-This binding selects source `2488a990530674aa5253aa71dab98c847020d45c`
+The preceding binding selected source `2488a990530674aa5253aa71dab98c847020d45c`
 ([ClawScan #247](https://github.com/openclaw/clawscan/pull/247)), source tree
 `650a3ea9ac6852b3a8affc3713fc5198c3e6cfac`, runtime tree
 `227cb44021829958a59c8c178ea554bae16453c4`.

@@ -32,7 +32,7 @@ describe("staging worker relays", () => {
       }
       expect(worker.environment).toBe(
         workflowName === "prepublication-publish-checks"
-          ? "${{ github.ref == 'refs/heads/staging' && 'Staging' || (github.ref == 'refs/heads/main' && inputs['target-environment'] == 'test' && 'Test' || 'Production') }}"
+          ? "${{ github.ref == 'refs/heads/staging' && 'Staging' || ((github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next') && inputs['target-environment'] == 'test' && 'Test' || 'Production') }}"
           : "${{ (inputs.environment == 'Test' || github.event.client_payload.environment == 'test') && 'Test' || 'Production' }}",
       );
       const guard = worker.steps.findIndex(

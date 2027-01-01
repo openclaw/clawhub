@@ -136,7 +136,7 @@ jobs:
     steps:
       - name: Reject mismatched branch and target
         run: |
-          echo "::error::Test recovery must run from main so the worker code matches the Test deployment"
+          echo "::error::Test recovery requires main or the protected deployed next revision"
           exit 1
 
   prepublication-publish-checks:
@@ -150,19 +150,21 @@ jobs:
        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/staging' &&
         inputs['target-environment'] != 'test') ||
        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-        inputs['target-environment'] == 'test'))
+        inputs['target-environment'] == 'test') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/next' && github.ref_protected == true &&
+        inputs['target-environment'] == 'test' && inputs['attempt-id'] != ''))
     name: Pre-publication publish checks shard ${{ matrix.shard }}
     runs-on: ${{ inputs.runner || 'ubuntu-22.04' }}
     timeout-minutes: 100
-    environment: ${{ github.ref == 'refs/heads/staging' && 'Staging' || (github.ref == 'refs/heads/main' && inputs['target-environment'] == 'test' && 'Test' || 'Production') }}
+    environment: ${{ github.ref == 'refs/heads/staging' && 'Staging' || ((github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next') && inputs['target-environment'] == 'test' && 'Test' || 'Production') }}
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
         shard: ${{ fromJSON((github.event_name == 'repository_dispatch' || (github.event_name == 'workflow_dispatch' && inputs['attempt-id'] != '')) && '[0]' || '[0,1]') }}
     env:
-      CONVEX_URL: ${{ github.ref == 'refs/heads/staging' && 'https://cheery-civet-733.convex.cloud' || (github.ref == 'refs/heads/main' && inputs['target-environment'] == 'test' && 'https://academic-chihuahua-392.convex.cloud' || vars.CONVEX_URL || vars.VITE_CONVEX_URL || 'https://wry-manatee-359.convex.cloud') }}
-      PREPUBLICATION_WORKER_ENVIRONMENT: ${{ github.ref == 'refs/heads/staging' && 'staging' || (github.ref == 'refs/heads/main' && inputs['target-environment'] == 'test' && 'test' || 'production') }}
+      CONVEX_URL: ${{ github.ref == 'refs/heads/staging' && 'https://cheery-civet-733.convex.cloud' || ((github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next') && inputs['target-environment'] == 'test' && 'https://academic-chihuahua-392.convex.cloud' || vars.CONVEX_URL || vars.VITE_CONVEX_URL || 'https://wry-manatee-359.convex.cloud') }}
+      PREPUBLICATION_WORKER_ENVIRONMENT: ${{ github.ref == 'refs/heads/staging' && 'staging' || ((github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next') && inputs['target-environment'] == 'test' && 'test' || 'production') }}
       PREPUBLICATION_CHECK_LIMIT: ${{ github.event.client_payload.batch_limit || inputs['batch-limit'] || '2' }}
       PREPUBLICATION_CHECK_MAX_JOBS: ${{ github.event.client_payload.max_jobs || inputs['max-jobs'] || '' }}
       PREPUBLICATION_CHECK_MAX_RUNTIME_MINUTES: ${{ github.event.client_payload.max_runtime_minutes || inputs['max-runtime-minutes'] || '15' }}
@@ -198,16 +200,24 @@ jobs:
         run: bun scripts/security/check-staging-worker-target.ts
 
       - name: Verify permanent Test worker target
-        if: github.ref == 'refs/heads/main' && inputs['target-environment'] == 'test'
+        if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next') && inputs['target-environment'] == 'test'
         env:
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
         run: |
           set -euo pipefail
           if [[ "$CONVEX_URL" != "https://academic-chihuahua-392.convex.cloud" ||
-                "$GITHUB_REF" != "refs/heads/main" ||
+                ("$GITHUB_REF" != "refs/heads/main" && "$GITHUB_REF" != "refs/heads/next") ||
                 "$CONVEX_DEPLOY_KEY" != prod:academic-chihuahua-392\|* ]]; then
-            echo "::error::Test prepublication workers must use academic-chihuahua-392 from main"
+            echo "::error::Test prepublication workers must use academic-chihuahua-392 from an approved ref"
             exit 1
+          fi
+          if [[ "$GITHUB_REF" == "refs/heads/next" ]]; then
+            build_json="$(bunx convex run --no-push appMeta:getDeploymentInfo --prod)"
+            build_sha="$(jq -r '.appBuildSha // empty' <<< "$build_json")"
+            if [[ "$GITHUB_REF_PROTECTED" != "true" || "$build_sha" != "$GITHUB_SHA" ]]; then
+              echo "::error::Pre-merge Test worker requires the protected deployed next revision"
+              exit 1
+            fi
           fi
           test_environment="$(bunx convex env get CLAWHUB_ENV --prod)"
           if [[ "$test_environment" != "test" ]]; then
@@ -249,7 +259,7 @@ jobs:
 
       - name: Run Test pre-publication publish worker
         timeout-minutes: 75
-        if: github.ref == 'refs/heads/main' && inputs['target-environment'] == 'test'
+        if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next') && inputs['target-environment'] == 'test'
         env:
           CODEX_API_KEY: ${{ secrets.CODEX_API_KEY || secrets.OPENAI_API_KEY }}
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
@@ -274,7 +284,7 @@ jobs:
 
       - name: Run pre-publication publish worker
         timeout-minutes: 75
-        if: github.ref != 'refs/heads/main' || inputs['target-environment'] != 'test'
+        if: (github.ref != 'refs/heads/main' && github.ref != 'refs/heads/next') || inputs['target-environment'] != 'test'
         env:
           CODEX_API_KEY: ${{ secrets.CODEX_API_KEY || secrets.OPENAI_API_KEY }}
           DEFAULT_BASE_URL: https://api.openai.com/v1
