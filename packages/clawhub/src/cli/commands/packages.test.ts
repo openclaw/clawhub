@@ -2975,6 +2975,34 @@ describe("package commands", () => {
     }
   });
 
+  it.each(["руководство.md", "café.md", "使い方.md", `${"a".repeat(110)}.md`])(
+    "packs a plugin folder that contains docs/%s",
+    async (fileName) => {
+      const workdir = await makeTmpWorkdir();
+      try {
+        const folder = join(workdir, "demo-plugin");
+        await mkdir(join(folder, "dist"), { recursive: true });
+        await mkdir(join(folder, "docs"), { recursive: true });
+        await writeCodePluginMetadata(
+          folder,
+          { name: "demo-plugin", displayName: "Demo Plugin", version: "1.0.0" },
+          { id: "demo.plugin" },
+        );
+        await writeFile(join(folder, "dist", "index.js"), "export const demo = true;\n", "utf8");
+        await writeFile(join(folder, "docs", fileName), "guide", "utf8");
+
+        await cmdPackPackage(makeOpts(workdir), "demo-plugin", { packDestination: "packs" });
+
+        const packPath = join(workdir, "packs", "demo-plugin-1.0.0.tgz");
+        const parsed = parseClawPack(new Uint8Array(await readFile(packPath)));
+        const entry = parsed.entries.find(({ path }) => path === `docs/${fileName}`);
+        expect(new TextDecoder().decode(entry?.bytes)).toBe("guide");
+      } finally {
+        await rm(workdir, { recursive: true, force: true });
+      }
+    },
+  );
+
   it.each(["ENOENT", "EACCES"])("preserves thrown npm packing errors (%s)", async (code) => {
     const workdir = await makeTmpWorkdir();
     try {
