@@ -6,9 +6,9 @@ import { qualifiedNativeCommand, assertQualifiedNativeArtifact } from "./clawsca
 // The matching host binary selects the built-in profile; scanner tools run
 // inside this source-bound immutable image.
 // No mutable image tag or host MCP fallback.
-export const QUALIFIED_PLUGIN_SOURCE = "8c2b0e04775af02045cb4838894adcfdc198e336";
+export const QUALIFIED_PLUGIN_SOURCE = "8417c29eac96b7a57807841c9bc5265b54a1da30";
 export const QUALIFIED_PLUGIN_IMAGE =
-  "ghcr.io/openclaw/clawscan-runtime@sha256:39b757fa2b6272e2522f1ac0a6c9ae8f43dcaf720df329c5fa011bb68a06e1f8";
+  "ghcr.io/openclaw/clawscan-runtime@sha256:5346833d99a57818c73e5f49c35976d00feb6cb3f9636268965ea4bbd39f738c";
 
 // Capability discovery is followed by source/binary verification before execution.
 // The old pin has no override, so it keeps its existing scanner/target behavior.
