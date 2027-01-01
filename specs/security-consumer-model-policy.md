@@ -223,3 +223,16 @@ explicit Standard-tier configuration in both bundled Codex judges, explicit
 `service_tier: "default"` requests in both scanner adapters, and provider-aware
 scanner defaults. Fresh installation and real-provider
 acceptance must use that exact lock, not an earlier provisional binary.
+
+### MCP retry failure contract (2027-01-01)
+
+The source-bound runtime from ClawScan #249 keeps MCP's existing retry wrapper as
+the sole owner of provider attempts, with SDK automatic retries disabled.
+Request exhaustion or repeated empty output is an operational failure, not
+assistant evidence and not a completed security report. This closes the
+placeholder-success path while preserving transient recovery, configured
+reasoning, the model/tier, static audit limit and native deadline. Consumer
+completeness and independent judge checks are unchanged. Adoption is bound to
+source `8c2b0e04775af02045cb4838894adcfdc198e336` and immutable image
+`ghcr.io/openclaw/clawscan-runtime@sha256:39b757fa2b6272e2522f1ac0a6c9ae8f43dcaf720df329c5fa011bb68a06e1f8`; native qualification and live image readback precede Test and
+production recovery proof. No retry alone authorizes publication.
