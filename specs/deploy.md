@@ -76,12 +76,15 @@ Production deploy notes:
 - Deploy the optional skills.sh reviewed-rescan fields and ready-time index before the
   runtime starts writing them. This schema-only revision preserves the existing catalog
   behavior and provides the rollback backend after the new fields are populated. Keep the
-  fields and index in rollback builds. Before restoring the previous runtime, pause ingestion
-  and verify that activation has finished. Then disable the reviewed-rescan control and
-  let scheduled admission callbacks finish. Keep ingestion paused until already admitted
-  reviewed jobs settle. The existing worker can finish them on the rollback backend. Removing
-  the schema requires clearing and verifying the new fields across digests, controls, runs,
-  and scan requests first.
+  fields and index in rollback builds. Before restoring the previous runtime, disable new
+  scheduled and manual starts with `gh workflow disable skills-sh-sync.yml --repo openclaw/clawhub`.
+  Let any active refresh complete activation and its normal ingestion shutdown. Check that
+  no queued or running refresh remains, ingestion is paused, and the activation lock is clear.
+  Then disable the reviewed-rescan control and let scheduled admission callbacks finish.
+  Keep the workflow disabled and ingestion paused until already admitted reviewed jobs settle.
+  The existing worker can finish them on the rollback backend. After verifying the rollback
+  and the settled jobs, re-enable the sync workflow. Removing the schema requires clearing
+  and verifying the new fields across digests, controls, runs, and scan requests first.
 - GitHub Skill Sync is independent. If its mode is `test` or `production`, or an operator wants
   to pause skills.sh for maintenance, select `backend` and set
   `active_rollout_deploy_confirm=pause-and-restore-active-rollouts`. The workflow pauses active
