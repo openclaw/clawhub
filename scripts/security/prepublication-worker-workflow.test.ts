@@ -133,7 +133,7 @@ describe("pre-publication publish worker workflow", () => {
       options: ["production", "test"],
     });
     expect(job.environment).toBe(
-      "${{ github.ref == 'refs/heads/staging' && 'Staging' || (github.ref == 'refs/heads/main' && inputs['target-environment'] == 'test' && 'Test' || 'Production') }}",
+      "${{ github.ref == 'refs/heads/staging' && 'Staging' || ((github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next') && inputs['target-environment'] == 'test' && 'Test' || 'Production') }}",
     );
     expect(job["runs-on"]).toBe("${{ inputs.runner || 'ubuntu-22.04' }}");
     expect(job["timeout-minutes"]).toBe(100);
@@ -143,9 +143,9 @@ describe("pre-publication publish worker workflow", () => {
     expect(job.strategy?.["max-parallel"]).toBe(2);
     expect(job.env).toMatchObject({
       CONVEX_URL:
-        "${{ github.ref == 'refs/heads/staging' && 'https://cheery-civet-733.convex.cloud' || (github.ref == 'refs/heads/main' && inputs['target-environment'] == 'test' && 'https://academic-chihuahua-392.convex.cloud' || vars.CONVEX_URL || vars.VITE_CONVEX_URL || 'https://wry-manatee-359.convex.cloud') }}",
+        "${{ github.ref == 'refs/heads/staging' && 'https://cheery-civet-733.convex.cloud' || ((github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next') && inputs['target-environment'] == 'test' && 'https://academic-chihuahua-392.convex.cloud' || vars.CONVEX_URL || vars.VITE_CONVEX_URL || 'https://wry-manatee-359.convex.cloud') }}",
       PREPUBLICATION_WORKER_ENVIRONMENT:
-        "${{ github.ref == 'refs/heads/staging' && 'staging' || (github.ref == 'refs/heads/main' && inputs['target-environment'] == 'test' && 'test' || 'production') }}",
+        "${{ github.ref == 'refs/heads/staging' && 'staging' || ((github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next') && inputs['target-environment'] == 'test' && 'test' || 'production') }}",
       PREPUBLICATION_CLAWSCAN_TIMEOUT_MS:
         "${{ vars.PREPUBLICATION_CLAWSCAN_TIMEOUT_MS || '900000' }}",
       PREPUBLICATION_CLAWSCAN_SANDBOX: "off",
@@ -183,7 +183,7 @@ describe("pre-publication publish worker workflow", () => {
     );
     const runStep = steps.find((step) => step.name === "Run pre-publication publish worker");
     expect(testRunStep?.if).toBe(
-      "github.ref == 'refs/heads/main' && inputs['target-environment'] == 'test'",
+      "(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next') && inputs['target-environment'] == 'test'",
     );
     expect(testRunStep?.run).toContain("bun run publish:prepublication-worker");
     expect(testRunStep?.run).toContain("bunx convex env get SECURITY_SCAN_WORKER_TOKEN --prod");
@@ -204,7 +204,7 @@ describe("pre-publication publish worker workflow", () => {
     });
     expect(testRunStep?.env).not.toHaveProperty("SECURITY_SCAN_WORKER_TOKEN");
     expect(runStep?.if).toBe(
-      "github.ref != 'refs/heads/main' || inputs['target-environment'] != 'test'",
+      "(github.ref != 'refs/heads/main' && github.ref != 'refs/heads/next') || inputs['target-environment'] != 'test'",
     );
     expect(runStep?.run).toBe("bun run publish:prepublication-worker");
     expect(runStep?.run).not.toContain("--attempt-id");
@@ -279,5 +279,36 @@ describe("pre-publication publish worker workflow", () => {
       );
       expect(stepUsesSecret(step, "VT_API_KEY"), stepName).toBe(false);
     }
+  });
+});
+
+describe("pre-merge Test publication worker", () => {
+  it("admits protected next only for an explicit Test target and verifies its deployed head", async () => {
+    const workflow = parseYaml(
+      await readFile(".github/workflows/prepublication-publish-checks.yml", "utf8"),
+    ) as { jobs: Record<string, { if: string; environment: string; steps: WorkflowStep[] }> };
+    const job = workflow.jobs["prepublication-publish-checks"];
+    expect(job.if).toContain("github.ref == 'refs/heads/next' && github.ref_protected == true");
+    expect(job.if).toContain(
+      "inputs['target-environment'] == 'test' && inputs['attempt-id'] != ''",
+    );
+    expect(job.if).toContain("inputs['target-environment'] == 'test'");
+    const guard = job.steps.find((step) => step.name === "Verify permanent Test worker target");
+    expect(guard?.run).toContain('"$GITHUB_REF" != "refs/heads/next"');
+    expect(guard?.run).toContain('"$GITHUB_REF_PROTECTED" != "true"');
+    expect(guard?.run).toContain("appMeta:getDeploymentInfo");
+    expect(guard?.run).toContain('"$build_sha" != "$GITHUB_SHA"');
+    expect(job.environment).toContain("github.ref == 'refs/heads/next'");
+    const testStep = job.steps.find(
+      (step) => step.name === "Run Test pre-publication publish worker",
+    );
+    expect(testStep?.if).toContain("github.ref == 'refs/heads/next'");
+    expect(testStep?.env).not.toHaveProperty("SECURITY_SCAN_WORKER_TOKEN");
+    const productionStep = job.steps.find(
+      (step) => step.name === "Run pre-publication publish worker",
+    );
+    expect(productionStep?.if).toBe(
+      "(github.ref != 'refs/heads/main' && github.ref != 'refs/heads/next') || inputs['target-environment'] != 'test'",
+    );
   });
 });
