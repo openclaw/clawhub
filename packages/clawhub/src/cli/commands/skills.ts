@@ -728,7 +728,7 @@ export async function cmdUpdate(
         });
         const filesOnDisk = exists ? await listSkillFiles(target) : [];
         const localFingerprint =
-          filesOnDisk.length > 0 ? hashSkillFiles(filesOnDisk).fingerprint : null;
+          filesOnDisk.length > 0 ? hashSkillFiles(filesOnDisk).originFingerprint : null;
         const { resolution: latestInstall, state } = await resolveSkillsShCatalogInstall(
           registry,
           entryRef,
@@ -913,11 +913,13 @@ export async function cmdUpdate(
       }
 
       let localFingerprint: string | null = null;
+      let registryFingerprint: string | null = null;
       if (exists) {
         const filesOnDisk = await listSkillFiles(target);
         if (filesOnDisk.length > 0) {
           const hashed = hashSkillFiles(filesOnDisk);
-          localFingerprint = hashed.fingerprint;
+          localFingerprint = hashed.originFingerprint;
+          registryFingerprint = hashed.fingerprint;
         }
       }
 
@@ -1037,11 +1039,11 @@ export async function cmdUpdate(
           : null);
 
       let resolveResult: ResolveResult;
-      if (localFingerprint) {
+      if (registryFingerprint) {
         resolveResult = await resolveSkillVersion(
           registry,
           remoteSlug,
-          localFingerprint,
+          registryFingerprint,
           resolvedOwnerHandle,
           token,
         );
@@ -1793,7 +1795,7 @@ async function writeInstalledSkillOrigin(
   origin: Omit<Parameters<typeof writeSkillOrigin>[1], "fingerprint">,
 ) {
   const files = await listSkillFiles(target);
-  const fingerprint = files.length > 0 ? hashSkillFiles(files).fingerprint : undefined;
+  const fingerprint = files.length > 0 ? hashSkillFiles(files).originFingerprint : undefined;
   await writeSkillOrigin(target, { ...origin, fingerprint });
 }
 
