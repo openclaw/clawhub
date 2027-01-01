@@ -1,8 +1,32 @@
 # ClawScan consumer runtime
 
+## Plugin audit reliability binding
+
+The candidate source is `2488a990530674aa5253aa71dab98c847020d45c`
+([ClawScan #247](https://github.com/openclaw/clawscan/pull/247)), source tree
+`650a3ea9ac6852b3a8affc3713fc5198c3e6cfac`, runtime tree
+`227cb44021829958a59c8c178ea554bae16453c4`.
+Immutable image: `ghcr.io/openclaw/clawscan-runtime@sha256:0aa6b23bc2957677608a39e0b0620d8d2ac00bde22c365c81dbc536b6ae0b179`.
+
+The MCP plugin/Template scanner uses its existing 300-second response budget
+for HTTP reads, rejects a response completed after that budget, avoids
+backtracking across bundled tool definitions in the static pre-scan, and allows
+160 static audit steps instead of 80. Dynamic MCP sessions retain 80 steps.
+The outer 30-minute scanner deadline, confined read-only tools, incomplete-audit
+rejection, independent judge, moderation, and publisher authorization remain
+unchanged. This does not adopt ClawScan #236's package-size cutoff or coverage
+framework, and it does not rewrite historical reports or verdicts.
+
+Host SkillSpector and AIG transport patches are unchanged. Both native image
+builds and [runtime publication](https://github.com/openclaw/clawscan/actions/runs/53088627131)
+passed; independent registry readback verified the index digest, both platform
+manifests/configs, and exact source revision. Exact-source Test qualification
+and scoped audited recovery remain pending; image publication alone is not
+production qualification evidence.
+
 ## SkillSpector 2.13.7 binding
 
-The default host source for both workers is `d5c03ade5570e18d656be01a176f4fab595b3def` ([ClawScan #225](https://github.com/openclaw/clawscan/pull/225)), with source tree `ec9f95360c6de96d25fc2ea9745e4486e236d0a7` and runtime tree `b2a30606b8e045254a197690a453efaf676e2b1b`. Plugins and Templates use the matching immutable tools image `ghcr.io/openclaw/clawscan-runtime@sha256:72c4c360b8761d190a60d873528c9e72748cc5a32b907e8dd51d30e7ca37ab53`. The [native publication](https://github.com/openclaw/clawscan/actions/runs/46527933418/attempts/2) produced both platform proofs in the same attempt. These are producer checks, not a stored production scan.
+The previous default host source for both workers was `d5c03ade5570e18d656be01a176f4fab595b3def` ([ClawScan #225](https://github.com/openclaw/clawscan/pull/225)), with source tree `ec9f95360c6de96d25fc2ea9745e4486e236d0a7` and runtime tree `b2a30606b8e045254a197690a453efaf676e2b1b`. Plugins and Templates use the matching immutable tools image `ghcr.io/openclaw/clawscan-runtime@sha256:72c4c360b8761d190a60d873528c9e72748cc5a32b907e8dd51d30e7ca37ab53`. The [native publication](https://github.com/openclaw/clawscan/actions/runs/46527933418/attempts/2) produced both platform proofs in the same attempt. These are producer checks, not a stored production scan.
 
 SkillSpector leaves budget-only gaps visible as partial inspection without scoring those gaps as HIGH findings. Content-related failures and failed artifact inventory retain their findings. No historical scan is rewritten.
 
