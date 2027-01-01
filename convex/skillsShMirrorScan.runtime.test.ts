@@ -808,6 +808,9 @@ describe("skills.sh mirror scan admission", () => {
     "disabled",
     "sponsor-lost",
     "sponsor-deactivated",
+    "workflow-new-run",
+    "workflow-new-attempt",
+    "workflow-before-finalize",
     "stale",
     "superseded-pending",
     "stale-pending-clean",
@@ -848,10 +851,14 @@ describe("skills.sh mirror scan admission", () => {
       };
       const reviewedRescan = planReviewedRescan(before, updated, Date.now());
       expect(reviewedRescan?.previousRequestId).toBe(original.requestId);
+      const workflowCase = variant.startsWith("workflow-");
+      let workflowRun = workflowCase ? { id: "100", number: 1, attempt: 1 } : undefined;
       const configure = {
         actorUserId: f.admin,
         enabled: true,
-        confirm: "configure-skills-sh-reviewed-rescans-local",
+        confirm: workflowCase
+          ? "configure-skills-sh-reviewed-rescans-production"
+          : "configure-skills-sh-reviewed-rescans-local",
         reason: "fixture",
       };
       let ids = await f.t.run(async (ctx) => {
@@ -874,6 +881,7 @@ describe("skills.sh mirror scan admission", () => {
           maxRowsPerBatch: 50,
           maxDetailBytes: 65536,
           latestCompletedLeaderboardRunId: runId,
+          workflowRun,
           updatedBy: "fixture",
           reason: "reviewed rescan fixture",
           updatedAt: 1,
@@ -888,7 +896,14 @@ describe("skills.sh mirror scan admission", () => {
         });
         return { leaderboardRunId: runId, trendingRunId };
       });
-      let schedule = { actor: "fixture", ...ids };
+      if (workflowCase) {
+        vi.stubEnv("CLAWHUB_ENV", "production");
+        vi.stubEnv("CLAWHUB_DEPLOYMENT_NAME", "wry-manatee-359");
+        vi.stubEnv("CLAWHUB_SKILLS_SH_ROLLOUT_MODE", "production");
+        vi.stubEnv("CONVEX_CLOUD_URL", "https://wry-manatee-359.convex.cloud");
+        vi.stubEnv("CONVEX_SITE_URL", "https://wry-manatee-359.convex.site");
+      }
+      let schedule = { actor: "fixture", ...ids, workflowRun };
       const nextRefresh = async (nextCommit?: string) => {
         ids = await f.t.run(async (ctx) => {
           const run = (await ctx.db.get(ids.leaderboardRunId))!;
@@ -936,7 +951,7 @@ describe("skills.sh mirror scan admission", () => {
           });
           return { leaderboardRunId, trendingRunId };
         });
-        schedule = { actor: "fixture", ...ids };
+        schedule = { actor: "fixture", ...ids, workflowRun };
       };
       await expect(
         f.t.mutation(internal.skillsShMirror.scheduleReviewedRescansInternal, schedule),
@@ -948,6 +963,14 @@ describe("skills.sh mirror scan admission", () => {
         }),
       ).rejects.toThrow("Forbidden");
       await f.t.mutation(internal.skillsShMirror.configureReviewedRescansInternal, configure);
+      if (workflowCase) {
+        await expect(
+          f.t.mutation(internal.skillsShMirror.scheduleReviewedRescansInternal, {
+            ...schedule,
+            workflowRun: undefined,
+          }),
+        ).rejects.toThrow("Superseded skills.sh workflow run");
+      }
       await expect(
         f.t.mutation(internal.skillsShMirror.scheduleReviewedRescansInternal, {
           ...schedule,
@@ -1003,6 +1026,16 @@ describe("skills.sh mirror scan admission", () => {
       expect(
         scheduled.filter((row) => row.name.includes("admitSkillsShMirrorScanInternal")),
       ).toHaveLength(1);
+      if (workflowCase) {
+        const callback = scheduled.find((row) =>
+          row.name.includes("admitSkillsShMirrorScanInternal"),
+        );
+        expect(callback?.args).toEqual([
+          expect.objectContaining({
+            reviewedRescan: { runId: ids.leaderboardRunId, commit: replacement, workflowRun },
+          }),
+        ]);
+      }
       expect((await f.getDigest())?.reviewedRescan).toMatchObject({
         attempts: variant === "disabled" ? 2 : 0,
         scheduledRunId: ids.leaderboardRunId,
@@ -1014,6 +1047,87 @@ describe("skills.sh mirror scan admission", () => {
           enabled: false,
         });
       }
+      if (workflowCase) {
+        const reservedWorkflow = workflowRun!;
+        const previous = before.scan!;
+        const preparation = {
+          actorUserId: f.admin,
+          digestId: f.digest,
+          repo: previous.repo,
+          path: previous.path,
+          commit: replacement,
+          sourceContentHash: previous.sourceContentHash,
+          githubContentHash: previous.githubContentHash,
+          markdownPath: previous.markdownPath,
+          markdownSha256: previous.markdownSha256,
+          markdown,
+          markdownBytes: encode(markdown).byteLength,
+          truncated: false,
+          displayName: previous.displayName,
+          summary: previous.summary,
+          fileCount: 3,
+          background: true,
+          reviewedRescanRunId: ids.leaderboardRunId,
+          reviewedRescanWorkflowRun: reservedWorkflow,
+        };
+        let prepared: { requestId: Id<"skillScanRequests"> } | undefined;
+        if (variant === "workflow-before-finalize") {
+          await f.t.mutation(internal.skillsShMirror.beginReviewedRescanInternal, {
+            externalId,
+            actorUserId: f.admin,
+            runId: ids.leaderboardRunId,
+            commit: replacement,
+            workflowRun: reservedWorkflow,
+          });
+          prepared = await f.t.mutation(
+            internal.securityScan.prepareSkillsShMirrorScanInternal,
+            preparation,
+          );
+          const chunks = await f.t.run((ctx) =>
+            ctx.db
+              .query("skillScanRequestFileChunks")
+              .withIndex("by_skill_scan_request_id_and_chunk_index", (q) =>
+                q.eq("skillScanRequestId", original.requestId),
+              )
+              .collect(),
+          );
+          for (const chunk of chunks) {
+            await f.t.mutation(internal.securityScan.appendGitHubSkillScanRequestFilesInternal, {
+              requestId: prepared!.requestId,
+              chunkIndex: chunk.chunkIndex,
+              files: chunk.files,
+            });
+          }
+        }
+        workflowRun =
+          variant === "workflow-new-attempt"
+            ? { ...reservedWorkflow, attempt: reservedWorkflow.attempt + 1 }
+            : { id: "200", number: 2, attempt: 1 };
+        await expect(
+          f.t.mutation(internal.skillsShMirror.acceptWorkflowRunInternal, { workflowRun }),
+        ).resolves.toEqual({ status: "accepted" });
+        const control = await f.t.run((ctx) => ctx.db.query("skillsShMirrorControls").first());
+        expect(control?.latestCompletedLeaderboardRunId).toBe(ids.leaderboardRunId);
+        await expect(
+          f.t.mutation(internal.securityScan.prepareSkillsShMirrorScanInternal, preparation),
+        ).rejects.toThrow("no longer authorized");
+        if (prepared) {
+          for (const reviewedRescanWorkflowRun of [reservedWorkflow, undefined]) {
+            await expect(
+              f.t.mutation(internal.securityScan.finalizeSkillsShMirrorScanInternal, {
+                requestId: prepared.requestId,
+                reviewedRescanWorkflowRun,
+              }),
+            ).rejects.toThrow("no longer authorized");
+          }
+          expect(
+            (await f.t.run((ctx) => ctx.db.get(prepared!.requestId)))?.securityScanJobId,
+          ).toBeUndefined();
+          await f.t.mutation(internal.securityScan.abortSkillsShMirrorScanPreparationInternal, {
+            requestId: prepared.requestId,
+          });
+        }
+      }
       const fetcher = f.fetchArchive(
         variant === "different-bytes" ? { "skills/html/changed.txt": encode("changed bytes") } : {},
         replacement,
@@ -1021,6 +1135,22 @@ describe("skills.sh mirror scan admission", () => {
       vi.advanceTimersByTime(1);
       await f.t.finishInProgressScheduledFunctions();
       let current = (await f.getDigest())!;
+      if (workflowCase) {
+        expect(fetcher).not.toHaveBeenCalled();
+        expect(current.scan?.jobId).toBeUndefined();
+        expect(current.reviewedRescan).toMatchObject({
+          attempts: variant === "workflow-before-finalize" ? 1 : 0,
+          scheduledRunId: ids.leaderboardRunId,
+        });
+        expect(current.publicVisible).toBe(false);
+        await nextRefresh();
+        await expect(
+          f.t.mutation(internal.skillsShMirror.scheduleReviewedRescansInternal, schedule),
+        ).resolves.toEqual({ enabled: true, scheduled: 1, reused: false });
+        vi.advanceTimersByTime(1);
+        await f.t.finishInProgressScheduledFunctions();
+        current = (await f.getDigest())!;
+      }
       if (variant === "disabled") {
         expect(fetcher).not.toHaveBeenCalled();
         expect(current.scan).toBeUndefined();

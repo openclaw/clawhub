@@ -1,4 +1,4 @@
-import { type Infer, v } from "convex/values";
+import { ConvexError, type Infer, v } from "convex/values";
 
 export const skillsShMirrorWorkflowRunValidator = v.object({
   id: v.string(),
@@ -7,6 +7,16 @@ export const skillsShMirrorWorkflowRunValidator = v.object({
 });
 
 export type SkillsShMirrorWorkflowRun = Infer<typeof skillsShMirrorWorkflowRunValidator>;
+
+export function compareSkillsShMirrorWorkflowRuns(
+  candidate: SkillsShMirrorWorkflowRun,
+  current: SkillsShMirrorWorkflowRun,
+) {
+  if (candidate.number !== current.number) return candidate.number - current.number;
+  if (candidate.id !== current.id)
+    throw new ConvexError("Conflicting skills.sh workflow run identity");
+  return candidate.attempt - current.attempt;
+}
 
 export const skillsShMirrorPublicationLookupValidator = v.object({
   identity: v.string(),

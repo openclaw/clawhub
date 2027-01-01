@@ -15,6 +15,7 @@ import { getMirrorFirstSearchToken } from "./lib/skillSearchDigestProjection";
 import { assertSkillsShMirrorEnvironmentAllowed } from "./lib/skillsShCatalogEnvironment";
 import { getSkillsShMirrorClassificationState } from "./lib/skillsShMirrorClassification";
 import {
+  compareSkillsShMirrorWorkflowRuns,
   skillsShMirrorRowValidator as rowValidator,
   skillsShMirrorSourceRowValidator as sourceListRowValidator,
   skillsShMirrorWorkflowRunValidator,
@@ -32,6 +33,7 @@ import {
 } from "./lib/skillsShMirrorPublic";
 import {
   assertScheduledReviewedRescan,
+  isCurrentReviewedRescanWorkflow,
   MAX_REVIEWED_RESCAN_ATTEMPTS,
   pendingReviewedRescan,
   planReviewedRescan,
@@ -200,16 +202,6 @@ function validateWorkflowRun(run: SkillsShMirrorWorkflowRun) {
   }
 }
 
-function compareWorkflowRuns(
-  candidate: SkillsShMirrorWorkflowRun,
-  current: SkillsShMirrorWorkflowRun,
-) {
-  if (candidate.number !== current.number) return candidate.number - current.number;
-  if (candidate.id !== current.id)
-    throw new ConvexError("Conflicting skills.sh workflow run identity");
-  return candidate.attempt - current.attempt;
-}
-
 function legacyWorkflowActor(actor: string | undefined) {
   const match = /^github-actions:([1-9]\d{0,31}):([1-9]\d*)$/.exec(actor ?? "");
   if (!match) return null;
@@ -274,11 +266,12 @@ export const acceptWorkflowRunInternal = internalMutation({
           );
           if (!baseline) return { status: "legacy" as const, previous };
           validateWorkflowRun(baseline);
-          if (!current || compareWorkflowRuns(baseline, current) > 0) current = baseline;
+          if (!current || compareSkillsShMirrorWorkflowRuns(baseline, current) > 0)
+            current = baseline;
         }
       }
     }
-    const comparison = current ? compareWorkflowRuns(args.workflowRun, current) : 1;
+    const comparison = current ? compareSkillsShMirrorWorkflowRuns(args.workflowRun, current) : 1;
     if (comparison < 0) {
       if (!control.workflowRun && current)
         await ctx.db.patch(control._id, { workflowRun: current });
@@ -1354,7 +1347,8 @@ export const configureInternal = internalMutation({
       validateWorkflowRun(args.workflowRun);
       if (
         existing &&
-        (!existing.workflowRun || compareWorkflowRuns(args.workflowRun, existing.workflowRun) !== 0)
+        (!existing.workflowRun ||
+          compareSkillsShMirrorWorkflowRuns(args.workflowRun, existing.workflowRun) !== 0)
       ) {
         throw new ConvexError("Superseded skills.sh workflow run");
       }
@@ -1451,10 +1445,7 @@ export const scheduleReviewedRescansInternal = internalMutation({
         .unique(),
       ctx.db.get("skillsShMirrorRuns", args.leaderboardRunId),
     ]);
-    if (
-      args.workflowRun &&
-      (!control?.workflowRun || compareWorkflowRuns(args.workflowRun, control.workflowRun) !== 0)
-    ) {
+    if (!isCurrentReviewedRescanWorkflow(args.workflowRun, control?.workflowRun)) {
       throw new ConvexError("Superseded skills.sh workflow run");
     }
     const actorUserId = control?.reviewedRescanActorUserId;
@@ -1543,7 +1534,7 @@ export const scheduleReviewedRescansInternal = internalMutation({
           externalId: digest.externalId,
           actorUserId,
           background: true,
-          reviewedRescan: { runId: run._id, commit: review.commit },
+          reviewedRescan: { runId: run._id, commit: review.commit, workflowRun: args.workflowRun },
         },
       );
       scheduled += 1;
@@ -1558,7 +1549,12 @@ export const scheduleReviewedRescansInternal = internalMutation({
       action: "skills-sh.mirror.schedule_reviewed_rescans",
       targetType: "skillsShMirrorRun",
       targetId: String(run._id),
-      metadata: { actor: args.actor, scheduled, maxPerRefresh: MAX_REVIEWED_RESCANS_PER_REFRESH },
+      metadata: {
+        actor: args.actor,
+        scheduled,
+        maxPerRefresh: MAX_REVIEWED_RESCANS_PER_REFRESH,
+        ...(args.workflowRun ? { workflowRun: args.workflowRun } : {}),
+      },
       createdAt: now,
     });
     return { enabled: true, scheduled, reused: false };
@@ -1571,6 +1567,7 @@ export const beginReviewedRescanInternal = internalMutation({
     actorUserId: v.id("users"),
     runId: v.id("skillsShMirrorRuns"),
     commit: v.string(),
+    workflowRun: v.optional(skillsShMirrorWorkflowRunValidator),
   },
   handler: async (ctx, args) => {
     const digest = await ctx.db
@@ -1589,6 +1586,7 @@ export const beginReviewedRescanInternal = internalMutation({
       args.actorUserId,
       args.runId,
       args.commit,
+      args.workflowRun,
     );
     if (review.admissionStartedAt !== undefined) {
       throw new ConvexError(REVIEWED_RESCAN_ALREADY_STARTED);
@@ -1611,9 +1609,12 @@ export const recordReviewedRescanFailureInternal = internalMutation({
     externalId: v.string(),
     runId: v.id("skillsShMirrorRuns"),
     commit: v.string(),
+    workflowRun: v.optional(skillsShMirrorWorkflowRunValidator),
     artifactChanged: v.boolean(),
   },
   handler: async (ctx, args) => {
+    const control = await getControl(ctx);
+    if (!isCurrentReviewedRescanWorkflow(args.workflowRun, control?.workflowRun)) return;
     const digest = await ctx.db
       .query("skillsShMirrorDigests")
       .withIndex("by_external_id", (q) => q.eq("externalId", args.externalId))

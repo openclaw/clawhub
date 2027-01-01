@@ -214,6 +214,12 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
   up to 64 reviewed rescans once per completed refresh, five seconds apart.
   The durable receipt identifies the exact leaderboard and Trending runs.
   The active admin who enabled the step sponsors these ordinary backfill jobs.
+  The durable callback carries the verified GitHub workflow run number, ID and
+  attempt. The backend rechecks that identity before starting any GitHub fetch,
+  preparing the scan request and queueing the job. A newer workflow's first
+  status request supersedes older callbacks even while the completed import
+  pointer still identifies the previous refresh. An older callback can clean up
+  its own incomplete preparation, and previously queued jobs can finish.
   The scanner rechecks the control, sponsor, current pin, full installed-folder
   hash and Markdown hash before admission. Hash disagreement requires operator
   review. The three-attempt budget per commit starts with actual admission.

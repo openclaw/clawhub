@@ -10,6 +10,7 @@ import {
 } from "./githubSkillSync";
 import { getGitHubSyncErrorMessage as getErrorMessage } from "./lib/githubSkillSync";
 import { Events, logErrorEvent } from "./lib/observabilityEvents";
+import { skillsShMirrorWorkflowRunValidator } from "./lib/skillsShMirrorContract";
 import {
   REVIEWED_RESCAN_ALREADY_STARTED,
   REVIEWED_RESCAN_ARTIFACT_CHANGED,
@@ -45,7 +46,13 @@ export const admitSkillsShMirrorScanInternal = internalAction({
     actorUserId: v.id("users"),
     force: v.optional(v.boolean()),
     background: v.optional(v.boolean()),
-    reviewedRescan: v.optional(v.object({ runId: v.id("skillsShMirrorRuns"), commit: v.string() })),
+    reviewedRescan: v.optional(
+      v.object({
+        runId: v.id("skillsShMirrorRuns"),
+        commit: v.string(),
+        workflowRun: v.optional(skillsShMirrorWorkflowRunValidator),
+      }),
+    ),
   },
   handler: async (ctx, args) => {
     try {

@@ -57,6 +57,7 @@ import {
   isExactSkillsShCatalogAttempt,
   shouldPublishSkillsShCatalogEntry,
 } from "./lib/skillsShCatalogPublication";
+import { skillsShMirrorWorkflowRunValidator } from "./lib/skillsShMirrorContract";
 import { getSkillsShMirrorCooldownDays } from "./lib/skillsShMirrorCooldown";
 import {
   getSkillsShMirrorScanTarget,
@@ -1821,6 +1822,7 @@ export const prepareSkillsShMirrorScanInternal = internalMutation({
     force: v.optional(v.boolean()),
     background: v.optional(v.boolean()),
     reviewedRescanRunId: v.optional(v.id("skillsShMirrorRuns")),
+    reviewedRescanWorkflowRun: v.optional(skillsShMirrorWorkflowRunValidator),
     markdown: v.string(),
     markdownBytes: v.number(),
     truncated: v.boolean(),
@@ -1854,6 +1856,7 @@ export const prepareSkillsShMirrorScanInternal = internalMutation({
         args.actorUserId,
         args.reviewedRescanRunId,
         args.commit,
+        args.reviewedRescanWorkflowRun,
       );
       if (
         review.githubContentHash !== args.githubContentHash ||
@@ -2078,7 +2081,10 @@ export const prepareSkillsShMirrorScanInternal = internalMutation({
 });
 
 export const finalizeSkillsShMirrorScanInternal = internalMutation({
-  args: { requestId: v.id("skillScanRequests") },
+  args: {
+    requestId: v.id("skillScanRequests"),
+    reviewedRescanWorkflowRun: v.optional(skillsShMirrorWorkflowRunValidator),
+  },
   handler: async (ctx, args) => {
     const request = await ctx.db.get(args.requestId);
     const digest = request?.skillsShMirrorDigestId
@@ -2112,6 +2118,7 @@ export const finalizeSkillsShMirrorScanInternal = internalMutation({
         request.actorUserId,
         request.skillsShReviewedRescanRunId,
         scan.commit,
+        args.reviewedRescanWorkflowRun,
       );
       if (
         reviewedRescan.githubContentHash !== scan.githubContentHash ||

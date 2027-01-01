@@ -1,6 +1,11 @@
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
+import { getRuntimeRolloutCapabilities } from "./rolloutCapabilities";
+import {
+  compareSkillsShMirrorWorkflowRuns,
+  type SkillsShMirrorWorkflowRun,
+} from "./skillsShMirrorContract";
 import {
   getSkillsShMirrorScanTarget,
   isCurrentSkillsShMirrorScan,
@@ -15,6 +20,18 @@ export const REVIEWED_RESCAN_ARTIFACT_CHANGED = "skills.sh reviewed folder bytes
 export const REVIEWED_RESCAN_ALREADY_STARTED =
   "skills.sh reviewed rescan admission already started";
 const REVIEWED_RESCAN_LEASE_MS = 60 * 60_000;
+
+export function isCurrentReviewedRescanWorkflow(
+  workflowRun: SkillsShMirrorWorkflowRun | undefined,
+  current: SkillsShMirrorWorkflowRun | undefined,
+) {
+  if (!workflowRun) return getRuntimeRolloutCapabilities().environment !== "production";
+  return Boolean(
+    current &&
+    current.id === workflowRun.id &&
+    compareSkillsShMirrorWorkflowRuns(workflowRun, current) === 0,
+  );
+}
 
 export function reviewedFolderMatches(digest: Digest, review: ReviewedRescan) {
   const target = getSkillsShMirrorScanTarget(digest);
@@ -186,6 +203,7 @@ export async function assertScheduledReviewedRescan(
   actorUserId: Id<"users">,
   runId: Id<"skillsShMirrorRuns">,
   commit: string,
+  workflowRun: SkillsShMirrorWorkflowRun | undefined,
 ) {
   const [mirror, catalog] = await Promise.all([
     ctx.db
@@ -204,6 +222,7 @@ export async function assertScheduledReviewedRescan(
     review.commit !== commit ||
     digest.githubCommit !== commit ||
     !reviewedFolderMatches(digest, review) ||
+    !isCurrentReviewedRescanWorkflow(workflowRun, mirror?.workflowRun) ||
     mirror?.reviewedRescanActorUserId !== actorUserId ||
     mirror.enabled ||
     !mirror.paused ||

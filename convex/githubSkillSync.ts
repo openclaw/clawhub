@@ -63,6 +63,7 @@ import {
 import { syncSkillSearchDigestForSkill } from "./lib/skillSearchDigest";
 import { assertValidSkillSlug } from "./lib/skillSlugValidator";
 import { getSkillsShFixtureEnvironmentPolicy } from "./lib/skillsShCatalogEnvironment";
+import type { SkillsShMirrorWorkflowRun } from "./lib/skillsShMirrorContract";
 import { getSkillsShMirrorScanTarget } from "./lib/skillsShMirrorPublic";
 import { REVIEWED_RESCAN_ARTIFACT_CHANGED } from "./lib/skillsShMirrorReviewedRescan";
 import { getGitHubRepositorySecurityHold } from "./lib/skillsShSecurityHold";
@@ -2478,7 +2479,11 @@ export async function admitSkillsShMirrorScanHandler(
     actorUserId: Id<"users">;
     force?: boolean;
     background?: boolean;
-    reviewedRescan?: { runId: Id<"skillsShMirrorRuns">; commit: string };
+    reviewedRescan?: {
+      runId: Id<"skillsShMirrorRuns">;
+      commit: string;
+      workflowRun?: SkillsShMirrorWorkflowRun;
+    };
   },
 ): Promise<{ requestId: Id<"skillScanRequests">; jobId: Id<"securityScanJobs">; reused: boolean }> {
   if (args.reviewedRescan && (!args.background || args.force)) {
@@ -2589,6 +2594,7 @@ export async function admitSkillsShMirrorScanHandler(
     force: args.force,
     background: args.background,
     reviewedRescanRunId: args.reviewedRescan?.runId,
+    reviewedRescanWorkflowRun: args.reviewedRescan?.workflowRun,
     displayName: skill.displayName,
     summary: skill.summary,
     fileCount: paths.length,
@@ -2609,6 +2615,7 @@ export async function admitSkillsShMirrorScanHandler(
     });
     return (await ctx.runMutation(internal.securityScan.finalizeSkillsShMirrorScanInternal, {
       requestId: prepared.requestId,
+      reviewedRescanWorkflowRun: args.reviewedRescan?.workflowRun,
     })) as { requestId: Id<"skillScanRequests">; jobId: Id<"securityScanJobs">; reused: boolean };
   } catch (error) {
     await ctx.runMutation(internal.securityScan.abortSkillsShMirrorScanPreparationInternal, {
