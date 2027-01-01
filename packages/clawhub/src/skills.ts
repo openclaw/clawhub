@@ -189,7 +189,7 @@ export function buildSkillFingerprint(files: Array<{ path: string; sha256: strin
   const normalized = files
     .filter((file) => Boolean(file.path) && Boolean(file.sha256))
     .map((file) => ({ path: file.path, sha256: file.sha256 }))
-    .sort((a, b) => a.path.localeCompare(b.path));
+    .sort((a, b) => a.path.localeCompare(b.path, "en"));
   const payload = normalized.map((file) => `${file.path}:${file.sha256}`).join("\n");
   return createHash("sha256").update(payload).digest("hex");
 }

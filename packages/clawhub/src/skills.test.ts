@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { strToU8, zipSync } from "fflate";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { mockSystemLanguage } from "../test/systemLanguage.js";
 import type { SkillOrigin } from "./skills";
 import {
   buildSkillFingerprint,
@@ -17,6 +18,10 @@ import {
   writeLockfile,
   writeSkillOrigin,
 } from "./skills";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("skills", () => {
   it("extracts zip into directory and skips traversal", async () => {
@@ -269,6 +274,22 @@ describe("skills", () => {
     ]);
     expect(fingerprint).toBe(expected);
   });
+
+  it.each(["en", "cs", "da", "ru"])(
+    "keeps the fingerprint when the system language is %s",
+    (language) => {
+      mockSystemLanguage(language);
+
+      expect(
+        buildSkillFingerprint([
+          { path: "заметки.md", sha256: "c".repeat(64) },
+          { path: "checklists/release.md", sha256: "a".repeat(64) },
+          { path: "examples/basic.md", sha256: "b".repeat(64) },
+          { path: "aaa.md", sha256: "d".repeat(64) },
+        ]),
+      ).toBe("48e40e591fad229c8aa46db7d106595103a8559c7ed7fc9882fd4b4e90dd9a59");
+    },
+  );
 
   it("returns null for invalid skill origin metadata", async () => {
     const workdir = await mkdtemp(join(tmpdir(), "clawhub-origin-"));

@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { mockSystemLanguage } from "../test/systemLanguage.js";
 import { buildGitHubFolderContentHash, hashFileInventory } from "./fileInventory.js";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("file inventory", () => {
   it("preserves file order and hashes only each byte view", () => {
@@ -41,4 +46,20 @@ describe("file inventory", () => {
     );
     expect(files.map((file) => file.path)).toEqual(["b.txt", "a.txt"]);
   });
+
+  it.each(["en", "cs", "da", "ru"])(
+    "keeps the folder digest when the system language is %s",
+    (language) => {
+      mockSystemLanguage(language);
+
+      expect(
+        buildGitHubFolderContentHash([
+          { path: "заметки.md", sha256: "c".repeat(64), size: 3 },
+          { path: "checklists/release.md", sha256: "a".repeat(64), size: 1 },
+          { path: "examples/basic.md", sha256: "b".repeat(64), size: 2 },
+          { path: "aaa.md", sha256: "d".repeat(64), size: 4 },
+        ]),
+      ).toBe("ebde4b749f1c7c2bc216d32a5e5a60be9880924b630eac8483fb0db19ea7b278");
+    },
+  );
 });
