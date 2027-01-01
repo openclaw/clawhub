@@ -455,3 +455,11 @@ before applying further audited retries. Preserve failure history and every
 scanner, moderation and publisher-authority check; do not force a verdict or
 patch database state. This worker binding requires no separate production app
 or Convex deployment.
+
+## Bounded MCP response-window qualification
+
+The next binding uses ClawScan #250, source `8417c29eac96b7a57807841c9bc5265b54a1da30`, source tree `76f49b7e43488b5bca61a2acc6ceba2a7a0e4fe7`, runtime tree `565cf7c298f7f37ae65f438c3b4837b860882ca3`, and immutable image `ghcr.io/openclaw/clawscan-runtime@sha256:5346833d99a57818c73e5f49c35976d00feb6cb3f9636268965ea4bbd39f738c`. Native amd64/arm64 and locked-production qualification 53143116935 and publication 53144138968 passed. Independent registry readback verifies both configurations and both installed MCP clients against the passing candidate bytes.
+
+The default MCP SDK read and complete-response window becomes 600 seconds; explicit overrides remain honored. The native plugin/Template deadline remains 30 minutes, so a caller may cancel before all five wrapper attempts fit. The SDK adds no nested retries. Exhaustion and empty output still fail closed; model, reasoning effort, service tier, dependencies, static step limit, coverage, sandbox and publication authority are unchanged.
+
+The real-SDK 400-second first-response regression is red on the preceding client; all 49 MCP controls pass with the candidate, including the 650-second timeout and explicit 300-second budget controls. This is not proof of any production recovery. Rollout requires the exact Test deployment and a representative normal upload with actual source/image, completed MCP and independent judge, both primary checks, and normal publication/blocking state verified. The preceding-runtime public-code Clawback baseline is run 53143552658; no unpublished publisher code is copied into Test. Only after live Test proof may production adopt this binding and receive fresh eligibility checks and one audited, source-bound recovery per remaining upload.
