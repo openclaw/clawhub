@@ -29,7 +29,7 @@ reviewed ClawScan profile, not by those local evaluator environment variables.
 
 ## Source and transport boundary
 
-The worker candidate uses ClawScan source
+The worker uses ClawScan source
 `2488a990530674aa5253aa71dab98c847020d45c` (merged ClawScan #247).
 Host SkillSpector 2.13.7, AIG transport, the independent evidence-only judge,
 and model policy are unchanged; the MCP plugin/Template runtime changes only

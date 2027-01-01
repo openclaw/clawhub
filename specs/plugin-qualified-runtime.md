@@ -47,7 +47,7 @@ including #5010 (SkillSpector 2.13.7 `complete_with_caveats`).
 
 ## Plugin audit reliability binding
 
-The candidate source is `2488a990530674aa5253aa71dab98c847020d45c`
+This binding selects source `2488a990530674aa5253aa71dab98c847020d45c`
 ([ClawScan #247](https://github.com/openclaw/clawscan/pull/247)), source tree
 `650a3ea9ac6852b3a8affc3713fc5198c3e6cfac`, runtime tree
 `227cb44021829958a59c8c178ea554bae16453c4`.
@@ -65,9 +65,12 @@ framework, and it does not rewrite historical reports or verdicts.
 Host SkillSpector and AIG transport patches are unchanged. Both native image
 builds and [runtime publication](https://github.com/openclaw/clawscan/actions/runs/53088627131)
 passed; independent registry readback verified the index digest, both platform
-manifests/configs, and exact source revision. Exact-source Test qualification
-and scoped audited recovery remain pending; image publication alone is not
-production qualification evidence.
+manifests/configs, and exact source revision. Image publication alone is not
+production qualification evidence. The [adoption PR](https://github.com/openclaw/clawhub/pull/5446)
+records the exact protected-`next` Test deployment, native qualification receipt,
+reviewed Test/main execution differences, and subsequent recovery outcomes.
+Operator recovery remains separate and uses the existing audited retry operation;
+it does not change scanner verdicts or grant a fresh automatic retry budget.
 
 ## ClawScan complete-bundle reader binding
 
