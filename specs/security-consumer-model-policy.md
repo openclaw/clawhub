@@ -29,7 +29,13 @@ reviewed ClawScan profile, not by those local evaluator environment variables.
 
 ## Source and transport boundary
 
-The SkillSpector 2.13.7 worker uses ClawScan source `ab1b3e4918f6006da25e73b32da2e880e3be0edf` (merged ClawScan #231), which keeps the scanner runtime and model policy of the earlier `ed969ee5cba3cd1577ec402506e66704e6c1f9c5` binding. Both worker paths retain 64 batches, bounded applicability and a 600-second workflow limit. See [the exact runtime binding](plugin-qualified-runtime.md#clawscan-complete-bundle-reader-binding).
+The worker uses ClawScan source
+`2488a990530674aa5253aa71dab98c847020d45c` (merged ClawScan #247).
+Host SkillSpector 2.13.7, AIG transport, the independent evidence-only judge,
+and model policy are unchanged; the MCP plugin/Template runtime changes only
+request-timeout handling, static pre-scan work, and its step budget. SkillSpector
+retains 64 batches, bounded applicability and a 600-second workflow limit.
+See [the runtime binding and qualification status](plugin-qualified-runtime.md#plugin-audit-reliability-binding).
 
 The prior ClawScan 0.4.0 binding selected source
 `9bc83753a6f1af7ff077917262190ada0152891b`; its image and native qualification

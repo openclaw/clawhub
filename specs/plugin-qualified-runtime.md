@@ -45,9 +45,36 @@ including #5010 (SkillSpector 2.13.7 `complete_with_caveats`).
   semantic-analyzer accounting; until it exists, a pin bump needs a manual trial
   on real uploads in the Test environment before merge.
 
+## Plugin audit reliability binding
+
+This binding selects source `2488a990530674aa5253aa71dab98c847020d45c`
+([ClawScan #247](https://github.com/openclaw/clawscan/pull/247)), source tree
+`650a3ea9ac6852b3a8affc3713fc5198c3e6cfac`, runtime tree
+`227cb44021829958a59c8c178ea554bae16453c4`.
+Immutable image: `ghcr.io/openclaw/clawscan-runtime@sha256:0aa6b23bc2957677608a39e0b0620d8d2ac00bde22c365c81dbc536b6ae0b179`.
+
+The MCP plugin/Template scanner uses its existing 300-second response budget
+for HTTP reads, rejects a response completed after that budget, avoids
+backtracking across bundled tool definitions in the static pre-scan, and allows
+160 static audit steps instead of 80. Dynamic MCP sessions retain 80 steps.
+The outer 30-minute scanner deadline, confined read-only tools, incomplete-audit
+rejection, independent judge, moderation, and publisher authorization remain
+unchanged. This does not adopt ClawScan #236's package-size cutoff or coverage
+framework, and it does not rewrite historical reports or verdicts.
+
+Host SkillSpector and AIG transport patches are unchanged. Both native image
+builds and [runtime publication](https://github.com/openclaw/clawscan/actions/runs/53088627131)
+passed; independent registry readback verified the index digest, both platform
+manifests/configs, and exact source revision. Image publication alone is not
+production qualification evidence. The [adoption PR](https://github.com/openclaw/clawhub/pull/5446)
+records the exact protected-`next` Test deployment, native qualification receipt,
+reviewed Test/main execution differences, and subsequent recovery outcomes.
+Operator recovery remains separate and uses the existing audited retry operation;
+it does not change scanner verdicts or grant a fresh automatic retry budget.
+
 ## ClawScan complete-bundle reader binding
 
-The host source for both workers is `ab1b3e4918f6006da25e73b32da2e880e3be0edf`
+The previous host source for both workers was `ab1b3e4918f6006da25e73b32da2e880e3be0edf`
 (merged [ClawScan #231](https://github.com/openclaw/clawscan/pull/231)), with source
 tree `b002ec55030b15c0781aa92c6ec2d97a2f2e26e9`. The scanner runtime tree and
 immutable image below are unchanged. Fixed-original diagnostic source overrides
