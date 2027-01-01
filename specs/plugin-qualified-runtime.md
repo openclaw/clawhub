@@ -569,3 +569,33 @@ selection. Plugin scans stay AIG MCP only; skills stay SkillSpector plus AIG wit
 their existing specific timeout/sandbox settings. The shared judge changes.
 EvidenceOnly restricts source exposure, but residual delegation capabilities are
 not claimed absent merely because the five approved runs exposed no visible artifact/tool activity; their JSON events do not establish absence of delegation.
+
+### MCP request retry ownership recovery (2027-01-01)
+
+ClawScan [#249](https://github.com/openclaw/clawscan/pull/249) removes the SDK's
+additional retries from MCP's existing five-trial wrapper. A healthy retried
+response no longer inherits the prior request's expired response clock.
+Exhausted requests and repeated empty output raise instead of entering audit
+history as placeholder assistant text or producing completed SARIF. The
+configured reasoning policy, native deadline, sandbox and verdict contract
+remain unchanged; this does not decide a maximum plugin size or new coverage
+policy.
+
+The reviewed runtime is bound to source `8c2b0e04775af02045cb4838894adcfdc198e336`,
+source tree `835af1044a7ca6d255f4d7a71334540e3dfa7790`,
+runtime tree `c0159311cc079d275f3ee78f231d44c043fa212c`, and immutable image
+`ghcr.io/openclaw/clawscan-runtime@sha256:39b757fa2b6272e2522f1ac0a6c9ae8f43dcaf720df329c5fa011bb68a06e1f8`. Native amd64/arm64 and locked-production qualification passed;
+[publication 53122436472](https://github.com/openclaw/clawscan/actions/runs/53122436472)
+and independent live index/config/client-layer readback verify both platforms
+and the exact patched client bytes. All 47 MCP controls pass, including real-SDK
+retry ownership and real-CLI fail-closed exhaustion cases that fail on the
+preceding runtime.
+
+The preceding deployment published three selected recoveries but left eight
+operational timeouts without a verdict. Do not count that partial outcome as
+proof of this repair. Require exact Test deployment and a representative normal
+Test upload, then one affected production upload through its normal final state,
+before applying further audited retries. Preserve failure history and every
+scanner, moderation and publisher-authority check; do not force a verdict or
+patch database state. This worker binding requires no separate production app
+or Convex deployment.

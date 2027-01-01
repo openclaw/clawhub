@@ -19,11 +19,11 @@ import { describe, expect, it } from "vitest";
 const run = promisify(execFile);
 const scripts = resolve("scripts/security");
 const pin = "c3cfaf1515a47685786d72f031c714b1e5d9b34e";
-const candidate = "d6a040c4002fc479155428bd96fa1eaa923d4759";
-const candidateTree = "90e6cdbc46d833aad42b70f87d0645b039d2dd5f";
-const runtimeTree = "8a9db939c8edec0d08af196c13a79028ed730291";
+const candidate = "8c2b0e04775af02045cb4838894adcfdc198e336";
+const candidateTree = "835af1044a7ca6d255f4d7a71334540e3dfa7790";
+const runtimeTree = "c0159311cc079d275f3ee78f231d44c043fa212c";
 const image =
-  "ghcr.io/openclaw/clawscan-runtime@sha256:7e8fdb53f18a07fc02470b263485562315365d0e8b7dbebb6d0c485d41515b34";
+  "ghcr.io/openclaw/clawscan-runtime@sha256:39b757fa2b6272e2522f1ac0a6c9ae8f43dcaf720df329c5fa011bb68a06e1f8";
 
 async function installFixture() {
   // Exercise command assertions with an installer name inside the temporary path.
