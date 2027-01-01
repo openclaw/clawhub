@@ -73,6 +73,14 @@ Production deploy notes:
   it verifies the exact mode and public capabilities before and after the push. In production,
   `test` and `off` stay dark; `production` preserves the current catalog and scan settings.
   A missing mode counts as `off`; unsupported values stop the deploy before any changes.
+- Deploy the optional skills.sh reviewed-rescan fields and ready-time index before the
+  runtime starts writing them. This schema-only revision preserves the existing catalog
+  behavior and provides the rollback backend after the new fields are populated. Keep the
+  fields and index in rollback builds. Before restoring the previous runtime, disable the
+  reviewed-rescan control, let any scheduled admission callbacks finish, and verify that
+  ingestion is paused. The existing scan worker can finish already admitted jobs. Removing
+  the schema requires clearing and verifying the new fields across digests, controls, runs,
+  and scan requests first.
 - GitHub Skill Sync is independent. If its mode is `test` or `production`, or an operator wants
   to pause skills.sh for maintenance, select `backend` and set
   `active_rollout_deploy_confirm=pause-and-restore-active-rollouts`. The workflow pauses active
