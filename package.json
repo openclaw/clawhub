@@ -199,7 +199,7 @@
     "undici": "7.30.5",
     "vite": "8.4.4",
     "vitest": "5.1.2",
-    "workpool-previous": "npm:@convex-dev/workpool@0.4.12"
+    "workpool-previous": "npm:@convex-dev/workpool@0.4.14"
   },
   "overrides": {
     "ast-v8-to-istanbul": "1.0.8",
@@ -225,7 +225,6 @@
     "ws": "8.23.2"
   },
   "patchedDependencies": {
-    "@convex-dev/auth@0.0.100": "patches/@convex-dev%2Fauth@0.0.100.patch",
-    "@convex-dev/workpool@0.4.12": "patches/@convex-dev%2Fworkpool@0.4.12.patch"
+    "@convex-dev/auth@0.0.100": "patches/@convex-dev%2Fauth@0.0.100.patch"
   }
 }
