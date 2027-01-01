@@ -186,17 +186,25 @@ export async function listSkillFiles(root: string, limits?: SkillFileLimits): Pr
 }
 
 export function buildSkillFingerprint(files: Array<{ path: string; sha256: string }>) {
+  return fingerprintInLocaleOrder(files, "en");
+}
+
+function fingerprintInLocaleOrder(files: Array<{ path: string; sha256: string }>, locale?: string) {
   const normalized = files
     .filter((file) => Boolean(file.path) && Boolean(file.sha256))
     .map((file) => ({ path: file.path, sha256: file.sha256 }))
-    .sort((a, b) => a.path.localeCompare(b.path, "en"));
+    .sort((a, b) => a.path.localeCompare(b.path, locale));
   const payload = normalized.map((file) => `${file.path}:${file.sha256}`).join("\n");
   return createHash("sha256").update(payload).digest("hex");
 }
 
 export function hashSkillFiles(files: Array<{ relPath: string; bytes: Uint8Array }>) {
   const hashed = hashFileInventory(files);
-  return { files: hashed, fingerprint: buildSkillFingerprint(hashed) };
+  return {
+    files: hashed,
+    fingerprint: buildSkillFingerprint(hashed),
+    originFingerprint: fingerprintInLocaleOrder(hashed),
+  };
 }
 
 export async function readLockfile(workdir: string): Promise<Lockfile> {

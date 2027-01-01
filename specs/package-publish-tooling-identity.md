@@ -65,6 +65,9 @@ their separate 8 KiB workflow bounds.
 
 The inventory digest is SHA-256 over package files sorted by path. Each line is
 `<path>\0<size>\0<lowercase file sha256>`, joined with `\n`.
+Paths sort in English locale order (`localeCompare` with `"en"`), not in the
+publisher's system locale or in code-unit order. The backend recomputes the
+digest with its runtime's default locale, which must order paths the same way.
 
 ClawHub resolves the artifact from the exact parent run, verifies the GitHub
 artifact SHA-256 before reading it, requires the archive to contain only the

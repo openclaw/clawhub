@@ -654,6 +654,17 @@ duplicate and nonportable colliding paths fail closed. Update compares a
 previously recorded GitHub tree hash against all installed files except the
 CLI-generated origin metadata before treating the installation as current.
 
+Skill fingerprints and folder content hashes that the CLI compares with the
+registry sort file paths in English locale order (`localeCompare` with `"en"`),
+whatever the system language is. The backend helpers sort with their runtime's
+default locale, which must order paths the same way.
+
+The `fingerprint` in `.clawhub/origin.json` is local state for detecting edits
+and is never sent to the registry. Version 1 origin metadata sorts paths in the
+system locale order, both when the CLI writes it and when it compares it. Keep
+that order: with a different one, an upgrade or a rollback reports untouched
+skills as locally changed.
+
 The permanent mirror's `skills-sh:<owner>/<repo>/<slug>` CLI reference requires
 a scanned resolver response. An unclaimed scanned entry can resolve directly
 to an exact GitHub descriptor. A hosted archive requires a canonical native

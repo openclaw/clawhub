@@ -112,6 +112,13 @@ function archiveArtifactIdentity(canonicalRef: string, version: string) {
   return JSON.stringify({ installKind: "archive", canonicalRef, version });
 }
 
+function hashedFiles(
+  fingerprint: string,
+  files: ReturnType<typeof skillStore.hashSkillFiles>["files"] = [],
+) {
+  return { files, fingerprint, originFingerprint: fingerprint };
+}
+
 beforeEach(() => {
   mkdtempMock.mockImplementation(async (prefix: string) => `${prefix}123`);
   mkdirMock.mockResolvedValue(undefined);
@@ -120,7 +127,7 @@ beforeEach(() => {
   statMock.mockRejectedValue(new Error("missing"));
   extractZipToDirMock.mockResolvedValue(undefined);
   extractGitHubZipPathToDirMock.mockResolvedValue(undefined);
-  hashSkillFilesMock.mockReturnValue({ fingerprint: "hash", files: [] });
+  hashSkillFilesMock.mockReturnValue(hashedFiles("hash"));
   listInstalledSkillFilesMock.mockResolvedValue([]);
   listManualSkillsMock.mockResolvedValue([]);
   listTextFilesMock.mockResolvedValue([]);
@@ -660,7 +667,7 @@ describe("cmdUpdate", () => {
     vi.mocked(listSkillFiles).mockResolvedValue([
       { relPath: "SKILL.md", bytes: new Uint8Array([1]) },
     ]);
-    hashSkillFilesMock.mockReturnValue({ fingerprint: "hash", files: installedFiles });
+    hashSkillFilesMock.mockReturnValue(hashedFiles("hash", installedFiles));
 
     await cmdUpdate(makeOpts(), sourceRef, {}, false);
 
@@ -803,7 +810,7 @@ describe("cmdUpdate", () => {
     vi.mocked(listSkillFiles).mockResolvedValue([
       { relPath: "SKILL.md", bytes: new Uint8Array([1]) },
     ]);
-    hashSkillFilesMock.mockReturnValue({ fingerprint: "hash", files: installedFiles });
+    hashSkillFilesMock.mockReturnValue(hashedFiles("hash", installedFiles));
 
     await cmdUpdate(makeOpts(), sourceRef, {}, false);
 
@@ -942,7 +949,7 @@ describe("cmdUpdate", () => {
     vi.mocked(listSkillFiles).mockResolvedValue([
       { relPath: "SKILL.md", bytes: new Uint8Array([1]) },
     ]);
-    hashSkillFilesMock.mockReturnValue({ fingerprint: "hash", files: installedFiles });
+    hashSkillFilesMock.mockReturnValue(hashedFiles("hash", installedFiles));
 
     await cmdUpdate(makeOpts(), sourceRef, {}, false);
 
@@ -999,7 +1006,7 @@ describe("cmdUpdate", () => {
     vi.mocked(writeSkillOrigin).mockResolvedValue();
     vi.mocked(extractZipToDir).mockResolvedValue();
     vi.mocked(listSkillFiles).mockResolvedValue([]);
-    vi.mocked(hashSkillFiles).mockReturnValue({ fingerprint: "hash", files: [] });
+    vi.mocked(hashSkillFiles).mockReturnValue(hashedFiles("hash"));
     vi.mocked(stat).mockRejectedValue(new Error("missing"));
     vi.mocked(rm).mockResolvedValue();
 
@@ -1177,7 +1184,7 @@ describe("cmdUpdate", () => {
     vi.mocked(writeSkillOrigin).mockResolvedValue();
     vi.mocked(extractZipToDir).mockResolvedValue();
     vi.mocked(listSkillFiles).mockResolvedValue([]);
-    vi.mocked(hashSkillFiles).mockReturnValue({ fingerprint: "hash", files: [] });
+    vi.mocked(hashSkillFiles).mockReturnValue(hashedFiles("hash"));
     vi.mocked(stat).mockRejectedValue(new Error("missing"));
     vi.mocked(rm).mockResolvedValue();
 
@@ -1205,7 +1212,7 @@ describe("cmdUpdate", () => {
     vi.mocked(writeSkillOrigin).mockResolvedValue();
     vi.mocked(extractZipToDir).mockResolvedValue();
     vi.mocked(listSkillFiles).mockResolvedValue([]);
-    vi.mocked(hashSkillFiles).mockReturnValue({ fingerprint: "hash", files: [] });
+    vi.mocked(hashSkillFiles).mockReturnValue(hashedFiles("hash"));
     vi.mocked(stat).mockRejectedValue(new Error("missing"));
     vi.mocked(rm).mockResolvedValue();
 
@@ -1398,7 +1405,7 @@ describe("cmdUpdate", () => {
     vi.mocked(listSkillFiles).mockResolvedValue([
       { relPath: "SKILL.md", bytes: new Uint8Array([1]) },
     ]);
-    vi.mocked(hashSkillFiles).mockReturnValue({ fingerprint: "local-fingerprint", files: [] });
+    vi.mocked(hashSkillFiles).mockReturnValue(hashedFiles("local-fingerprint"));
     vi.mocked(stat).mockResolvedValue({} as unknown as Awaited<ReturnType<typeof stat>>);
 
     await cmdUpdate(makeOpts(), "aiq-deploy", {}, false);
@@ -1439,7 +1446,7 @@ describe("cmdUpdate", () => {
     vi.mocked(listSkillFiles).mockResolvedValueOnce([
       { relPath: "SKILL.md", bytes: new Uint8Array([1]) },
     ]);
-    vi.mocked(hashSkillFiles).mockReturnValue({ fingerprint: "clean-fingerprint", files: [] });
+    vi.mocked(hashSkillFiles).mockReturnValue(hashedFiles("clean-fingerprint"));
     vi.mocked(stat).mockRejectedValue(new Error("missing"));
 
     await cmdUpdate(makeOpts(), "aiq-deploy", {}, false);
@@ -1495,12 +1502,11 @@ describe("cmdUpdate", () => {
       .mockResolvedValueOnce([{ relPath: "SKILL.md", bytes: new Uint8Array([9]) }])
       .mockResolvedValue([{ relPath: "SKILL.md", bytes: new Uint8Array([1]) }]);
     vi.mocked(hashSkillFiles)
-      .mockReturnValueOnce({ fingerprint: "dirty-fingerprint", files: [] })
-      .mockReturnValueOnce({
-        fingerprint: "dirty-fingerprint",
-        files: [{ path: "SKILL.md", size: 1, sha256: "d".repeat(64) }],
-      })
-      .mockReturnValue({ fingerprint: "clean-fingerprint", files: [] });
+      .mockReturnValueOnce(hashedFiles("dirty-fingerprint"))
+      .mockReturnValueOnce(
+        hashedFiles("dirty-fingerprint", [{ path: "SKILL.md", size: 1, sha256: "d".repeat(64) }]),
+      )
+      .mockReturnValue(hashedFiles("clean-fingerprint"));
     vi.mocked(stat).mockResolvedValue({} as unknown as Awaited<ReturnType<typeof stat>>);
 
     await cmdUpdate(makeOpts(), "aiq-deploy", {}, true);
@@ -1576,7 +1582,7 @@ describe("cmdUpdate", () => {
     vi.mocked(listSkillFiles).mockResolvedValue([
       { relPath: "SKILL.md", bytes: new Uint8Array([1]) },
     ]);
-    vi.mocked(hashSkillFiles).mockReturnValue({ fingerprint: "hash", files: [] });
+    vi.mocked(hashSkillFiles).mockReturnValue(hashedFiles("hash"));
     vi.mocked(stat).mockResolvedValue({} as unknown as Awaited<ReturnType<typeof stat>>);
     vi.mocked(rm).mockResolvedValue();
 
@@ -1618,7 +1624,7 @@ describe("cmdUpdate", () => {
       { relPath: "SKILL.md", bytes: new Uint8Array([1]) },
       { relPath: "skill-card.md", bytes: new Uint8Array([2]) },
     ]);
-    vi.mocked(hashSkillFiles).mockReturnValue({ fingerprint: "bundle-fingerprint", files: [] });
+    vi.mocked(hashSkillFiles).mockReturnValue(hashedFiles("bundle-fingerprint"));
     vi.mocked(stat).mockResolvedValue({} as unknown as Awaited<ReturnType<typeof stat>>);
 
     await cmdUpdate(makeOpts(), "demo", {}, false);
@@ -1659,7 +1665,7 @@ describe("cmdUpdate", () => {
     vi.mocked(listSkillFiles).mockResolvedValue([
       { relPath: "SKILL.md", bytes: new Uint8Array([1]) },
     ]);
-    vi.mocked(hashSkillFiles).mockReturnValue({ fingerprint: "hash", files: [] });
+    vi.mocked(hashSkillFiles).mockReturnValue(hashedFiles("hash"));
     vi.mocked(stat).mockResolvedValue({} as unknown as Awaited<ReturnType<typeof stat>>);
 
     await cmdUpdate(makeOpts(), "demo", {}, false);
@@ -1703,7 +1709,7 @@ describe("cmdUpdate", () => {
     vi.mocked(listSkillFiles).mockResolvedValue([
       { relPath: "SKILL.md", bytes: new Uint8Array([1]) },
     ]);
-    vi.mocked(hashSkillFiles).mockReturnValue({ fingerprint: "hash", files: [] });
+    vi.mocked(hashSkillFiles).mockReturnValue(hashedFiles("hash"));
     vi.mocked(stat).mockResolvedValue({} as unknown as Awaited<ReturnType<typeof stat>>);
     vi.mocked(rm).mockResolvedValue();
 
@@ -1994,7 +2000,7 @@ describe("cmdInstall", () => {
     vi.mocked(listSkillFiles).mockResolvedValue([
       { relPath: "SKILL.md", bytes: new Uint8Array([1]) },
     ]);
-    hashSkillFilesMock.mockReturnValue({ fingerprint: "hash", files: installedFiles });
+    hashSkillFilesMock.mockReturnValue(hashedFiles("hash", installedFiles));
 
     await cmdInstall(makeOpts(), sourceRef);
 
@@ -2209,7 +2215,7 @@ describe("cmdInstall", () => {
     vi.mocked(listSkillFiles).mockResolvedValue([
       { relPath: "SKILL.md", bytes: new Uint8Array([1]) },
     ]);
-    hashSkillFilesMock.mockReturnValue({ fingerprint: "hash", files: installedFiles });
+    hashSkillFilesMock.mockReturnValue(hashedFiles("hash", installedFiles));
 
     await cmdInstall(makeOpts(), sourceRef);
 
@@ -2349,10 +2355,9 @@ describe("cmdInstall", () => {
     });
     mockFetchBinary.mockResolvedValue(new Uint8Array([1, 2, 3]));
     listTextFilesMock.mockResolvedValue([{ relPath: "SKILL.md", bytes: new Uint8Array([1]) }]);
-    hashSkillFilesMock.mockReturnValue({
-      fingerprint: "local-fingerprint",
-      files: [{ path: "SKILL.md", sha256: "c".repeat(64), size: 1 }],
-    });
+    hashSkillFilesMock.mockReturnValue(
+      hashedFiles("local-fingerprint", [{ path: "SKILL.md", sha256: "c".repeat(64), size: 1 }]),
+    );
 
     await expect(cmdInstall(makeOpts(), sourceRef)).rejects.toThrow(
       "Downloaded GitHub folder hash does not match the approved ClawHub resolver",
@@ -2390,10 +2395,9 @@ describe("cmdInstall", () => {
     });
     mockFetchBinary.mockResolvedValue(new Uint8Array([1, 2, 3]));
     listTextFilesMock.mockResolvedValue([{ relPath: "SKILL.md", bytes: new Uint8Array([1]) }]);
-    hashSkillFilesMock.mockReturnValue({
-      fingerprint: "local-fingerprint",
-      files: [{ path: "SKILL.md", sha256: "c".repeat(64), size: 1 }],
-    });
+    hashSkillFilesMock.mockReturnValue(
+      hashedFiles("local-fingerprint", [{ path: "SKILL.md", sha256: "c".repeat(64), size: 1 }]),
+    );
 
     await expect(cmdInstall(makeOpts(), sourceRef)).rejects.toThrow(
       "Downloaded GitHub folder hash does not match the approved ClawHub resolver",
@@ -2499,7 +2503,7 @@ describe("cmdInstall", () => {
     vi.mocked(listSkillFiles).mockResolvedValue([
       { relPath: "SKILL.md", bytes: new Uint8Array([1]) },
     ]);
-    vi.mocked(hashSkillFiles).mockReturnValue({ fingerprint: "hash", files: [] });
+    vi.mocked(hashSkillFiles).mockReturnValue(hashedFiles("hash"));
     vi.mocked(stat).mockRejectedValue(new Error("missing"));
 
     await cmdInstall(makeOpts(), "aiq-deploy");
@@ -2991,7 +2995,7 @@ describe("cmdInstall", () => {
     vi.mocked(listSkillFiles).mockResolvedValue([
       { relPath: "SKILL.md", bytes: new Uint8Array([1]) },
     ]);
-    vi.mocked(hashSkillFiles).mockReturnValue({ fingerprint: "hash", files: [] });
+    vi.mocked(hashSkillFiles).mockReturnValue(hashedFiles("hash"));
     vi.mocked(stat).mockRejectedValue(new Error("missing"));
     vi.mocked(rm).mockResolvedValue();
 
