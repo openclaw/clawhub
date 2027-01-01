@@ -1,4 +1,5 @@
 /* @vitest-environment node */
+import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
@@ -310,5 +311,46 @@ describe("pre-merge Test publication worker", () => {
     expect(productionStep?.if).toBe(
       "(github.ref != 'refs/heads/main' && github.ref != 'refs/heads/next') || inputs['target-environment'] != 'test'",
     );
+  });
+});
+
+describe("pre-merge Test attempt scope", () => {
+  it("accepts a canonical attempt ID but rejects values the worker would trim away", async () => {
+    const workflow = parseYaml(
+      await readFile(".github/workflows/prepublication-publish-checks.yml", "utf8"),
+    ) as { jobs: Record<string, { steps: WorkflowStep[] }> };
+    const guard = workflow.jobs["prepublication-publish-checks"].steps.find(
+      (step) => step.name === "Verify permanent Test worker target",
+    );
+    if (!guard?.run) throw new Error("Missing Test target guard");
+    const metadata = `
+      bunx() {
+        if [[ "$*" == *appMeta:getDeploymentInfo* ]]; then
+          printf '{"appBuildSha":"%s"}\n' "$GITHUB_SHA"
+        else
+          printf 'test\n'
+        fi
+      }
+      jq() { printf '%s\n' "$GITHUB_SHA"; }
+    `;
+    for (const [attemptId, expected] of [
+      ["a".repeat(32), 0],
+      [" ".repeat(32), 1],
+      ["", 1],
+    ] as const) {
+      const result = spawnSync("bash", ["-c", metadata + guard.run], {
+        encoding: "utf8",
+        env: {
+          PATH: process.env.PATH,
+          CONVEX_URL: "https://academic-chihuahua-392.convex.cloud",
+          CONVEX_DEPLOY_KEY: "prod:academic-chihuahua-392|fixture",
+          GITHUB_REF: "refs/heads/next",
+          GITHUB_REF_PROTECTED: "true",
+          GITHUB_SHA: "b".repeat(40),
+          PREPUBLICATION_CHECK_ATTEMPT_ID: attemptId,
+        },
+      });
+      expect(result.status, result.stderr).toBe(expected);
+    }
   });
 });
