@@ -29,14 +29,7 @@ reviewed ClawScan profile, not by those local evaluator environment variables.
 
 ## Source and transport boundary
 
-The worker uses ClawScan source
-`d6a040c4002fc479155428bd96fa1eaa923d4759` (merged ClawScan #248).
-Host SkillSpector 2.13.7, AIG transport, the independent evidence-only judge,
-and model policy are unchanged. The MCP plugin/Template runtime now forwards its
-configured reasoning effort; earlier request-timeout, pre-scan and step-budget
-repairs remain intact. SkillSpector
-retains 64 batches, bounded applicability and a 600-second workflow limit.
-See [the runtime binding and qualification status](plugin-qualified-runtime.md#mcp-request-policy-binding).
+The worker binding selects ClawScan source `20ec5368ecc9f5211e19e3fba961af22f03597cf` (merged ClawScan #251). Host SkillSpector 2.13.7, the AIG skill transport, independent evidence-only judge, and configured model/reasoning policy are unchanged. The MCP plugin/Template runtime now uses the established Responses contract on the official OpenAI endpoint, including configured reasoning and explicit Standard service; other model/endpoint pairs retain Chat Completions. Earlier request-budget, pre-scan and step-budget repairs remain intact. SkillSpector retains 64 batches, bounded applicability and a 600-second workflow limit. See [the runtime binding and qualification status](plugin-qualified-runtime.md#mcp-responses-transport-qualification).
 
 The prior ClawScan 0.4.0 binding selected source
 `9bc83753a6f1af7ff077917262190ada0152891b`; its image and native qualification
@@ -236,3 +229,13 @@ completeness and independent judge checks are unchanged. Adoption is bound to
 source `8c2b0e04775af02045cb4838894adcfdc198e336` and immutable image
 `ghcr.io/openclaw/clawscan-runtime@sha256:39b757fa2b6272e2522f1ac0a6c9ae8f43dcaf720df329c5fa011bb68a06e1f8`; native qualification and live image readback precede Test and
 production recovery proof. No retry alone authorizes publication.
+
+## MCP Responses transport qualification
+
+This binding selects [ClawScan #251](https://github.com/openclaw/clawscan/pull/251), source `20ec5368ecc9f5211e19e3fba961af22f03597cf`, source tree `742d9e4c48d2b72bc599341c7aa81e09df6f2b60`, runtime tree `3b1fd028f454b3c885aed6a1af8f30eca62ccf16`, and immutable image `ghcr.io/openclaw/clawscan-runtime@sha256:e933e51e70f325f9f5e10cc4fb79d79fe397c2c816289ab25c859a0f0916cb57`. Exact-head native amd64/arm64 and locked-production qualification 53157682324 and publication 53159183410 passed. Independent registry readback verifies both platform configurations and the installed MCP client bytes against the passing candidate.
+
+The MCP client uses the established Responses contract for the built-in model on the official OpenAI endpoint: full text/XML-tool history, `store=false`, configured reasoning, explicit Standard service by default, and completed nonempty output only. The existing validated scanner-tier override reaches both Docker profiles. Other model names and custom gateways retain Chat Completions. Fixed safe provider failure categories do not expose provider bodies or credentials.
+
+The existing 600-second SDK read and complete-response budget remains intact, including explicit overrides. Responses owns at most three classified provider attempts within that deadline; the outer MCP retry helper and SDK do not multiply them. Other providers retain the existing retry path. Refused, incomplete, failed, empty and unterminated streams fail closed. Native plugin/Template deadline remains 30 minutes; static 160/dynamic 80 steps, whole-artifact scope, dependencies, sandbox, publisher authority and moderation checks are unchanged.
+
+All 73 MCP controls pass, including the real-SDK wire contract, complete history/usage, slow first byte, custom same-model gateway, bounded retry count, cancellation and unusable-output controls. The preceding response-window-only native Test trial 53150379921 failed at the overall deadline without an MCP/judge verdict; that is not recovery proof. Rollout still requires the exact Test deployment and the same retained public-code Clawback artifact, with actual source/image, completed MCP and independent judge, both primary checks, and normal publication or security-blocking state verified. Only after that proof may production adopt the binding and apply fresh eligible audited source-bound recoveries. No unpublished publisher code is copied into Test and no verdict is forced.

@@ -599,3 +599,13 @@ before applying further audited retries. Preserve failure history and every
 scanner, moderation and publisher-authority check; do not force a verdict or
 patch database state. This worker binding requires no separate production app
 or Convex deployment.
+
+## MCP Responses transport qualification
+
+This binding selects [ClawScan #251](https://github.com/openclaw/clawscan/pull/251), source `20ec5368ecc9f5211e19e3fba961af22f03597cf`, source tree `742d9e4c48d2b72bc599341c7aa81e09df6f2b60`, runtime tree `3b1fd028f454b3c885aed6a1af8f30eca62ccf16`, and immutable image `ghcr.io/openclaw/clawscan-runtime@sha256:e933e51e70f325f9f5e10cc4fb79d79fe397c2c816289ab25c859a0f0916cb57`. Exact-head native amd64/arm64 and locked-production qualification 53157682324 and publication 53159183410 passed. Independent registry readback verifies both platform configurations and the installed MCP client bytes against the passing candidate.
+
+The MCP client uses the established Responses contract for the built-in model on the official OpenAI endpoint: full text/XML-tool history, `store=false`, configured reasoning, explicit Standard service by default, and completed nonempty output only. The existing validated scanner-tier override reaches both Docker profiles. Other model names and custom gateways retain Chat Completions. Fixed safe provider failure categories do not expose provider bodies or credentials.
+
+The existing 600-second SDK read and complete-response budget remains intact, including explicit overrides. Responses owns at most three classified provider attempts within that deadline; the outer MCP retry helper and SDK do not multiply them. Other providers retain the existing retry path. Refused, incomplete, failed, empty and unterminated streams fail closed. Native plugin/Template deadline remains 30 minutes; static 160/dynamic 80 steps, whole-artifact scope, dependencies, sandbox, publisher authority and moderation checks are unchanged.
+
+All 73 MCP controls pass, including the real-SDK wire contract, complete history/usage, slow first byte, custom same-model gateway, bounded retry count, cancellation and unusable-output controls. The preceding response-window-only native Test trial 53150379921 failed at the overall deadline without an MCP/judge verdict; that is not recovery proof. Rollout still requires the exact Test deployment and the same retained public-code Clawback artifact, with actual source/image, completed MCP and independent judge, both primary checks, and normal publication or security-blocking state verified. Only after that proof may production adopt the binding and apply fresh eligible audited source-bound recoveries. No unpublished publisher code is copied into Test and no verdict is forced.
