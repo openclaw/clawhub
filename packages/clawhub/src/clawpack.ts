@@ -19,6 +19,7 @@ const MAX_UNPACKED_BYTES = 50 * 1024 * 1024;
 const MAX_TAR_BYTES = 64 * 1024 * 1024;
 const MAX_FILE_BYTES = MAX_UNPACKED_BYTES;
 const MAX_PACKAGE_JSON_BYTES = 256 * 1024;
+const MAX_PAX_HEADER_BYTES = 4096;
 const MAX_FILE_COUNT = 10_000;
 const GZIP_INPUT_CHUNK_BYTES = 16_384;
 
@@ -34,6 +35,12 @@ function readTarString(block: Uint8Array, offset: number, length: number) {
   const slice = block.subarray(offset, offset + length);
   const end = slice.indexOf(0);
   return textFromBytes(end === -1 ? slice : slice.subarray(0, end));
+}
+
+function readTarPath(header: Uint8Array) {
+  const name = readTarString(header, 0, 100);
+  const prefix = readTarString(header, 345, 155);
+  return prefix ? `${prefix}/${name}` : name;
 }
 
 function readTarSize(block: Uint8Array) {
@@ -65,6 +72,31 @@ function normalizeTarPath(path: string) {
     return null;
   }
   return segments.join("/");
+}
+
+function hasValidTarChecksum(header: Uint8Array) {
+  const sum = header.reduce(
+    (total, byte, index) => total + (index >= 148 && index < 156 ? 0x20 : byte),
+    0,
+  );
+  return Number.parseInt(readTarString(header, 148, 8).trim(), 8) === sum;
+}
+
+function readPaxFields(bytes: Uint8Array) {
+  const fields = new Map<string, string>();
+  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  for (const line of text.split(/(?<=\n)/)) {
+    const match = /^([1-9]\d*) (path|size|mtime|atime|ctime)=([^\n\0]+)\n$/.exec(line);
+    if (
+      !match ||
+      Number(match[1]) !== new TextEncoder().encode(line).byteLength ||
+      fields.has(match[2]!)
+    ) {
+      throw new Error("ClawPack contains unsupported PAX metadata");
+    }
+    fields.set(match[2]!, match[3]!);
+  }
+  return fields;
 }
 
 export class ClawPackTarLimitError extends Error {}
@@ -116,16 +148,12 @@ function nextTarOffset(offset: number, size: number) {
 function parseTarEntries(bytes: Uint8Array): ClawPackEntry[] {
   const entries: ClawPackEntry[] = [];
   const paths = new Set<string>();
+  let paxFields: Map<string, string> | undefined;
   let offset = 0;
 
   while (offset + TAR_BLOCK_SIZE <= bytes.byteLength) {
     const header = bytes.subarray(offset, offset + TAR_BLOCK_SIZE);
     if (isZeroBlock(header)) break;
-
-    const name = readTarString(header, 0, 100);
-    const prefix = readTarString(header, 345, 155);
-    const path = normalizeTarPath(prefix ? `${prefix}/${name}` : name);
-    if (!path) throw new Error("ClawPack contains an unsafe tar path");
 
     const size = readTarSize(header);
     if (size > MAX_FILE_BYTES) throw new Error("ClawPack file exceeds 50MB limit");
@@ -134,6 +162,21 @@ function parseTarEntries(bytes: Uint8Array): ClawPackEntry[] {
     if (payloadEnd > bytes.byteLength) throw new Error("ClawPack tar entry is truncated");
 
     const typeflag = String.fromCharCode(header[156] ?? 0).replace("\0", "");
+    if (typeflag === "x") {
+      if (paxFields || size > MAX_PAX_HEADER_BYTES || !hasValidTarChecksum(header)) {
+        throw new Error("ClawPack contains unsupported PAX metadata");
+      }
+      paxFields = readPaxFields(bytes.subarray(payloadOffset, payloadEnd));
+      offset = nextTarOffset(payloadOffset, size);
+      continue;
+    }
+    if (paxFields?.has("size") && paxFields.get("size") !== String(size)) {
+      throw new Error("ClawPack contains conflicting PAX size");
+    }
+    const path = normalizeTarPath(paxFields?.get("path") ?? readTarPath(header));
+    paxFields = undefined;
+    if (!path) throw new Error("ClawPack contains an unsafe tar path");
+
     if (typeflag === "" || typeflag === "0") {
       if (!path.startsWith("package/")) {
         throw new Error("ClawPack entries must be rooted under package/");
@@ -157,6 +200,7 @@ function parseTarEntries(bytes: Uint8Array): ClawPackEntry[] {
     offset = nextTarOffset(payloadOffset, size);
   }
 
+  if (paxFields) throw new Error("ClawPack tar entry is truncated");
   if (entries.length === 0) throw new Error("ClawPack contains no files");
   const hierarchyCollision = findTemplatePackagePathHierarchyCollision(
     entries.map((entry) => entry.path),

@@ -11,7 +11,7 @@ function writeString(target: Uint8Array, offset: number, width: number, value: s
   target.set(encoded.subarray(0, width), offset);
 }
 
-function tarFile(path: string, content: string | Uint8Array) {
+function tarFile(path: string, content: string | Uint8Array, type = "0") {
   const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
   const header = new Uint8Array(BLOCK_SIZE);
   writeString(header, 0, 100, path);
@@ -21,7 +21,7 @@ function tarFile(path: string, content: string | Uint8Array) {
   writeString(header, 124, 12, octal(bytes.byteLength, 12));
   writeString(header, 136, 12, octal(0, 12));
   header.fill(0x20, 148, 156);
-  header[156] = "0".charCodeAt(0);
+  header[156] = type.charCodeAt(0);
   writeString(header, 257, 6, "ustar");
   writeString(header, 263, 2, "00");
 
@@ -35,10 +35,12 @@ function tarFile(path: string, content: string | Uint8Array) {
   return [header, body];
 }
 
-export function npmPackFixtureEntries(files: Array<[string, string | Uint8Array]>) {
+export function npmPackFixtureEntries(
+  files: Array<[path: string, content: string | Uint8Array, type?: string]>,
+) {
   const parts: Uint8Array[] = [];
-  for (const [path, content] of files) {
-    parts.push(...tarFile(path, content));
+  for (const [path, content, type] of files) {
+    parts.push(...tarFile(path, content, type));
   }
   parts.push(new Uint8Array(BLOCK_SIZE), new Uint8Array(BLOCK_SIZE));
   const size = parts.reduce((sum, part) => sum + part.byteLength, 0);

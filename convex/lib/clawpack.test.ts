@@ -1,5 +1,6 @@
 /* @vitest-environment node */
 
+import { gunzipSync, gzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import { npmPackFixture, npmPackFixtureEntries } from "../../packages/clawhub/test/npmPack";
 import { npmTarballName, parseClawPack } from "./clawpack";
@@ -68,6 +69,65 @@ describe("clawpack", () => {
     });
 
     await expect(parseClawPack(pack)).rejects.toThrow("unsafe tar path");
+  });
+
+  it("reads file names from npm PAX headers", async () => {
+    const pack = npmPackFixtureEntries([
+      ["package/package.json", JSON.stringify({ name: "demo", version: "1.0.0" })],
+      ["PaxHeader/caf.md", "30 path=package/docs/café.md\n19 mtime=499162500\n9 size=4\n", "x"],
+      ["package/docs/caf.md", "menu"],
+      ["package/README.md", "# Demo\n"],
+    ]);
+
+    const parsed = await parseClawPack(pack);
+    expect(
+      parsed.entries.map((entry) => [entry.path, new TextDecoder().decode(entry.bytes)]),
+    ).toEqual([
+      ["package.json", JSON.stringify({ name: "demo", version: "1.0.0" })],
+      ["docs/café.md", "menu"],
+      ["README.md", "# Demo\n"],
+    ]);
+  });
+
+  it.each([
+    ["path escape", "27 path=package/../outside\n", "unsafe tar path"],
+    ["path outside package/", "16 path=outside\n", "rooted under package"],
+    ["duplicate path", "29 path=package/package.json\n", "duplicate path: package.json"],
+    ["size override", "9 size=1\n", "conflicting PAX size"],
+    ["link override", "14 linkpath=x\n", "unsupported PAX metadata"],
+    ["wrong record length", "99 path=package/a\n", "unsupported PAX metadata"],
+    ["leading byte order mark", "\uFEFF18 path=package/a\n", "unsupported PAX metadata"],
+    ["repeated field", "9 size=4\n9 size=4\n", "unsupported PAX metadata"],
+    ["oversized header", "1".repeat(4097), "unsupported PAX metadata"],
+  ])("rejects a PAX header with a %s", async (_label, header, message) => {
+    const pack = npmPackFixtureEntries([
+      ["package/package.json", JSON.stringify({ name: "demo", version: "1.0.0" })],
+      ["PaxHeader/file", header, "x"],
+      ["package/file", "data"],
+    ]);
+
+    await expect(parseClawPack(pack)).rejects.toThrow(message);
+  });
+
+  it("rejects a PAX header with a wrong checksum", async () => {
+    const tar = gunzipSync(
+      npmPackFixtureEntries([
+        ["PaxHeader/file", "18 path=package/a\n", "x"],
+        ["package/file", "data"],
+      ]),
+    );
+    tar[0]! ^= 1;
+
+    await expect(parseClawPack(gzipSync(tar))).rejects.toThrow("unsupported PAX metadata");
+  });
+
+  it("rejects a PAX header without a following file", async () => {
+    const pack = npmPackFixtureEntries([
+      ["package/package.json", JSON.stringify({ name: "demo", version: "1.0.0" })],
+      ["PaxHeader/file", "18 path=package/a\n", "x"],
+    ]);
+
+    await expect(parseClawPack(pack)).rejects.toThrow("tar entry is truncated");
   });
 
   it("rejects oversized package metadata before JSON parsing", async () => {
