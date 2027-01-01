@@ -501,6 +501,15 @@ Test crons remain disabled, so this does not scan the catalog on a nightly or
 periodic schedule. The five-minute scheduled pre-publication worker remains a
 Production-only recovery path.
 
+Manual pre-merge trials can select `--ref next` with
+`target-environment=test` and one exact `attempt-id`. That route requires GitHub's
+protected-ref metadata and the Test backend's `appBuildSha` equal to the workflow
+SHA before loading the Test worker token. It uses the same job and Test-only
+credentials; `next` cannot select Production, scheduled work, or repository
+dispatches. The existing `main` Test relay and manual recovery route are retained.
+Use this route for real public-upload trials before promoting scanner bindings,
+not the small nonpublishing canary as a substitute for representative input.
+
 ### Permanent Test security rescans
 
 The signed-in Rescan action queues a normal `manual` security job on Test.
