@@ -97,6 +97,7 @@ const DEFAULT_PACKAGE_PUBLISH_WAIT_TIMEOUT_SECONDS = 30 * 60;
 // default upload timeout; 5 minutes matches the front-end function budget.
 const PACKAGE_PUBLISH_REQUEST_TIMEOUT_MS = 5 * 60_000;
 const AUTHOR_REMEDIATION_DOCS_BASE = "https://docs.openclaw.ai/clawhub/plugin-validation-fixes";
+const SCOPED_PLUGIN_NAME_PATTERN = /^@[a-z0-9][a-z0-9._-]*\/(?!publish$)[a-z0-9][a-z0-9._-]*$/i;
 
 type PackageInspectOptions = {
   version?: string;
@@ -1877,7 +1878,9 @@ export async function cmdPackageAudit(
   }
   const registry = await getRegistry(opts, { cache: true });
   const token = await getOptionalAuthToken(registry);
-  const detail = await apiRequestPackageVersion(registry, trimmed, version, token);
+  const detail = await readByPackageName(registry, trimmed, token, (name) =>
+    apiRequestPackageVersion(registry, name, version, token),
+  );
   if (!detail.package || !detail.version) fail("Version not found");
   const report = buildPackageAuditReport(detail.package, detail.version);
   if (options.json) {
@@ -2109,7 +2112,9 @@ export async function cmdPackagePublication(
   }
   const registry = await getRegistry(opts, { cache: true });
   const token = await getOptionalAuthToken(registry);
-  const result = await loadPackagePublication(registry, trimmed, version, token);
+  const result = await readByPackageName(registry, trimmed, token, (name) =>
+    loadPackagePublication(registry, name, version, token),
+  );
 
   if (writeJsonIfRequested(options.json, result)) return;
 
@@ -2217,14 +2222,8 @@ export async function cmdPackageReadiness(
   const trimmed = normalizePackageNameOrFail(packageName);
   const registry = await getRegistry(opts, { cache: true });
   const token = await getOptionalAuthToken(registry);
-  const result = await apiRequest(
-    registry,
-    {
-      method: "GET",
-      path: `${ApiRoutes.packages}/${encodeURIComponent(trimmed)}/readiness`,
-      token,
-    },
-    ApiV1PackageReadinessResponseSchema,
+  const result = await readByPackageName(registry, trimmed, token, (name) =>
+    apiRequestPackageReadiness(registry, name, token),
   );
 
   if (writeJsonIfRequested(options.json, result)) return;
@@ -2246,14 +2245,8 @@ export async function cmdPackageMigrationStatus(
   const trimmed = normalizePackageNameOrFail(packageName);
   const registry = await getRegistry(opts, { cache: true });
   const token = await getOptionalAuthToken(registry);
-  const result = await apiRequest(
-    registry,
-    {
-      method: "GET",
-      path: `${ApiRoutes.packages}/${encodeURIComponent(trimmed)}/readiness`,
-      token,
-    },
-    ApiV1PackageReadinessResponseSchema,
+  const result = await readByPackageName(registry, trimmed, token, (name) =>
+    apiRequestPackageReadiness(registry, name, token),
   );
 
   if (writeJsonIfRequested(options.json, result)) return;
@@ -2267,6 +2260,33 @@ export async function cmdPackageMigrationStatus(
   }
   if (result.blockers.length > 0) {
     console.log(`Blockers: ${result.blockers.join(", ")}`);
+  }
+}
+
+async function readByPackageName<T>(
+  registry: string,
+  name: string,
+  token: string | undefined,
+  read: (name: string) => Promise<T>,
+) {
+  try {
+    return await read(name);
+  } catch (error) {
+    if (!SCOPED_PLUGIN_NAME_PATTERN.test(name) || getHttpErrorStatus(error) !== 404) throw error;
+    const storedName = await findStoredPluginName(registry, name, token);
+    if (!storedName || storedName === name.toLowerCase()) throw error;
+    return await read(storedName);
+  }
+}
+
+async function findStoredPluginName(registry: string, name: string, token?: string) {
+  try {
+    const { package: found } = await apiRequestPackageDetail(registry, name, token);
+    if (found?.family !== "code-plugin" && found?.family !== "bundle-plugin") return undefined;
+    return found.name;
+  } catch (error) {
+    if (getHttpErrorStatus(error) === 404) return undefined;
+    throw error;
   }
 }
 
@@ -2304,6 +2324,18 @@ async function apiRequestPackageTrustedPublisher(registry: string, name: string,
       token,
     },
     ApiV1PackageTrustedPublisherResponseSchema,
+  );
+}
+
+async function apiRequestPackageReadiness(registry: string, name: string, token?: string) {
+  return await apiRequest(
+    registry,
+    {
+      method: "GET",
+      path: `${ApiRoutes.packages}/${encodeURIComponent(name)}/readiness`,
+      token,
+    },
+    ApiV1PackageReadinessResponseSchema,
   );
 }
 
