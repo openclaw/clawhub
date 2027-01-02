@@ -11,6 +11,7 @@ import {
   withClawScanDockerCleanup,
 } from "./clawscan-docker-cleanup";
 import { summarizeClawScanExposure } from "./clawscan-exposure";
+import * as pluginRuntime from "./clawscan-plugin-runtime";
 import partialReport from "./fixtures/skillspector-usable-partial.json";
 import {
   ClawScanLeaseExhaustedError,
@@ -165,6 +166,147 @@ const attempt = {
 };
 
 describe("pre-publication worker", () => {
+  it.each([
+    ["present", 1, "list"],
+    ["present", 0, "list"],
+    ["malformed", 1, "list"],
+    ["missing", 1, "list"],
+    ["present", 1, "deadline"],
+  ] as const)(
+    "retains native diagnostics across cleanup stop (artifact=%s, exit=%s, sweep=%s)",
+    async (presence, exitCode, sweep) => {
+      const root = await tempDirs.create();
+      const command = join(root, "fake-clawscan.cjs");
+      const secret = "private-provider-body?token=fixture";
+      const artifact = {
+        ...legacyArtifact(),
+        status: "failed",
+        complete: false,
+        scanners: {
+          "aig-mcp": {
+            status: "failed",
+            exitCode: 0,
+            durationMs: 42,
+            error: secret,
+            raw: { private: secret },
+          },
+        },
+        judge: {
+          command: "clawscan-decisions-judge",
+          status: "failed",
+          commandStarted: false,
+          error: secret,
+          result: null,
+          attempts: [
+            {
+              status: "failed",
+              commandStarted: false,
+              error: secret,
+              result: null,
+              durationMs: 0,
+            },
+          ],
+        },
+      };
+      const artifactText =
+        presence === "present"
+          ? JSON.stringify(artifact)
+          : presence === "malformed"
+            ? "not-json"
+            : null;
+      await writeFile(
+        command,
+        `#!/usr/bin/env node
+const text = ${JSON.stringify(artifactText)};
+if (text !== null) require('node:fs').writeFileSync(process.argv[process.argv.indexOf('--output') + 1], text);
+process.stderr.write(${JSON.stringify(secret)});
+process.exit(${exitCode});
+`,
+        { mode: 0o700 },
+      );
+      await writeFile(
+        join(root, "docker"),
+        `#!/bin/sh\necho private-daemon-body >&2\nexit ${sweep === "deadline" ? 0 : 1}\n`,
+        { mode: 0o700 },
+      );
+      vi.stubEnv("PATH", root + ":" + process.env.PATH);
+      vi.spyOn(pluginRuntime, "usesWholePluginScanForTarget").mockResolvedValue(true);
+      vi.spyOn(pluginRuntime, "qualifiedPluginCommand").mockResolvedValue(command);
+      diagnosticLogs.info.mockClear();
+      diagnosticLogs.error.mockClear();
+      const exposures: Parameters<typeof summarizeClawScanExposure>[0] = [];
+      let workspacePath = "";
+      const client = { action: vi.fn(async () => ({})) };
+      const result = await processPrePublicationAttempt(
+        client,
+        "fixture",
+        {
+          ...attempt,
+          kind: "package",
+          scanContext: {
+            package: { family: "code-plugin" },
+            release: { artifactKind: "legacy-zip" },
+          },
+        },
+        {
+          writeWorkspace: async (_job, workspace) => {
+            workspacePath = workspace;
+            tempDirs.track(workspace);
+            await mkdir(join(workspace, "artifact"));
+            await writeFile(join(workspace, "artifact/openclaw.plugin.json"), '{"id":"demo"}');
+          },
+          runTruffleHog: async () => ({ status: "clean" }),
+          onExposure: (exposure) => exposures.push(exposure),
+        },
+      );
+      expect(result).toMatchObject({ completed: false, workerMustStop: true });
+      if (artifactText !== null)
+        expect(await readFile(join(workspacePath, "clawscan-result.json"), "utf8")).toBe(
+          artifactText,
+        );
+      else
+        await expect(readFile(join(workspacePath, "clawscan-result.json"))).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+      const event = diagnosticLogs.info.mock.calls.find(
+        ([row]) => row.event === "prepublication_clawscan_failure_diagnostic",
+      )?.[0];
+      expect(event).toMatchObject({
+        exitCode,
+        commandFailure: exitCode === 0 ? null : "exit",
+        cleanup: {
+          cleanupFinality: exitCode === 0 ? "child_finality_unproven" : "host_exit",
+          cleanupSweep: sweep,
+        },
+        artifact: { presence },
+        scanners: {
+          "aig-mcp":
+            presence === "present"
+              ? {
+                  status: "failed",
+                  exitCode: 0,
+                  durationMs: 42,
+                  error: { class: "other", present: true },
+                  raw: { present: true },
+                }
+              : { status: "missing" },
+        },
+      });
+      expect(summarizeClawScanExposure(exposures)).toMatchObject({
+        scanExecutions: 1,
+        judgeInvocations: 0,
+        unknownJudgeRuns: presence === "present" ? 0 : 1,
+      });
+      const logs = JSON.stringify([
+        diagnosticLogs.info.mock.calls,
+        diagnosticLogs.error.mock.calls,
+      ]);
+      expect(logs).not.toContain(secret);
+      expect(logs).not.toContain("private-daemon-body");
+      expect(logs).not.toContain(workspacePath);
+    },
+  );
+
   it("logs only bounded cleanup reasons while preserving the artifact and stopping the worker", async () => {
     let preserved: string | undefined;
     const client = { action: vi.fn(async (..._args: unknown[]) => ({})) };
