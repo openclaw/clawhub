@@ -172,6 +172,25 @@ describe("website Template detail projection", () => {
     });
   });
 
+  it("withholds the repository link of a private release without a stored envelope from its owner", async () => {
+    const { t, pkg, release } = await fixture();
+    await t.run((ctx) =>
+      ctx.db.patch(release, {
+        sourceRepo: "detail-owner/detail-fixture",
+        extractedPackageJson: undefined,
+      }),
+    );
+    const headers = { Authorization: "Bearer detail-owner-token" };
+    const read = () => t.fetch(scoped + view, { headers });
+    expect((await (await read()).json()).repositoryUrl).toBe(
+      "https://github.com/detail-owner/detail-fixture",
+    );
+    await t.run((ctx) => ctx.db.patch(pkg, { channel: "private" }));
+    const response = await read();
+    expect(response.status).toBe(200);
+    expect(await response.json()).not.toHaveProperty("repositoryUrl");
+  });
+
   it.each(["quarantined", "revoked", "malicious"] as const)(
     "does not expose %s content, even with stale clean package metadata",
     async (state) => {

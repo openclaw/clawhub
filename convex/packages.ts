@@ -280,6 +280,7 @@ import {
   RECOMMENDATION_SCORE_VERSION,
 } from "./lib/recommendationScore";
 import { MAX_ACTIVE_REPORTS_PER_USER, MAX_REPORT_REASON_LENGTH } from "./lib/reporting";
+import { normalizeRepositoryUrl } from "./lib/repositoryLinks";
 import {
   compareRankedSearchKeys,
   isDemotedExactMatch,
@@ -2579,6 +2580,8 @@ export const getPublicTemplateInventoryInternal = internalQuery({
         ? selectTemplateDetailRelease(publicPackage, release)
         : null;
     return {
+      // Only the cleaned link leaves this query; declared source values stay internal.
+      repositoryUrl: normalizeRepositoryUrl(release.sourceRepo),
       projection,
       // For an unprojected release, the trusted publication summary and exact manifest
       // envelope are the evidence of supported grammar when bounded inflation cannot finish.

@@ -232,6 +232,22 @@ OpenClaw version can install the Template.
 The CLI detects `family: template` when `package.json` contains `openclaw.template`, so
 `--family template` is optional for a well-formed package.
 
+To show **Repository** and **Feedback** links on the Template page, declare where the
+source lives. A `.tgz` carries no Git checkout for the CLI to read, so a manual
+publish passes both flags; the commit must be the one you built from:
+
+```bash
+clawhub package publish ./github-triage-1.0.0.tgz --family template \
+  --source-repo <owner>/<repo> --source-commit <commit-sha> --wait
+```
+
+A [trusted publish](./publishing.md#trusted-publishing-for-packages) from GitHub Actions records the
+verified repository of the workflow, so it needs no flags for the links.
+
+Only the repository link is shown, without credentials, query parameters or
+fragments. For a GitHub repository, Feedback points to its GitHub Issues.
+Releases published without source metadata show neither link.
+
 Experimental Template publication accepts only an already-built npm-pack `.tgz`,
 not a source directory or GitHub checkout. The CLI sends the local artifact
 SHA-256 with the request; ClawHub verifies it against the uploaded bytes before

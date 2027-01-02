@@ -29,7 +29,11 @@ export async function templateInventoryViewResponse(
   if (!binding) return text("Template inventory unavailable", 422, headers);
   if (selected.projection === "invalid")
     return text("Template inventory integrity mismatch", 422, headers);
-  const metadata = toPackageMetadataResponse(pkg, owner, tags);
+  const unlinked = toPackageMetadataResponse(pkg, owner, tags);
+  const metadata = {
+    ...unlinked,
+    ...(selected.repositoryUrl ? { repositoryUrl: selected.repositoryUrl } : {}),
+  };
   const fallback = params.get("inventoryFallback");
   const allowMetadata =
     selected.capacityMetadataEligible && (fallback === "metadata" || fallback === "website");
@@ -74,19 +78,20 @@ export async function templateInventoryViewResponse(
     release,
     ownerHandle: owner?.handle,
   });
-  const payload = {
-    ...metadata,
-    templateInventory: {
-      schemaVersion: 1,
-      packageName: pkg.name,
-      version,
-      artifact,
-      icon: release.icon ?? null,
-      ...data,
-      security,
-    },
+  const templateInventory = {
+    schemaVersion: 1,
+    packageName: pkg.name,
+    version,
+    artifact,
+    icon: release.icon ?? null,
+    ...data,
+    security,
   };
-  if (new TextEncoder().encode(JSON.stringify(payload)).length > 512 * 1024)
-    return capacityResponse();
-  return json(payload, 200, headers);
+  // The optional repository link never displaces an inventory that fits the cap without it.
+  for (const head of [metadata, unlinked]) {
+    const payload = { ...head, templateInventory };
+    if (new TextEncoder().encode(JSON.stringify(payload)).length <= 512 * 1024)
+      return json(payload, 200, headers);
+  }
+  return capacityResponse();
 }

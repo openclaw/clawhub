@@ -233,6 +233,7 @@ import type * as lib_rankingMetricsImportLock from "../lib/rankingMetricsImportL
 import type * as lib_rateLimiterSwitch from "../lib/rateLimiterSwitch.js";
 import type * as lib_recommendationScore from "../lib/recommendationScore.js";
 import type * as lib_reporting from "../lib/reporting.js";
+import type * as lib_repositoryLinks from "../lib/repositoryLinks.js";
 import type * as lib_reservedHandles from "../lib/reservedHandles.js";
 import type * as lib_reservedSlugs from "../lib/reservedSlugs.js";
 import type * as lib_retentionPolicy from "../lib/retentionPolicy.js";
@@ -659,6 +660,7 @@ declare const fullApi: ApiFromModules<{
   "lib/rateLimiterSwitch": typeof lib_rateLimiterSwitch;
   "lib/recommendationScore": typeof lib_recommendationScore;
   "lib/reporting": typeof lib_reporting;
+  "lib/repositoryLinks": typeof lib_repositoryLinks;
   "lib/reservedHandles": typeof lib_reservedHandles;
   "lib/reservedSlugs": typeof lib_reservedSlugs;
   "lib/retentionPolicy": typeof lib_retentionPolicy;

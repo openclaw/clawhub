@@ -94,6 +94,27 @@ The Personality card renders `SOUL.md` as Markdown on first paint. If the docume
 overflows the preview, “Show more” reveals the rest of the same document; “Show
 less” restores the height limit without flattening its headings, lists, or links.
 
+## Source repository and feedback
+
+The website Template views (`template-detail`, `template-inventory`) add `repositoryUrl`
+from the `sourceRepo` already stored on the selected published release, whether it came
+from publish flags or trusted publishing. Releases need no republish. The value is
+publisher-declared (verified only for trusted publishing) and is not a provenance claim:
+it does not create `verification`, a tier, readiness or ranking signal.
+
+One normalizer (`convex/lib/repositoryLinks.ts`) serves backend and website: HTTP(S)
+only, no embedded credentials, query or fragment; GitHub `owner/repo` and `git+https`
+follow the plugin detail convention. GitHub addresses follow the publisher CLI:
+`www.github.com`, percent-encoded path segments and `git@github.com:owner/repo` resolve to
+`https://github.com/owner/repo`. An invalid value adds no field. Ref, commit and path
+are never returned. Private, blocked and unpublished releases add no field. The link does
+not depend on the document preview, so releases without one keep it in both views.
+
+For a recognized GitHub repository, a separate Feedback link opens its issue list.
+Use `/issues`, not a prefilled `/issues/new` URL, so the publisher’s issue chooser and
+configured issue forms remain in control. Do not infer GitHub feedback URLs for other
+hosts, or include template contents, visitor data, or private context in feedback links.
+
 ## Website catalog
 
 The desktop header, mobile menu, and Browse footer link to `/templates` alongside Skills and Plugins. It uses
