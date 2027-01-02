@@ -33,28 +33,28 @@
 
 .publisher-standings {
   min-width: 0;
-  padding: var(--space-4);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface);
+  padding: var(--oc-space-4);
+  border: 1px solid var(--oc-border-subtle);
+  border-radius: var(--oc-radius-surface);
+  background: var(--oc-bg-elevated);
 }
 
 .publisher-standings h2 {
   margin: 0;
-  font-size: var(--fs-lg);
+  font-size: var(--oc-font-size-lg);
   font-weight: 650;
 }
 
 .publisher-standings p {
-  margin: 4px 0 var(--space-4);
-  color: var(--ink-soft);
-  font-size: var(--fs-sm);
+  margin: 4px 0 var(--oc-space-4);
+  color: var(--oc-text-secondary);
+  font-size: var(--oc-font-size-sm);
 }
 
 .publisher-standings ul {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
-  gap: var(--space-3) var(--space-5);
+  gap: var(--oc-space-3) var(--oc-space-5);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -63,7 +63,7 @@
 .publisher-standings li {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--oc-space-3);
   min-width: 0;
 }
 
@@ -74,8 +74,8 @@
   min-width: 3.25rem;
   min-height: 3.25rem;
   padding-inline: 6px;
-  border-radius: var(--r-md);
-  background: var(--surface-muted);
+  border-radius: var(--oc-radius-surface);
+  background: var(--oc-bg-surface);
   font-size: 1.35rem;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -89,26 +89,26 @@
 }
 
 .publisher-standings li span {
-  color: var(--ink);
+  color: var(--oc-text-primary);
   font-weight: 600;
 }
 
 .publisher-standings a {
   width: fit-content;
-  color: var(--ink-soft);
-  font-size: var(--fs-sm);
+  color: var(--oc-text-secondary);
+  font-size: var(--oc-font-size-sm);
   text-decoration: underline;
   text-underline-offset: 0.16em;
 }
 
 .publisher-standings small {
-  color: var(--ink-soft);
-  font-size: var(--fs-xs);
+  color: var(--oc-text-secondary);
+  font-size: var(--oc-font-size-xs);
 }
 
 .publisher-standings details {
-  margin-top: var(--space-1);
-  font-size: var(--fs-sm);
+  margin-top: var(--oc-space-1);
+  font-size: var(--oc-font-size-sm);
 }
 
 .publisher-standings summary {
@@ -116,13 +116,13 @@
 }
 
 .publisher-standings dl {
-  margin: var(--space-2) 0 0;
+  margin: var(--oc-space-2) 0 0;
 }
 
 .publisher-standings dl > div {
   display: flex;
   justify-content: space-between;
-  gap: var(--space-2);
+  gap: var(--oc-space-2);
 }
 
 .publisher-standings dd {
@@ -132,7 +132,7 @@
 
 .publisher-standings a:hover,
 .publisher-standings a:focus-visible {
-  color: var(--ink);
+  color: var(--oc-text-primary);
 }
 
 .publisher-profile-chrome-top {
